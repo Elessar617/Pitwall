@@ -6,7 +6,7 @@ so the ledger and the scheduler can use it with no cycle.
 
 from bisect import bisect_right
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 Record = dict[str, Any]
@@ -75,3 +75,14 @@ def split_denials(records: Sequence[Record]) -> tuple[list[Record], list[Record]
         )
         (renewed if is_renewed else refusals).append(record)
     return refusals, renewed
+
+
+def run_ends(requests: Sequence[Record]) -> dict[str, list[tuple[datetime, Record]]]:
+    """Per phase, the requests as (end time, request) in order of end time."""
+    ends: dict[str, list[tuple[datetime, Record]]] = {}
+    for r in requests:
+        end = _when(r) + timedelta(milliseconds=r.get("elapsed_ms") or 0)
+        ends.setdefault(r["phase"], []).append((end, r))
+    for pairs in ends.values():
+        pairs.sort(key=lambda pair: pair[0])
+    return ends

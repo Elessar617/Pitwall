@@ -27,14 +27,15 @@ Exit codes, shared with live_probe.py:
     1  a check failed
     2  usage error
     3  not validated: nothing failed, but the evidence is not enough
-    4  OpenF1 refused access (HTTP 401 or 403) and no live data arrived
+    4  OpenF1 refused access (HTTP 401 or 403), no live data arrived, and the app
+       neither crashed nor showed a refusal as a connection failure
     5  OpenF1 was unreachable for the whole watch
     70 internal error in the probe
 """
 
 import re
 import statistics
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -44,7 +45,7 @@ from typing import Any, Literal
 
 from live_probe_refusals import DENIED_STATUSES as DENIED_STATUSES
 from live_probe_refusals import is_token_path as is_token_path
-from live_probe_refusals import split_denials
+from live_probe_refusals import run_ends, split_denials
 
 from pitwall.openf1.auth import PASSWORD_ENV, USERNAME_ENV
 
@@ -319,6 +320,33 @@ def check_access(records: Sequence[Record]) -> Check:
         f"{_count(len(denied), 'request')} refused with HTTP {codes} from {denied[0]['ts']} to {denied[-1]['ts']}{said}"
     )
     return Check("access", title, "fail", evidence)
+
+
+def check_refusal_text(records: Sequence[Record]) -> Check:
+    """A run that OpenF1 refused never shows the connection-failure text for the refusal."""
+    title = "A refusal does not show as a connection failure"
+    app = {id(r) for r in _app_requests(records)}
+    refused = {id(r) for r in split_denials(records)[0] if id(r) in app}
+    if not refused:
+        return Check("refusal_text", title, "not_observed", "OpenF1 refused no request of the app")
+    ends = run_ends(_run_requests(records))
+    wrong: list[tuple[Record, Record]] = []
+    for smp in sorted(_samples(records), key=_when):
+        pairs = ends.get(f"run-{smp.get('run')}", [])
+        seen = bisect_right([e for e, _ in pairs], _when(smp))
+        last = pairs[seen - 1][1] if seen else None
+        if classify_status(smp["status"]) == "unreachable" and last is not None and id(last) in refused:
+            wrong.append((smp, last))
+    if not wrong:
+        return Check(
+            "refusal_text",
+            title,
+            "pass",
+            f"{_count(len(refused), 'request')} refused and none shown as a connection failure",
+        )
+    smp, last = wrong[0]
+    evidence = f"run {smp['run']} showed the connection-failure text at {smp['ts']} after HTTP {last['status']}, {_count(len(wrong), 'sample')} in all"
+    return Check("refusal_text", title, "fail", evidence)
 
 
 def _normalize(status: str) -> str:
@@ -677,7 +705,9 @@ def _exit_code(records: Sequence[Record], checks: Sequence[Check]) -> int:
     # A probe defect voids the run: code 1 would claim the app failed.
     if any(e.get("name") == "probe_error" for e in _of_kind(records, "event")):
         return EXIT_INTERNAL
-    if verdicts["access"] == "fail" and verdicts["data_lag"] == "not_observed":
+    # A refusal explains missing data, not a crash or a wrong status text.
+    at_fault = "fail" in (verdicts["crash"], verdicts["refusal_text"])
+    if verdicts["access"] == "fail" and verdicts["data_lag"] == "not_observed" and not at_fault:
         return EXIT_ACCESS_DENIED
     if "fail" in verdicts.values():
         return EXIT_CHECK_FAILED
@@ -702,6 +732,7 @@ def analyze(
         check_crash(records),
         check_record_limit(records),
         check_access(records),
+        check_refusal_text(records),
         check_session(records),
         check_discovery(records),
         minute,

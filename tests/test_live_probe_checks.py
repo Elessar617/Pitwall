@@ -551,17 +551,32 @@ def test_analyze_returns_exit_code_3_when_no_live_window_was_seen():
     assert summary.exit_code == 3
 
 
-def test_analyze_returns_exit_code_4_when_access_was_denied_and_no_window_opened():
-    records = [
+REFUSED_TEXT = (
+    "Live unavailable — OpenF1 refused access (HTTP 401). "
+    "Live data needs an OpenF1 subscription: set OPENF1_USERNAME and OPENF1_PASSWORD."
+)
+
+
+def refused_run(status_text: str) -> list[dict[str, Any]]:
+    return [
         watch(0, "denied", http_status=401),
         discovery(0, phase="watch", status=401, detail="Live session in progress"),
         event(1, "run_start"),
         discovery(1, status=401, detail="Live session in progress"),
-        sample(2, "Live unavailable — could not reach OpenF1."),
+        sample(2, status_text),
         event(3, "run_end"),
     ]
-    summary = analyze(records, FREE_LIMITS, T0, SESSION_END)
+
+
+def test_analyze_returns_exit_code_4_when_access_was_denied_and_no_window_opened():
+    summary = analyze(refused_run(REFUSED_TEXT), FREE_LIMITS, T0, SESSION_END)
     assert summary.exit_code == 4
+
+
+def test_analyze_returns_exit_code_1_when_a_refused_run_shows_the_connection_failure_text():
+    summary = analyze(refused_run("Live unavailable — could not reach OpenF1."), FREE_LIMITS, T0, SESSION_END)
+    assert summary.exit_code == 1
+    assert next(c for c in summary.checks if c.check_id == "refusal_text").verdict == "fail"
 
 
 def test_analyze_returns_exit_code_5_when_openf1_was_unreachable_throughout():
