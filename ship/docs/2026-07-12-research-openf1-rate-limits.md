@@ -22,7 +22,7 @@ What request rate does api.openf1.org tolerate unauthenticated before 429s, and 
 - Conclusion: enforcement is laxer than the documented 30 req/min at this rate, but the probe stopped at budget without ever finding the actual 429 threshold. Design to the documented numbers, not the observed leniency.
 
 ## Pitwall cadence fit
-Code read (all paths under `/Users/gardnerwilson/workspace/github.com/elessar617/Pitwall`):
+Code read (all paths from the repo root):
 - `src/pitwall/openf1/live.py:19` — `LIVE_POLL_INTERVAL_S = 10.0`; `src/pitwall/screens/live_timing.py:392-397` constructs `LiveSource` **without** overriding it, so config's `refresh_interval_s` (default 30, min 5, `src/pitwall/config.py:13-14`) does **not** govern live polling.
 - Per tick (`live.py:267-282`): 5 stream endpoints (`position`, `intervals`, `laps`, `pit`, `race_control` in `_collect_tick_events`, live.py:224-239) + `location` = **6 requests/tick**; +1 `stints` every 6th tick; +1 `drivers` on tick 0. Requests are sequential awaits (no burst fan-out).
 - **Steady state: 6 ticks/min × 6 + 1 stints = 37 req/min ≈ 0.62 req/s** (first minute 38).

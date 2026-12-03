@@ -62,4 +62,4 @@ Publish as **`pitwall-f1`** (over `pitwall-tui`: it says *what* the app is about
 - https://pypi.org/simple/pitwall/ — dist file listing confirming releases
 - https://pypi.org/simple/pitwall-f1/ and https://pypi.org/simple/pitwall-tui/ — 404, names free
 - https://docs.astral.sh/uv/guides/package/ — uv build/publish + trusted publishing guidance
-- Repo files: `pyproject.toml`, `.github/workflows/ci.yml`, `README.md`, `LICENSE` (all at /Users/gardnerwilson/workspace/github.com/elessar617/Pitwall/)
+- Repo files: `pyproject.toml`, `.github/workflows/ci.yml`, `README.md`, `LICENSE` (all at the repo root)
