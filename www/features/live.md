@@ -54,10 +54,10 @@ Press <span class="pitwall-key">v</span> to cycle focused views — the tower
 
 Replays are first-class: a deterministic engine merges every recorded stream
 into one ordered timeline and plays it back at a configurable speed multiplier.
-The repo ships a 60-second Canadian Grand Prix excerpt:
+The package ships a 60-second Canadian Grand Prix excerpt:
 
 ```console
-$ pitwall --replay tests/fixtures/openf1/1285_11291_excerpt --replay-speed 10
+$ pitwall --demo --replay-speed 10
 ```
 
 ## Live mode

@@ -50,14 +50,14 @@ Or clone it:
 ```bash
 git clone https://github.com/Elessar617/Pitwall
 cd Pitwall
-uv run pitwall                                                  # live season data
-uv run pitwall --replay tests/fixtures/openf1/1285_11291_excerpt  # offline replay demo
-uv run pitwall --live                                           # follow a live session
+uv run pitwall          # live season data
+uv run pitwall --demo   # recorded demo, ships in the package
+uv run pitwall --live   # follow a live session
 ```
 
 Pitwall requires Python 3.13+, and `uv` provisions that interpreter for you.
 
-The replay demo is the fastest tour: press `l` for the timing tower + track
+The recorded demo is the fastest tour: press `l` for the timing tower + track
 map (press `v` to cycle battle views), `g` to play the strategy game. Keys:
 `s` schedule · `n` standings · `r` results · `p` profiles · `l` live ·
 `g` game · `v` views · `q` quit.

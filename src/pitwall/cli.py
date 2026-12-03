@@ -18,14 +18,14 @@ from pitwall.config import (
     AppConfig,
     default_season,
 )
+from pitwall.demo import demo_dir
 from pitwall.openf1.auth import CredentialsError, OpenF1Credentials, credentials_from_env
 
-REPLAY_DEMO_PATH = "tests/fixtures/openf1/1285_11291_excerpt"
-
-HELP_EPILOG = f"""examples:
+HELP_EPILOG = """examples:
   pitwall
-  pitwall --replay {REPLAY_DEMO_PATH}
-  pitwall --replay {REPLAY_DEMO_PATH} --replay-speed 10
+  pitwall --demo
+  pitwall --demo --replay-speed 10
+  pitwall --replay DIR
   pitwall --live
 
 keys:
@@ -40,6 +40,11 @@ def _add_mode_options(parser: argparse.ArgumentParser) -> None:
         type=str,
         default=None,
         help="Directory containing OpenF1 session replay fixtures.",
+    )
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="Play the recorded session that ships with Pitwall.",
     )
     parser.add_argument(
         "--replay-speed",
@@ -87,6 +92,15 @@ def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
 
     if args.live and args.replay is not None:
         parser.error("cannot specify --live with --replay")
+
+    if args.demo and args.replay is not None:
+        parser.error("cannot specify --demo with --replay")
+
+    if args.demo and args.live:
+        parser.error("cannot specify --demo with --live")
+
+    if args.demo:
+        args.replay = str(demo_dir())
 
     if args.replay is not None and not Path(args.replay).is_dir():
         parser.error(f"replay directory does not exist: {args.replay}")

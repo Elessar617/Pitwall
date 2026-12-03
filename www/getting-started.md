@@ -35,15 +35,16 @@ $ pitwall
 ```
 
 **Replay mode.** Play back a recorded session window. A 60-second excerpt of
-the 2026 Canadian Grand Prix ships in the repo — this is the fastest way to see
+the 2026 Canadian Grand Prix ships in the package — this is the fastest way to see
 the live timing tower, the track map, and the strategy game without waiting for
 a race weekend:
 
 ```console
-$ pitwall --replay tests/fixtures/openf1/1285_11291_excerpt
+$ pitwall --demo
 ```
 
 Add `--replay-speed 10` to slow the demo relative to the default ×60 playback.
+To play another recording, use `pitwall --replay DIR`.
 
 **Live mode.** Follow an in-progress session from the OpenF1 live API:
 

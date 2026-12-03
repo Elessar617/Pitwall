@@ -99,7 +99,8 @@ def test_cli_help_highlights_modes_examples_and_defaults(capsys):
     assert exc_info.value.code == 0
     assert "Formula 1 terminal companion" in captured.out
     assert "examples:" in captured.out
-    assert "pitwall --replay tests/fixtures/openf1/1285_11291_excerpt" in captured.out
+    assert "pitwall --demo" in captured.out
+    assert "fixtures/openf1" not in captured.out
     assert "pitwall --live" in captured.out
     assert f"default {DEFAULT_REFRESH_INTERVAL_S}" in captured.out
     assert f"default {DEFAULT_REPLAY_SPEED:g}x" in captured.out
