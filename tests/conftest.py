@@ -22,6 +22,12 @@ def _isolated_user_cache(tmp_path_factory, monkeypatch):
     monkeypatch.setattr("pitwall.cache.db.user_cache_dir", lambda app_name, *args, **kwargs: str(folder / app_name))
 
 
+@pytest.fixture(autouse=True)
+def _fixed_terminal_width(monkeypatch):
+    """Set the width of the help text to 80 columns, so that no test depends on the terminal that runs it."""
+    monkeypatch.setenv("COLUMNS", "80")
+
+
 @pytest.fixture
 def jolpica_payload():
     """Fixture that returns a function to load Jolpica JSON fixtures by name."""
