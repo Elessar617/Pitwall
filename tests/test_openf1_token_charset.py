@@ -84,3 +84,26 @@ async def test_a_refused_renewal_does_not_block_the_next_login():
     assert [r.method for r in rec.requests] == ["POST", "GET", "POST", "POST", "GET"]
     assert rec.gets[0].headers["authorization"] == "Bearer tok-first"
     assert rec.gets[1].headers["authorization"] == "Bearer tok-second"
+
+
+async def test_a_refused_renewal_keeps_the_old_token():
+    clock = FakeClock()
+    answers = [token_answer("tok-first"), _answer("bad token")]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return answers.pop(0)
+        return httpx.Response(200, json=[])
+
+    rec = Recorder(handler, clock)
+    async with _client(rec, clock) as client:
+        await client.get_sessions("latest")
+        clock.now = 3300.0
+        with pytest.raises(OpenF1LoginError):
+            await client.get_drivers(1)
+        # Back before the renewal point, the client must send the stored token and log in no more.
+        clock.now = 100.0
+        await client.get_drivers(1)
+
+    assert [r.method for r in rec.requests] == ["POST", "GET", "POST", "GET"]
+    assert rec.gets[-1].headers["authorization"] == "Bearer tok-first"
