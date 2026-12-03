@@ -1,0 +1,110 @@
+[
+  [
+    "table",
+    "races",
+    "races",
+    "CREATE TABLE races (\n                season INTEGER,\n                round INTEGER,\n                url TEXT NOT NULL,\n                race_name TEXT NOT NULL,\n                circuit_id TEXT NOT NULL,\n                circuit_url TEXT NOT NULL,\n                circuit_name TEXT NOT NULL,\n                lat REAL NOT NULL,\n                long REAL NOT NULL,\n                locality TEXT NOT NULL,\n                country TEXT NOT NULL,\n                start TEXT NOT NULL,\n                fp1 TEXT,\n                fp2 TEXT,\n                fp3 TEXT,\n                qualifying TEXT,\n                sprint TEXT,\n                sprint_qualifying TEXT,\n                PRIMARY KEY (season, round)\n            )"
+  ],
+  [
+    "index",
+    "sqlite_autoindex_races_1",
+    "races",
+    null
+  ],
+  [
+    "table",
+    "drivers",
+    "drivers",
+    "CREATE TABLE drivers (\n                driver_id TEXT PRIMARY KEY,\n                permanent_number INTEGER,\n                code TEXT,\n                url TEXT,\n                given_name TEXT NOT NULL,\n                family_name TEXT NOT NULL,\n                date_of_birth TEXT,\n                nationality TEXT\n            )"
+  ],
+  [
+    "index",
+    "sqlite_autoindex_drivers_1",
+    "drivers",
+    null
+  ],
+  [
+    "table",
+    "constructors",
+    "constructors",
+    "CREATE TABLE constructors (\n                constructor_id TEXT PRIMARY KEY,\n                url TEXT NOT NULL,\n                name TEXT NOT NULL,\n                nationality TEXT NOT NULL\n            )"
+  ],
+  [
+    "index",
+    "sqlite_autoindex_constructors_1",
+    "constructors",
+    null
+  ],
+  [
+    "table",
+    "driver_standings",
+    "driver_standings",
+    "CREATE TABLE driver_standings (\n                season INTEGER,\n                driver_id TEXT,\n                position INTEGER NOT NULL,\n                position_text TEXT NOT NULL,\n                points REAL NOT NULL,\n                wins INTEGER NOT NULL,\n                constructor_ids TEXT NOT NULL,\n                PRIMARY KEY (season, driver_id),\n                FOREIGN KEY (driver_id) REFERENCES drivers(driver_id)\n            )"
+  ],
+  [
+    "index",
+    "sqlite_autoindex_driver_standings_1",
+    "driver_standings",
+    null
+  ],
+  [
+    "table",
+    "constructor_standings",
+    "constructor_standings",
+    "CREATE TABLE constructor_standings (\n                season INTEGER,\n                constructor_id TEXT,\n                position INTEGER NOT NULL,\n                position_text TEXT NOT NULL,\n                points REAL NOT NULL,\n                wins INTEGER NOT NULL,\n                PRIMARY KEY (season, constructor_id),\n                FOREIGN KEY (constructor_id) REFERENCES constructors(constructor_id)\n            )"
+  ],
+  [
+    "index",
+    "sqlite_autoindex_constructor_standings_1",
+    "constructor_standings",
+    null
+  ],
+  [
+    "table",
+    "race_results",
+    "race_results",
+    "CREATE TABLE race_results (\n                season INTEGER,\n                round INTEGER,\n                driver_id TEXT,\n                constructor_id TEXT NOT NULL,\n                number INTEGER NOT NULL,\n                position INTEGER,\n                position_text TEXT NOT NULL,\n                points REAL NOT NULL,\n                grid INTEGER NOT NULL,\n                laps INTEGER NOT NULL,\n                status TEXT NOT NULL,\n                time_millis INTEGER,\n                time_str TEXT,\n                fastest_lap_rank INTEGER,\n                fastest_lap_lap INTEGER,\n                fastest_lap_time TEXT,\n                result_order INTEGER NOT NULL,\n                PRIMARY KEY (season, round, driver_id),\n                FOREIGN KEY (driver_id) REFERENCES drivers(driver_id),\n                FOREIGN KEY (constructor_id) REFERENCES constructors(constructor_id)\n            )"
+  ],
+  [
+    "index",
+    "sqlite_autoindex_race_results_1",
+    "race_results",
+    null
+  ],
+  [
+    "table",
+    "season_drivers",
+    "season_drivers",
+    "CREATE TABLE season_drivers (\n                season INTEGER,\n                driver_id TEXT,\n                PRIMARY KEY (season, driver_id),\n                FOREIGN KEY (driver_id) REFERENCES drivers(driver_id) ON DELETE CASCADE\n            )"
+  ],
+  [
+    "index",
+    "sqlite_autoindex_season_drivers_1",
+    "season_drivers",
+    null
+  ],
+  [
+    "table",
+    "season_constructors",
+    "season_constructors",
+    "CREATE TABLE season_constructors (\n                season INTEGER,\n                constructor_id TEXT,\n                PRIMARY KEY (season, constructor_id),\n                FOREIGN KEY (constructor_id) REFERENCES constructors(constructor_id) ON DELETE CASCADE\n            )"
+  ],
+  [
+    "index",
+    "sqlite_autoindex_season_constructors_1",
+    "season_constructors",
+    null
+  ],
+  [
+    "table",
+    "refresh_log",
+    "refresh_log",
+    "CREATE TABLE refresh_log (\n                scope TEXT PRIMARY KEY,\n                fetched_at TEXT NOT NULL,\n                record_count INTEGER\n            )"
+  ],
+  [
+    "index",
+    "sqlite_autoindex_refresh_log_1",
+    "refresh_log",
+    null
+  ]
+]

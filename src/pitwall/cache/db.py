@@ -107,18 +107,10 @@ def connect(path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     return conn
 
 
-def init_schema(conn: sqlite3.Connection) -> None:
-    """Initialize the schema idempotently (DDL version 1).
-
-    Invariant: Re-running this function on an initialized connection has no side effects.
-    Failure Mode: User version is locked to 1. Schema errors fail loudly if migration is needed.
+# Each entry is run in order. SQLite stores the text as written, so keep the inner indentation.
+SCHEMA_STATEMENTS = (
+    # Race schedule schema: PK is (season, round) to ensure single entry per event.
     """
-    # Ownership: Database writes are wrapped in a transaction block.
-    with conn:
-        conn.execute("PRAGMA foreign_keys = ON;")
-
-        # Race schedule schema: PK is (season, round) to ensure single entry per event.
-        conn.execute("""
             CREATE TABLE IF NOT EXISTS races (
                 season INTEGER,
                 round INTEGER,
@@ -140,10 +132,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 sprint_qualifying TEXT,
                 PRIMARY KEY (season, round)
             );
-        """)
-
-        # Driver profile schema: PK is driver_id.
-        conn.execute("""
+        """,
+    # Driver profile schema: PK is driver_id.
+    """
             CREATE TABLE IF NOT EXISTS drivers (
                 driver_id TEXT PRIMARY KEY,
                 permanent_number INTEGER,
@@ -154,21 +145,19 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 date_of_birth TEXT,
                 nationality TEXT
             );
-        """)
-
-        # Constructor profile schema: PK is constructor_id.
-        conn.execute("""
+        """,
+    # Constructor profile schema: PK is constructor_id.
+    """
             CREATE TABLE IF NOT EXISTS constructors (
                 constructor_id TEXT PRIMARY KEY,
                 url TEXT NOT NULL,
                 name TEXT NOT NULL,
                 nationality TEXT NOT NULL
             );
-        """)
-
-        # Driver standings schema: PK is (season, driver_id).
-        # Safety Tradeoff: constructor_ids is stored as JSON-array to map one-to-many relationship without helper tables.
-        conn.execute("""
+        """,
+    # Driver standings schema: PK is (season, driver_id).
+    # Safety Tradeoff: constructor_ids is stored as JSON-array to map one-to-many relationship without helper tables.
+    """
             CREATE TABLE IF NOT EXISTS driver_standings (
                 season INTEGER,
                 driver_id TEXT,
@@ -180,10 +169,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 PRIMARY KEY (season, driver_id),
                 FOREIGN KEY (driver_id) REFERENCES drivers(driver_id)
             );
-        """)
-
-        # Constructor standings schema: PK is (season, constructor_id).
-        conn.execute("""
+        """,
+    # Constructor standings schema: PK is (season, constructor_id).
+    """
             CREATE TABLE IF NOT EXISTS constructor_standings (
                 season INTEGER,
                 constructor_id TEXT,
@@ -194,11 +182,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 PRIMARY KEY (season, constructor_id),
                 FOREIGN KEY (constructor_id) REFERENCES constructors(constructor_id)
             );
-        """)
-
-        # Race result schema: PK is (season, round, driver_id).
-        # Invariant: result_order enforces list order preservation when querying results.
-        conn.execute("""
+        """,
+    # Race result schema: PK is (season, round, driver_id).
+    # Invariant: result_order enforces list order preservation when querying results.
+    """
             CREATE TABLE IF NOT EXISTS race_results (
                 season INTEGER,
                 round INTEGER,
@@ -221,36 +208,47 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 FOREIGN KEY (driver_id) REFERENCES drivers(driver_id),
                 FOREIGN KEY (constructor_id) REFERENCES constructors(constructor_id)
             );
-        """)
-
-        # Season-scoped driver mapping schema
-        conn.execute("""
+        """,
+    # Season-scoped driver mapping schema
+    """
             CREATE TABLE IF NOT EXISTS season_drivers (
                 season INTEGER,
                 driver_id TEXT,
                 PRIMARY KEY (season, driver_id),
                 FOREIGN KEY (driver_id) REFERENCES drivers(driver_id) ON DELETE CASCADE
             );
-        """)
-
-        # Season-scoped constructor mapping schema
-        conn.execute("""
+        """,
+    # Season-scoped constructor mapping schema
+    """
             CREATE TABLE IF NOT EXISTS season_constructors (
                 season INTEGER,
                 constructor_id TEXT,
                 PRIMARY KEY (season, constructor_id),
                 FOREIGN KEY (constructor_id) REFERENCES constructors(constructor_id) ON DELETE CASCADE
             );
-        """)
-
-        # Cache metadata refresh log. PK is scope key (e.g. schedule:2026).
-        conn.execute("""
+        """,
+    # Cache metadata refresh log. PK is scope key (e.g. schedule:2026).
+    """
             CREATE TABLE IF NOT EXISTS refresh_log (
                 scope TEXT PRIMARY KEY,
                 fetched_at TEXT NOT NULL,
                 record_count INTEGER
             );
-        """)
+        """,
+)
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    """Initialize the schema idempotently (DDL version 1).
+
+    Invariant: Re-running this function on an initialized connection has no side effects.
+    Failure Mode: User version is locked to 1. Schema errors fail loudly if migration is needed.
+    """
+    # Ownership: Database writes are wrapped in a transaction block.
+    with conn:
+        conn.execute("PRAGMA foreign_keys = ON;")
+        for statement in SCHEMA_STATEMENTS:
+            conn.execute(statement)
         # Invariant: Support pre-release in-place updates by adding record_count to existing database tables.
         with contextlib.suppress(sqlite3.OperationalError):
             conn.execute("ALTER TABLE refresh_log ADD COLUMN record_count INTEGER;")
