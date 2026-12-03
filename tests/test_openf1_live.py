@@ -119,7 +119,7 @@ async def test_live_happy_path_stepped(injected_store, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             # (a) Gate closed (post-discovery, pre-tick-0)
             status_widget = app.screen.query_one("#live-status", Static)
@@ -137,7 +137,7 @@ async def test_live_happy_path_stepped(injected_store, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach second sleep")  # noqa: TRY003
+                raise AssertionError("Worker did not reach second sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
             assert table_widget.display is True
@@ -169,7 +169,7 @@ async def test_live_happy_path_stepped(injected_store, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach third sleep")  # noqa: TRY003
+                raise AssertionError("Worker did not reach third sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
             assert table_widget.display is True
@@ -270,7 +270,7 @@ def test_ac11_init_map_signature():
 
 
 @pytest.mark.asyncio
-async def test_live_view_colours(injected_store, excerpt_dir):  # noqa: C901
+async def test_live_view_colours(injected_store, excerpt_dir):  # noqa: C901 - one stepped scenario checks many states in order
     """AC-10a: Live styled rows including a driver without team_colour, suffix to status, cycling back."""
     _conn, _client, store, _requests = injected_store
     gate = SleepGate()

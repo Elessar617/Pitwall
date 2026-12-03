@@ -317,7 +317,7 @@ def test_team_colour_parsing(excerpt_dir):
 
     # dataclass stays frozen
     with pytest.raises(AttributeError):
-        d.team_colour = "F47600"  # type: ignore # noqa: PGH003
+        d.team_colour = "F47600"  # type: ignore # noqa: PGH003 - the bare ignore marks the frozen assignment the test pins
 
 
 # ---- iter15 AC-1: the OpenF1 parse-error taxonomy bridge ----

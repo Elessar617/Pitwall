@@ -67,7 +67,7 @@ async def test_degradation_containment_and_cadence() -> None:
         recorded_requests.append(request)
         if should_fail:
             # Raise connection/network errors which OpenF1Client wraps to OpenF1NetworkError
-            raise httpx.ConnectError("Connection failed")  # noqa: TRY003
+            raise httpx.ConnectError("Connection failed")  # noqa: TRY003 - the fake transport copies the text of a real connect failure
 
         url = str(request.url)
         if "sessions" in url:

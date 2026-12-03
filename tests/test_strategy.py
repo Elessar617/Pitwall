@@ -1,6 +1,6 @@
 """Strategy screen contracts (SPEC-12 AC-7..10)."""
 
-# ruff: noqa: RUF001  (pinned status literals contain the multiplication sign)
+# ruff: noqa: RUF001 - pinned status literals contain the multiplication sign
 
 import asyncio
 

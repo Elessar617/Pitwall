@@ -289,7 +289,7 @@ def test_filter_markers():
 # AC-6: subprocess test for scripts/derive_view_literals.py
 def test_derive_view_literals_script():
     script = Path(__file__).resolve().parent.parent / "scripts" / "derive_view_literals.py"
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(  # noqa: S603 - the command is a fixed list built in this test
         [sys.executable, "-I", "-S", str(script)],
         capture_output=True,
         text=True,

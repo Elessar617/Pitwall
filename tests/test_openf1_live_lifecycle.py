@@ -128,7 +128,7 @@ async def test_live_wander_away_cancels(injected_store, excerpt_dir, monkeypatch
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             # Release tick 0
             gate.release()
@@ -137,7 +137,7 @@ async def test_live_wander_away_cancels(injected_store, excerpt_dir, monkeypatch
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach second sleep")  # noqa: TRY003
+                raise AssertionError("Worker did not reach second sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             # Wander away by pressing 's' (Schedule Screen)
             await pilot.press("s")

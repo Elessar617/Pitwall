@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001
+# ruff: noqa: RUF001 - the pinned screen literals contain ambiguous signs
 """Behavior tests for the live timing views: view cycling, isolation after a replay and the map panel border."""
 
 import pytest
@@ -41,7 +41,7 @@ async def test_view_cycling_ux(injected, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             status_widget = app.screen.query_one("#live-status", Static)
             table_widget = app.screen.query_one("#live-table", DataTable)
@@ -64,7 +64,7 @@ async def test_view_cycling_ux(injected, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
             assert table_widget.display is True

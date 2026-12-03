@@ -16,7 +16,7 @@ def test_version_prints_and_exits_zero(capsys):
 
 def test_version_does_not_build_app(monkeypatch):
     def mock_build_app(args):
-        raise AssertionError("build_app should not be called")  # noqa: TRY003
+        raise AssertionError("build_app should not be called")  # noqa: TRY003 - the message names the call the test forbids
 
     monkeypatch.setattr("pitwall.cli.build_app", mock_build_app)
 

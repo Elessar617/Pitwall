@@ -65,7 +65,7 @@ async def test_live_discovery_error(injected_store):
     _conn, _client, store, _requests = injected_store
 
     async def error_handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("Connection failed")  # noqa: TRY003
+        raise httpx.ConnectError("Connection failed")  # noqa: TRY003 - the fake transport copies the text of a real connect failure
 
     transport = wrap_transport(error_handler)
     app = PitwallApp(
@@ -220,7 +220,7 @@ async def test_live_waiting_no_data(injected_store, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             # Release tick 0
             gate.release()
@@ -231,7 +231,7 @@ async def test_live_waiting_no_data(injected_store, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach second sleep")  # noqa: TRY003
+                raise AssertionError("Worker did not reach second sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             status_widget = app.screen.query_one("#live-status", Static)
             assert str(status_widget.content) == "Live: Race — waiting for data…"
@@ -315,7 +315,7 @@ async def test_live_retrying(injected_store, excerpt_dir):
     async def dynamic_handler(request: httpx.Request) -> httpx.Response:
         if fail_state and "sessions" not in str(request.url):
             recorded_requests.append(request)
-            raise httpx.ConnectError("API down")  # noqa: TRY003
+            raise httpx.ConnectError("API down")  # noqa: TRY003 - the fake transport copies the text of a real connect failure
         return await base_handler(request)
 
     transport = wrap_transport(dynamic_handler)

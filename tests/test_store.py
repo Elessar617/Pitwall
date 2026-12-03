@@ -454,7 +454,7 @@ async def test_successful_empty_fetch_becomes_cache_hit_and_stale_serves(db_conn
 
     # Configure transport to fail
     def failing_handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("Connection failed")  # noqa: TRY003
+        raise httpx.ConnectError("Connection failed")  # noqa: TRY003 - the fake transport copies the text of a real connect failure
 
     failing_client = JolpicaClient(transport=wrap_transport(failing_handler))
     store_stale = SeasonStore(db_conn, failing_client, now=lambda: stale_time)

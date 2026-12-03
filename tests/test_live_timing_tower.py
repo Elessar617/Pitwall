@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001
+# ruff: noqa: RUF001 - the pinned screen literals contain ambiguous signs
 """Behavior tests for the live timing tower: a missing or corrupt location stream and tower colours."""
 
 import shutil
@@ -38,7 +38,7 @@ async def test_tower_only_no_location(injected, excerpt_dir, tmp_path):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             status_widget = app.screen.query_one("#live-status", Static)
             table_widget = app.screen.query_one("#live-table", DataTable)
@@ -136,7 +136,7 @@ async def test_empty_location_tower_only(injected, excerpt_dir, tmp_path):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             status_widget = app.screen.query_one("#live-status", Static)
             table_widget = app.screen.query_one("#live-table", DataTable)

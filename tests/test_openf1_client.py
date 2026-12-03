@@ -125,7 +125,7 @@ async def test_500_raises_http_error() -> None:
 async def test_transport_error_raises_network_error() -> None:
     # AC-2c: a transport error raises OpenF1NetworkError
     def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("Connection failed")  # noqa: TRY003
+        raise httpx.ConnectError("Connection failed")  # noqa: TRY003 - the fake transport copies the text of a real connect failure
 
     transport = wrap_transport(handler)
     async with OpenF1Client(transport=transport) as client:

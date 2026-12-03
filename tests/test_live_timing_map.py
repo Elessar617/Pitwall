@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001
+# ruff: noqa: RUF001 - the pinned screen literals contain ambiguous signs
 """Behavior tests for the live timing track map: stepped rendering and the single driver fallback."""
 
 import asyncio
@@ -13,7 +13,7 @@ from pitwall.config import AppConfig
 
 
 @pytest.mark.asyncio
-async def test_map_render_stepped(injected, excerpt_dir):  # noqa: C901
+async def test_map_render_stepped(injected, excerpt_dir):  # noqa: C901 - one stepped scenario checks many states in order
     """AC-9 split layout (gate-stepped)."""
     _conn, _client, store, _requests = injected
     gate = SleepGate()
@@ -185,7 +185,7 @@ async def test_map_render_stepped(injected, excerpt_dir):  # noqa: C901
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             # 1. Loading state (gate closed)
             status_widget: Any = app.screen.query_one("#live-status", Static)
@@ -205,7 +205,7 @@ async def test_map_render_stepped(injected, excerpt_dir):  # noqa: C901
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
             assert table_widget.display is True
@@ -365,7 +365,7 @@ async def test_map_single_driver_fallback(injected, excerpt_dir, tmp_path):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             map_widget = app.screen.query_one("#live-map", Static)
 
@@ -378,7 +378,7 @@ async def test_map_single_driver_fallback(injected, excerpt_dir, tmp_path):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             # Verify tick 0 single-driver marker at cell (25, 36)
             grid_tick0 = list(old_expected_grid)

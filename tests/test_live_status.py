@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001  (pinned status literals contain the multiplication sign)
+# ruff: noqa: RUF001 - pinned status literals contain the multiplication sign
 
 import pytest
 

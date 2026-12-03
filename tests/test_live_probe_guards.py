@@ -130,7 +130,7 @@ def outage_names(probe) -> list[str]:
     return [e["name"] for e in of_kind(probe, "event")]
 
 
-def test_mark_outage_leaves_no_event_when_no_sample_fell_inside_the_window(build_probe, excerpt_dir):  # noqa: F811
+def test_mark_outage_leaves_no_event_when_no_sample_fell_inside_the_window(build_probe, excerpt_dir):  # noqa: F811 - pytest fixture shared from the sibling module
     outage = Outage(IN_SESSION + timedelta(seconds=25), IN_SESSION + timedelta(seconds=50))
     probe = build_probe(lambda fake: openf1_handler(excerpt_dir, fake), IN_SESSION, outage=outage)
 
@@ -139,7 +139,7 @@ def test_mark_outage_leaves_no_event_when_no_sample_fell_inside_the_window(build
     assert outage_names(probe) == []
 
 
-def test_mark_outage_records_the_start_inside_the_window_and_the_end_after_it(build_probe, excerpt_dir):  # noqa: F811
+def test_mark_outage_records_the_start_inside_the_window_and_the_end_after_it(build_probe, excerpt_dir):  # noqa: F811 - pytest fixture shared from the sibling module
     outage = Outage(IN_SESSION + timedelta(seconds=25), IN_SESSION + timedelta(seconds=50))
     probe = build_probe(lambda fake: openf1_handler(excerpt_dir, fake), IN_SESSION, outage=outage)
 

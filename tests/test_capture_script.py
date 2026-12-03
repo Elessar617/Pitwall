@@ -20,7 +20,7 @@ def test_plan_only_output():
         "1,4",
     ]
 
-    result = subprocess.run(cmd, capture_output=True, text=True)  # noqa: S603
+    result = subprocess.run(cmd, capture_output=True, text=True)  # noqa: S603 - the command is a fixed list built in this test
     assert result.returncode == 0
 
     lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
@@ -56,5 +56,5 @@ def test_plan_only_requires_args():
     # --plan-only without all three overrides exits 2 with a usage error.
     cmd = [sys.executable, str(script_path), "1285", "11291", "--plan-only"]
 
-    result = subprocess.run(cmd, capture_output=True, text=True)  # noqa: S603
+    result = subprocess.run(cmd, capture_output=True, text=True)  # noqa: S603 - the command is a fixed list built in this test
     assert result.returncode == 2

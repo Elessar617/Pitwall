@@ -103,7 +103,7 @@ def broken_factory():
         ),
     ],
 )
-async def test_probe_session_returns_by_the_deadline(build_probe, handler, factory, seconds):  # noqa: F811
+async def test_probe_session_returns_by_the_deadline(build_probe, handler, factory, seconds):  # noqa: F811 - pytest fixture shared from the sibling module
     deadline = IN_SESSION + timedelta(seconds=seconds)
     if factory is None:
         probe = build_probe(handler, IN_SESSION)
@@ -115,7 +115,7 @@ async def test_probe_session_returns_by_the_deadline(build_probe, handler, facto
     assert probe.clock() <= deadline + timedelta(seconds=SAMPLE_INTERVAL_S)
 
 
-async def test_probe_session_ends_a_run_at_the_deadline_when_the_rejoin_time_is_later(build_probe, excerpt_dir):  # noqa: F811
+async def test_probe_session_ends_a_run_at_the_deadline_when_the_rejoin_time_is_later(build_probe, excerpt_dir):  # noqa: F811 - pytest fixture shared from the sibling module
     deadline = IN_SESSION + timedelta(seconds=100)
     probe = build_probe(lambda fake: openf1_handler(excerpt_dir, fake), IN_SESSION)
 
@@ -129,7 +129,7 @@ async def test_probe_session_ends_a_run_at_the_deadline_when_the_rejoin_time_is_
 # --- P8: the probe stops when the ledger is full ----------------------------------------
 
 
-async def test_probe_stops_the_run_and_returns_when_the_ledger_is_full(build_probe, excerpt_dir):  # noqa: F811
+async def test_probe_stops_the_run_and_returns_when_the_ledger_is_full(build_probe, excerpt_dir):  # noqa: F811 - pytest fixture shared from the sibling module
     probe = build_probe(lambda fake: openf1_handler(excerpt_dir, fake), IN_SESSION)
     probe.ledger.limit = 12
     deadline = IN_SESSION + timedelta(hours=1)
@@ -263,7 +263,7 @@ def test_sample_screen_reads_no_status_when_no_screen_is_on_the_stack():
     assert record["table_shown"] is False
 
 
-async def test_run_end_records_the_return_code_of_an_app_that_exited(build_probe, excerpt_dir):  # noqa: F811
+async def test_run_end_records_the_return_code_of_an_app_that_exited(build_probe, excerpt_dir):  # noqa: F811 - pytest fixture shared from the sibling module
     probe = build_probe(
         lambda fake: openf1_handler(excerpt_dir, fake), IN_SESSION, app_factory=fake_app_factory(return_code=3)
     )
@@ -275,7 +275,7 @@ async def test_run_end_records_the_return_code_of_an_app_that_exited(build_probe
     assert run_end["return_code"] == 3
 
 
-async def test_run_end_records_a_null_return_code_when_the_app_did_not_exit(build_probe, excerpt_dir):  # noqa: F811
+async def test_run_end_records_a_null_return_code_when_the_app_did_not_exit(build_probe, excerpt_dir):  # noqa: F811 - pytest fixture shared from the sibling module
     probe = build_probe(lambda fake: openf1_handler(excerpt_dir, fake), IN_SESSION, app_factory=fake_app_factory())
 
     await probe_session(probe, Plan(deadline=IN_SESSION + timedelta(seconds=30)))
@@ -289,7 +289,7 @@ async def test_run_end_records_a_null_return_code_when_the_app_did_not_exit(buil
 
 
 async def test_run_error_detail_has_no_control_character_or_home_path_and_stays_capped(
-    build_probe,  # noqa: F811
+    build_probe,  # noqa: F811 - pytest fixture shared from the sibling module
     excerpt_dir,
     monkeypatch,
     tmp_path,

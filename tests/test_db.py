@@ -205,7 +205,7 @@ def test_ac05_asymmetry_and_insertion_order_independence(tmp_path: Path, jolpica
             shuffled_standings = list(standings)
 
             # Seed local random generator for deterministic shuffling in tests
-            rng = random.Random(42)  # noqa: S311
+            rng = random.Random(42)  # noqa: S311 - the seed is fixed and the shuffle has no security use
             rng.shuffle(shuffled_drivers)
             rng.shuffle(shuffled_standings)
 

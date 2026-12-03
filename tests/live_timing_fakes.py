@@ -49,7 +49,7 @@ def build_live_handler(
             return httpx.Response(200, json=mock_session)
 
         if fail_streams:
-            raise httpx.ConnectError("OpenF1 API connection error")  # noqa: TRY003
+            raise httpx.ConnectError("OpenF1 API connection error")  # noqa: TRY003 - the fake transport copies the text of a real connect failure
 
         mapping = {
             "drivers": "drivers.json",

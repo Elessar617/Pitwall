@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001
+# ruff: noqa: RUF001 - the pinned screen literals contain ambiguous signs
 """Behavior tests for the live timing screen: format helpers, replay states and chassis isolation."""
 
 import shutil
@@ -169,7 +169,7 @@ async def test_replay_states_stepped(injected, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             # 1. Loading state (gate closed)
             status_widget: Any = app.screen.query_one("#live-status", Static)
@@ -186,7 +186,7 @@ async def test_replay_states_stepped(injected, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
             assert table_widget.display is True
@@ -273,11 +273,11 @@ async def test_no_session_state(injected):
         assert map_widget.display is False
 
         # AC-9f: press v in no-replay state -> no-op: status text unchanged, view stays all
-        assert getattr(app.screen, "view_index") == 0  # noqa: B009
+        assert getattr(app.screen, "view_index") == 0  # noqa: B009 - the screen type has no view_index attribute
         await pilot.press("v")
         await pilot.pause()
         assert str(status_widget.content) == "No live session — start pitwall with --live or --replay <fixtures-dir>."
-        assert getattr(app.screen, "view_index") == 0  # noqa: B009
+        assert getattr(app.screen, "view_index") == 0  # noqa: B009 - the screen type has no view_index attribute
 
         # No live-replay worker ran: no worker carries the group, and the
         # injected sleep recorder never fired (public-API proof, no patching).
@@ -389,7 +389,7 @@ async def test_chassis_isolation_and_quit(injected, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             # Release tick 0
             gate.release()
@@ -400,7 +400,7 @@ async def test_chassis_isolation_and_quit(injected, excerpt_dir):
                     break
                 await pilot.pause()
             else:
-                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003
+                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
             assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
 
