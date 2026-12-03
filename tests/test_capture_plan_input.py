@@ -1,0 +1,45 @@
+"""A plan-only run checks its values before it prints, and says when it cuts the windows."""
+
+import capture_openf1_session as cap
+import pytest
+
+START = "2026-05-24T19:00:00"
+USAGE = "Usage error: "
+BAD_PLANS = {
+    "not_a_time": ("not a time", "2026-05-24T19:20:00", "1"),
+    "naive_and_aware": (START, "2026-05-24T19:20:00Z", "1"),
+    "year_9999": ("9999-12-31T23:00:00", "9999-12-31T23:59:59", "1"),
+    "end_before_start": ("2026-05-24T19:20:00", START, "1"),
+    "end_equal_to_start": (START, START, "1"),
+    "drivers_not_numbers": (START, "2026-05-24T19:20:00", "one,two"),
+}
+
+
+def plan(start: str, end: str, drivers: str) -> int:
+    return cap.main(["1285", "11291", "--plan-only", "--date-start", start, "--date-end", end, "--drivers", drivers])
+
+
+@pytest.mark.parametrize("case", BAD_PLANS)
+def test_plan_only_with_an_unusable_value_is_a_usage_error(capsys, case):
+    code = plan(*BAD_PLANS[case])
+
+    captured = capsys.readouterr()
+    assert code == cap.EXIT_USAGE
+    assert captured.out == ""
+    assert captured.err.startswith(USAGE)
+    assert len(captured.err.splitlines()) == 1
+
+
+@pytest.mark.parametrize(
+    ("end", "windows", "cut"),
+    [("2026-05-26T04:20:01", cap.MAX_WINDOWS_CAP, True), ("2026-05-26T04:20:00", cap.MAX_WINDOWS_CAP, False)],
+    ids=["2000_minutes_and_one_second", "exactly_2000_minutes"],
+)
+def test_plan_only_says_that_it_cut_the_windows(capsys, end, windows, cut):
+    code = plan(START, end, "1")
+
+    captured = capsys.readouterr()
+    assert code == cap.EXIT_OK
+    assert len(captured.out.splitlines()) == len(cap.STREAMS) + windows
+    expected = f"Plan cut at {cap.MAX_WINDOWS_CAP} windows for each driver.\n" if cut else ""
+    assert captured.err == expected

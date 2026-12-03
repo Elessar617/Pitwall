@@ -101,17 +101,31 @@ def parse_bound(value: object) -> datetime.datetime:
     return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def print_plan(session_key: int, date_start: str, date_end: str, drivers_str: str) -> None:
-    """Print the planned URLs for plan-only mode."""
-    for stream in STREAMS:
-        print(f"https://api.openf1.org/v1/{stream}?session_key={session_key}")
-
-    drivers = [int(d.strip()) for d in drivers_str.split(",") if d.strip()]
+def plan_lines(session_key: int, date_start: str, date_end: str, drivers_str: str) -> tuple[list[str], bool]:
+    """Return the planned URLs and whether the plan was cut at MAX_WINDOWS_CAP windows. Raise ValueError for a bad value."""
     start_dt = parse_bound(date_start)
     end_dt = parse_bound(date_end)
+    if not usable_bounds(start_dt, end_dt):
+        raise ValueError("--date-start and --date-end must be times, and the end must come after the start")  # noqa: TRY003 - the message goes to the user as the usage error
+    try:
+        drivers = [int(d.strip()) for d in drivers_str.split(",") if d.strip()]
+    except ValueError:
+        drivers = None
+    if drivers is None:
+        raise ValueError("--drivers must be a comma-separated list of whole numbers")  # noqa: TRY003 - the message goes to the user as the usage error
+    lines = [f"https://api.openf1.org/v1/{stream}?session_key={session_key}" for stream in STREAMS]
     for drv in drivers:
-        for start_s, end_s in location_windows(start_dt, end_dt):
-            print(location_url(session_key, drv, start_s, end_s))
+        lines.extend(location_url(session_key, drv, a, b) for a, b in location_windows(start_dt, end_dt))
+    cut = end_dt - start_dt > datetime.timedelta(minutes=10 * MAX_WINDOWS_CAP)
+    return lines, cut and bool(drivers)
+
+
+def print_plan(session_key: int, date_start: str, date_end: str, drivers_str: str) -> None:
+    """Print the planned URLs for plan-only mode. Nothing prints when a value is bad, and ValueError names it."""
+    lines, cut = plan_lines(session_key, date_start, date_end, drivers_str)
+    print("\n".join(lines))
+    if cut:
+        sys.stderr.write(f"Plan cut at {MAX_WINDOWS_CAP} windows for each driver.\n")
 
 
 class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
@@ -377,7 +391,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not args.date_start or not args.date_end or not args.drivers:
             sys.stderr.write("Usage error: --plan-only requires overrides.\n")
             return EXIT_USAGE
-        print_plan(args.session_key, args.date_start, args.date_end, args.drivers)
+        try:
+            print_plan(args.session_key, args.date_start, args.date_end, args.drivers)
+        except ValueError as exc:
+            sys.stderr.write(f"Usage error: {exc}\n")
+            return EXIT_USAGE
         return EXIT_OK
 
     return run_network_capture(args.meeting_key, args.session_key, args.date_start, args.date_end)
