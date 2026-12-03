@@ -125,6 +125,12 @@ def injected_store(db_conn, make_fixture_transport):
     asyncio.run(client.aclose())
 
 
+@pytest.fixture
+def injected(injected_store):
+    """Alias of the conftest-owned store fixture."""
+    return injected_store
+
+
 def wrap_transport(handler):
     """Single construction point for bespoke per-test transports (SPEC-03 AC-3).
 
