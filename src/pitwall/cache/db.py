@@ -11,6 +11,9 @@ CACHE_APP_NAME = "pitwall"
 DB_FILE_NAME = "pitwall.db"
 
 
+_BAD_DATE_TEXT = "a date column of the cache is not an ISO 8601 date"
+
+
 def to_db_datetime(dt: datetime.datetime | None) -> str | None:
     """Serialize a timezone-aware UTC datetime to ISO-8601 string format.
 
@@ -38,8 +41,15 @@ def from_db_datetime(val: str | None) -> datetime.datetime | None:
     """
     if val is None:
         return None
-    dt = datetime.datetime.fromisoformat(val)
-    return dt.replace(tzinfo=datetime.UTC) if dt.tzinfo is None else dt.astimezone(datetime.UTC)
+    # The raise is after the except block, so the error has no cause and no context. Both would keep the value.
+    try:
+        dt = datetime.datetime.fromisoformat(val)
+        utc = dt.replace(tzinfo=datetime.UTC) if dt.tzinfo is None else dt.astimezone(datetime.UTC)
+    except (TypeError, ValueError, OverflowError):
+        utc = None
+    if utc is None:
+        raise sqlite3.DataError(_BAD_DATE_TEXT)
+    return utc
 
 
 def to_db_date(d: datetime.date | None) -> str | None:
@@ -53,7 +63,13 @@ def from_db_date(val: str | None) -> datetime.date | None:
     """Deserialize an ISO-8601 date string back to a date object."""
     if val is None:
         return None
-    return datetime.date.fromisoformat(val)
+    try:
+        day = datetime.date.fromisoformat(val)
+    except (TypeError, ValueError):
+        day = None
+    if day is None:
+        raise sqlite3.DataError(_BAD_DATE_TEXT)
+    return day
 
 
 def _fetchall(conn: sqlite3.Connection, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
