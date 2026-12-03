@@ -20,6 +20,7 @@ class RequestPacer:
     before the next one starts. So the server sees at most 3 requests in any
     closed 1 s window and at most 30 in any closed 60 s window, for any
     network delay. The history keeps the last 30 end times only (bounded).
+    One pacer serves one event loop.
     """
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
