@@ -94,8 +94,10 @@ def location_url(session_key: int, drv: int, start_s: str, end_s: str) -> str:
     )
 
 
-def parse_bound(value: str) -> datetime.datetime:
-    """Parse an ISO time that may end in Z."""
+def parse_bound(value: object) -> datetime.datetime:
+    """Parse an ISO time that may end in Z. A value that is not text raises ValueError."""
+    if not isinstance(value, str):
+        raise ValueError("a time must be text")  # noqa: TRY003, TRY004 - the callers catch ValueError for each unusable time
     return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
@@ -231,6 +233,17 @@ def capture_streams(client: RateLimitedClient, session_key: int, fixtures_dir: P
     return drivers_data
 
 
+def usable_bounds(start: datetime.datetime, end: datetime.datetime) -> bool:
+    """True when the times mix no naive and aware value, end after start, and end plus one window fits the calendar."""
+    if (start.tzinfo is None) != (end.tzinfo is None):
+        return False
+    try:
+        end + datetime.timedelta(minutes=10)
+    except OverflowError:
+        return False
+    return end > start
+
+
 def resolve_bounds(
     client: RateLimitedClient, session_key: int, date_start: str | None, date_end: str | None, gaps: list[Gap]
 ) -> tuple[datetime.datetime, datetime.datetime] | None:
@@ -242,10 +255,13 @@ def resolve_bounds(
         if rows:
             date_start, date_end = rows[0].get("date_start"), rows[0].get("date_end")
     if date_start and date_end:
+        cause = "invalid start or end time"
         try:
-            return parse_bound(date_start), parse_bound(date_end)
+            bounds = parse_bound(date_start), parse_bound(date_end)
         except ValueError:
-            cause = "invalid start or end time"
+            bounds = None
+        if bounds is not None and usable_bounds(*bounds):
+            return bounds
     sys.stderr.write(f"Error: could not resolve session start and end times ({cause}).\n")
     gaps.append({"kind": "session_times", "cause": cause})
     return None
@@ -269,6 +285,19 @@ def fetch_locations(
             )
             continue
         points.extend(rows)
+    start, end = bounds
+    # location_windows stops at MAX_WINDOWS_CAP windows. A longer span is cut, and the manifest says where.
+    cap_span = datetime.timedelta(minutes=10 * MAX_WINDOWS_CAP)
+    if end - start > cap_span:
+        gaps.append(
+            {
+                "kind": "location_window",
+                "driver_number": drv,
+                "start": (start + cap_span).strftime("%Y-%m-%dT%H:%M:%S"),
+                "end": end.strftime("%Y-%m-%dT%H:%M:%S"),
+                "cause": "window cap reached",
+            }
+        )
     return points
 
 
