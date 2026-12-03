@@ -84,6 +84,7 @@ include = [
     "scripts/live_probe.py",
     "scripts/live_probe_checks.py",
     "scripts/live_probe_ledger.py",
+    "scripts/schedule_live_probe.py",
 ]
 exclude = ["external", "lab"]
 

@@ -1,21 +1,21 @@
 # Live Validation Checklist
 
 > [!IMPORTANT]
-> This checklist is strictly operator-run at a real, live F1 session and is never executed in CI.
+> This checklist runs at a real, live F1 session and never in CI. An operator does the manual steps. The probe in "Unattended run" does the same checks with no person present.
 
 ## Purpose
 
-This document provides a manual validation protocol for Pitwall's live-timing capabilities. It ensures that session discovery, UI state transitions, polling cadence, and data degradation paths perform correctly against the live OpenF1 API during an active session.
+This document is the validation procedure for Pitwall live timing. The procedure tests four functions with the live OpenF1 API during a session: session discovery, the status states of the screen, the request rate, and the behavior with late or missing data.
 
 ## Preconditions
 
-1. Active internet connection with access to `api.openf1.org`.
-2. Pitwall installed and runnable via `uv`.
-3. An active or recently completed F1 session is scheduled or running.
+1. An internet connection that can get to `api.openf1.org`.
+2. Pitwall, installed so that `uv` can run it.
+3. An F1 session that is in progress, or one that ended a short time ago.
 
 ## Launch
 
-Run the following command to start Pitwall in live mode:
+Start Pitwall in live mode:
 
 ```bash
 uv run pitwall --live
@@ -23,11 +23,11 @@ uv run pitwall --live
 
 ## What to verify
 
-1. **Discovery Semantics Check**: Verify that the first request is issued to `sessions?session_key=latest` to discover the active session. The application must parse the response and extract the actual numeric `session_key` to use in subsequent telemetry requests (e.g., `drivers?session_key=<session_key>`), rather than passing the `"latest"` literal string to those endpoints.
-2. **Cadence Bounds**: Ensure that the polling rate maintains a disciplined cadence of under 1 request per second (sustained `< 1 req/s` at the default interval of 10.0 seconds, which performs up to 8 requests per tick, i.e., ~0.8 req/s).
-3. **Data-Lag Caveat**: Note that location data (lat/long coordinates) may lag by hours or days compared to telemetry feeds. If so, the braille track map will not display (it requires a minimum span and point count to project the outline) and the UI must gracefully fall back to a tower-only layout with no error. The map may legitimately never appear.
-4. **404-as-Empty Handling**: Verify that individual HTTP 404 responses for streams are treated gracefully as empty streams (quiet empty windows yielding `events == ()`) and do not raise errors or crash the application.
-5. **State Transition Verification**: Confirm that the UI status transitions match the verbatim strings in the table below:
+1. **Discovery**: Make sure that the first request goes to `sessions?session_key=latest`. The app must read the numeric `session_key` from the answer. Each later request must use that number (for example `drivers?session_key=<session_key>`), not the text `latest`.
+2. **Request rate**: Make sure that the app stays below 1 request per second. At the default interval of 10.0 seconds, one tick sends a maximum of 8 requests, which is approximately 0.8 requests per second. The probe also measures the app against the OpenF1 account limit: 30 requests per minute and 3 per second for a free account (see `ship/docs/2026-07-12-research-openf1-rate-limits.md`).
+3. **Location lag**: Location data (the car coordinates) can be hours or days later than the other data. The braille track map needs a minimum span and a minimum number of points to draw the outline. Without them, the map does not show, and the screen must show the timing tower only, with no error. It is correct if the map never shows.
+4. **HTTP 404 as empty**: Make sure that the app reads an HTTP 404 answer for a stream as an empty stream (`events == ()`). A 404 must not cause an error message or a crash.
+5. **Status strings**: Make sure that each status the screen shows is exactly one of the strings in the table below:
 
 ### Verification Table
 
@@ -46,19 +46,112 @@ uv run pitwall --live
 
 ## Known degradations
 
-* **Location Lag**: Map doesn't show because location data is lagging or 404ing (location may lag by days — the map may legitimately never appear).
-* **Transient API Failures**: Table or status suffixes with ` · retrying (N)`.
-* **Out-of-Order Packets**: Location markers might arrive out of order but are handled gracefully without crashing.
+* **Location lag**: The map does not show when location data is late or answers 404. Location data can be days late, so it is correct if the map never shows.
+* **Short API failures**: The status gets the suffix ` · retrying (N)`.
+* **Records out of order**: Location records can arrive out of order. The app accepts them and does not crash.
 
 ## Failure drill
 
-1. **Disconnect Network**: Disconnect network cable/Wi-Fi. Verify status changes to `Live · data to 20:32:29 UTC · retrying (1)`.
-2. **Reconnect Network**: Reconnect network. Verify status returns to healthy `Live · data to 20:32:29 UTC` and the retrying suffix is removed.
-3. **Discovery Failure**: Block access to the sessions endpoint, verify the status displays `Live unavailable — could not reach OpenF1.` and a single notification severity error is triggered.
+1. **Disconnect the network**: Disconnect the network cable or the Wi-Fi. Make sure that the status changes to `Live · data to 20:32:29 UTC · retrying (1)`.
+2. **Connect the network again**: Make sure that the status goes back to `Live · data to 20:32:29 UTC` with no `retrying` suffix.
+3. **Discovery failure**: Block access to the sessions endpoint. Make sure that the status shows `Live unavailable — could not reach OpenF1.` and that the app shows one error notification.
+
+## Unattended run
+
+`scripts/live_probe.py` runs these checks with no person present. The probe starts the real app without a terminal, records each OpenF1 request and each status string, and writes one verdict for each check.
+
+Schedule one probe run for each session in the next 7 days (macOS, launchd):
+
+```bash
+uv run python scripts/schedule_live_probe.py install
+```
+
+Show the scheduled jobs:
+
+```bash
+uv run python scripts/schedule_live_probe.py status
+```
+
+Prove the launchd chain with one short smoke run, about 2 minutes ahead:
+
+```bash
+uv run python scripts/schedule_live_probe.py selftest
+```
+
+Remove the scheduled jobs:
+
+```bash
+uv run python scripts/schedule_live_probe.py uninstall
+```
+
+Each job starts 20 minutes before its session, holds the Mac awake, and removes itself after the run. `install` does not replace a job that is in the middle of a run.
+
+A job runs only in these conditions:
+
+- The Mac is on, and the user is logged in. A locked screen is permitted.
+- The Mac has a network connection.
+- The time zone of the Mac is the same as at the time of `install`. launchd reads the start time as local time, so run `install` again after a time-zone change.
+
+A Mac that is asleep at the start time runs the job when it wakes. A job that starts after the end of its session does not run the probe.
+
+In the `status` output, `loaded` shows that launchd holds the job. `runnable` shows that the Python program and the script of the job are on disk.
+
+Each run writes one folder, `data/live-validation/<UTC time>-<session key>/`:
+
+| File | Content |
+|---|---|
+| `REPORT.md` | One verdict for each check, with the evidence. |
+| `summary.json` | The same verdicts and the request statistics. |
+| `ledger.jsonl` | Each request, screen sample, and event, in time order. |
+| `pitwall.db` | The season cache of the app for this run. |
+
+The last line of `data/live-validation/logs/<job label>.out.log` gives the exit code and the report path. The file `<job label>.err.log` holds each error message. The exit code gives the result:
+
+| Code | Meaning |
+|---|---|
+| 0 | Live timing validated: live data during the session, sufficient coverage, the expected session, and each drill passed. |
+| 1 | A check failed. |
+| 2 | Usage error. |
+| 3 | Not validated: no check failed, but the evidence is not sufficient. |
+| 4 | OpenF1 refused access (HTTP 401 or 403), and no live data arrived. |
+| 5 | OpenF1 was unreachable for the whole run. |
+| 70 | Internal error in the probe or the scheduler. The traceback is in the `.err.log` file. |
+
+The probe injects one 45-second network outage 10 minutes after the session start. It restarts the app 25 minutes after the session start. These two drills replace steps 1 and 2 of the failure drill.
+
+The report has one row for each check:
+
+| Check | What a pass shows | Item in this checklist |
+|---|---|---|
+| The app ran without an unhandled error | No run raised an error, and no run ended with a return code other than 0. | None |
+| The ledger did not hit its record limit | The probe recorded each request and each sample. | None |
+| OpenF1 serves the app during the session | No request got HTTP 401 or 403. | Preconditions |
+| The app followed the expected session | Each `sessions` answer had the session key of the schedule. | Discovery |
+| Discovery uses latest, streams use the numeric key | The first request of each run was `sessions?session_key=latest`. Each stream request had the number. | Discovery |
+| Request rate per minute, and per second | The app stayed inside the OpenF1 account limit. | Request rate |
+| No HTTP 429 from OpenF1 | OpenF1 did not limit the app. | Request rate |
+| Every status string is in the checklist table | Each status on the screen matched one row of the verification table. | Status strings |
+| The app showed live timing data | The status had a data time, and the timing table had rows. | Status strings |
+| Data head keeps up with the clock during the session | The median delay of the data was 120 seconds or less. | None |
+| Live data covered most of the session window | The screen showed live data for 60% or more of the session. | None |
+| Each retry status follows a failed request | No `retrying (N)` showed without a failed request. A 404 alone caused none. | HTTP 404 as empty |
+| Track map appeared | The map showed. `not_observed` is correct when location data is late. | Location lag |
+| Map caption names the session circuit | The caption had the circuit that OpenF1 gave for the session. | None |
+| Outage drill: retry shown, then recovery | In the outage the table stayed, a retry showed, and the status recovered in the same run. | Failure drill, steps 1 and 2 |
+| Rejoin: the restarted app shows live data | The second run showed live data in 120 seconds or less. | None |
+
+Rebuild a report from a saved ledger:
+
+```bash
+uv run python scripts/live_probe.py --analyze data/live-validation/<run folder>
+```
+
+> [!NOTE]
+> OpenF1 answers HTTP 401 to a request without a login while a session is live (see <https://github.com/br-g/openf1/discussions/221>). A run without a login during a session ends with exit code 4.
 
 ## Post-session fixture capture
 
-After the session concludes, capture the fixture data using the script below:
+After the session ends, capture the fixture data:
 
 ```bash
 python3 scripts/capture_openf1_session.py <meeting_key> <session_key>
@@ -66,7 +159,7 @@ python3 scripts/capture_openf1_session.py <meeting_key> <session_key>
 
 ## Findings record
 
-Use this table to record observations during the live run and route them to the next planner.
+Record what you see during the live run in this table. Give the findings to the next planner.
 
 | Observed Behavior | Actual String / Output | Pass/Fail | Notes / Next Actions (Route to Next Planner) |
 |---|---|---|---|
