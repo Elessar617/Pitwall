@@ -242,6 +242,7 @@ class OpenF1Client:
             url = f"{url}?{query}"
 
         for attempt in range(MAX_RETRIES + 1):
+            unreadable = False
             response = await self._send(url)
             status = response.status_code
             if status == 404:
@@ -257,8 +258,11 @@ class OpenF1Client:
                 raise OpenF1HttpError(status)
             try:
                 return response.json()
-            except (ValueError, RecursionError) as exc:
-                raise OpenF1DataError(f"Non-JSON response body from {endpoint}") from exc  # noqa: TRY003 - the message names the endpoint
+            except (ValueError, RecursionError):
+                # The raise is after the except block and has no `from`: a cause or context would keep the body.
+                unreadable = True
+            if unreadable:
+                raise OpenF1DataError(f"Non-JSON response body from {endpoint}")  # noqa: TRY003 - the message names the endpoint
         raise OpenF1RateLimitedError()
 
     async def _get_stream(

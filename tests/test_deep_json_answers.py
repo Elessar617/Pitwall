@@ -94,3 +94,20 @@ async def test_a_jolpica_body_that_is_not_readable_json_gives_the_text_of_a_body
     expected = await _jolpica_error_text(b"Not JSON content")
 
     assert await _jolpica_error_text(body) == expected
+
+
+NO_CAUSE_BODIES = {**BODIES, "not_json": b"not json"}
+
+
+@pytest.mark.parametrize("creds", [CREDS, None], ids=["with_credentials", "without_credentials"])
+@pytest.mark.parametrize("body", list(NO_CAUSE_BODIES.values()), ids=list(NO_CAUSE_BODIES))
+async def test_a_data_answer_that_is_not_readable_json_has_no_cause_and_no_context(body, creds):
+    clock = FakeClock()
+    rec = Recorder(_token_or_body(body), clock)
+
+    async with _client(rec, clock, creds=creds) as client:
+        with pytest.raises(OpenF1DataError) as info:
+            await client.get_sessions("latest")
+
+    assert str(info.value) == "Non-JSON response body from sessions"
+    assert (info.value.__cause__, info.value.__context__) == (None, None)
