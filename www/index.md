@@ -10,7 +10,7 @@ hide:
 
 **Pitwall** is an open-source TUI companion for following F1 — live timing with a
 braille track-position map, a full season tracker, and a strategy mini-game you
-play against the actual race.
+play against a recorded race.
 </div>
 
 ```console
@@ -34,16 +34,16 @@ $ uvx --from git+https://github.com/Elessar617/Pitwall pitwall
   recorded replay that ships in the repo.
 - **Strategy mini-game** — commit a tyre + pit plan before lights out, answer
   pit-window prompts as the race unfolds, and get scored against what the
-  driver actually did.
+  driver actually did. The game plays on a recorded replay.
 
 ## Why you might like it
 
-- **It's honest about data.** Everything renders from real public telemetry and
-  timing APIs; when data lags (OpenF1 location data can trail a session), the
+- **It is honest about data.** Everything renders from real public telemetry and
+  timing APIs. When data lags (OpenF1 location data can trail a session), the
   app says so instead of pretending.
-- **It's tested like it matters.** 351 offline-deterministic tests; every
-  feature shipped through an adversarial review gate.
-- **It's a terminal app.** Starts in about a second, runs over SSH, and the
+- **It is tested like it matters.** More than 380 offline-deterministic tests
+  cover the app. Every feature shipped through an adversarial review gate.
+- **It is a terminal app.** Starts in about a second, runs over SSH, and the
   track map is drawn in braille glyphs.
 
 [Get started](getting-started.md){ .md-button .md-button--primary }

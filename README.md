@@ -15,8 +15,8 @@
 ---
 
 **Pitwall** is a Python TUI for F1: live timing with a braille track-position
-map, a full season tracker, and a strategy mini-game you play against the
-actual race.
+map, a full season tracker, and a strategy mini-game you play against a
+recorded race.
 
 ![Pitwall's live timing screen: a 22-driver timing tower with team-coloured driver codes beside a large bordered braille track map of Circuit Gilles Villeneuve, every car a team-coloured marker, captioned with the circuit and session time](www/assets/demo.svg)
 
@@ -34,6 +34,8 @@ actual race.
   recorded replay that ships in this repo.
 - **Strategy mini-game** — commit a tyre + pit plan before lights out, answer
   pit-window prompts mid-race, get scored against what the driver actually did.
+  The game plays on a recorded replay. Play during a live session is on the
+  [roadmap](ROADMAP.md).
 
 ## Run it
 
