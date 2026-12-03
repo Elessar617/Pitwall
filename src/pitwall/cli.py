@@ -2,6 +2,7 @@ import argparse
 import os
 import sqlite3
 import sys
+import textwrap
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -33,6 +34,13 @@ HELP_EPILOG = """examples:
 keys:
   s schedule, n standings, r results, p profiles, l live, g game, v views, q quit
 """
+
+
+class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Wrap option help at spaces only, so a long path stays in one piece."""
+
+    def _split_lines(self, text: str, width: int) -> list[str]:
+        return textwrap.wrap(" ".join(text.split()), width, break_long_words=False, break_on_hyphens=False)
 
 
 def _add_mode_options(parser: argparse.ArgumentParser) -> None:
@@ -79,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="pitwall",
         description="Formula 1 terminal companion for season data, replay timing, live sessions, and strategy.",
         epilog=HELP_EPILOG,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=_HelpFormatter,
     )
     parser.add_argument(
         "--version",
