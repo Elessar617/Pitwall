@@ -141,3 +141,43 @@ def test_getting_started_names_the_three_exit_codes():
 
     for code in ("0", "1", "2"):
         assert f"exit code {code}" in text
+
+
+def _assert_one_clean_line(code, capsys, runs):
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert captured.err.count("\n") == 1
+    assert captured.err.endswith("\n")
+    assert captured.err[:-1].isprintable()
+    assert runs == []
+    return captured.err
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["a\nb.db", "a\x1b[31mb.db", "a\rb.db", "a\tb.db"],
+    ids=["line_break", "escape", "carriage_return", "tab"],
+)
+def test_the_error_line_escapes_a_control_character_in_the_path(tmp_path, capsys, runs, name):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x")
+    path = str(blocker / name)
+
+    code = main(["--db-path", path])
+
+    line = _assert_one_clean_line(code, capsys, runs)
+    assert line == f"{PREFIX} {path!r}: File exists\n"
+
+
+def test_the_error_line_escapes_a_control_character_in_the_reason(tmp_path, monkeypatch, capsys, runs):
+    def broken_connect(path):
+        raise sqlite3.DatabaseError("malformed schema\nname\x1b[31m")  # noqa: TRY003 - made-up failure for the test
+
+    monkeypatch.setattr("pitwall.cli.connect", broken_connect)
+    path = str(tmp_path / "x.db")
+
+    code = main(["--db-path", path])
+
+    line = _assert_one_clean_line(code, capsys, runs)
+    assert line == f"{PREFIX} {path}: {'malformed schema\nname\x1b[31m'!r}\n"

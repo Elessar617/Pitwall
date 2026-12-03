@@ -174,6 +174,14 @@ def _cache_path(args: argparse.Namespace) -> str:
     return args.db_path if args.db_path is not None else default_db_path()
 
 
+def _one_line(text: str) -> str:
+    """Show a part of the error line as it is, or in repr form when it holds a character that is not printable.
+
+    Invariant: the error line stays one line, and no control character reaches the terminal.
+    """
+    return text if text.isprintable() else repr(text)
+
+
 def _prepare_cache(db_path: str) -> None:
     """Open the cache file, make its tables, and close it again.
 
@@ -223,7 +231,7 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         _prepare_cache(db_path)
     except (OSError, sqlite3.Error) as exc:
         reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
-        sys.stderr.write(f"pitwall: error: cannot open the cache database {db_path}: {reason}\n")
+        sys.stderr.write(f"pitwall: error: cannot open the cache database {_one_line(db_path)}: {_one_line(reason)}\n")
         return 2
     app = build_app(args, credentials)
     app.run()
