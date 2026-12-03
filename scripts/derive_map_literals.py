@@ -368,7 +368,10 @@ def main() -> None:
         _check_outline(grid_lines),
         _check_ticks(tick_results),
     ]
-    print("MATCH VERDICT: SUCCESS" if all(results) else "MATCH VERDICT: FAILED")
+    ok = all(results)
+    print("MATCH VERDICT: SUCCESS" if ok else "MATCH VERDICT: FAILED")
+    # The exit code carries the verdict, so a caller that does not read the text sees a mismatch.
+    raise SystemExit(0 if ok else 1)
 
 
 if __name__ == "__main__":

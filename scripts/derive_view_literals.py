@@ -347,26 +347,25 @@ class _Projection(NamedTuple):
         return dot_col, dot_row
 
 
-def _check_colour_table(drivers: list) -> dict:
-    """Check the team colour of each driver against EXPECTED_COLOURS and return the styles."""
-    styles = get_driver_styles(drivers)
-    for d_num, colour in EXPECTED_COLOURS.items():
-        assert styles[d_num] == f"#{colour}"  # noqa: S101 - a failed check must stop the script
-    print("--- AC-2 Colour Table Verified ---")
-    return styles
+def _check_colour_table(styles: dict) -> bool:
+    """Compare the team colour of each driver with EXPECTED_COLOURS."""
+    if all(styles.get(d_num) == f"#{colour}" for d_num, colour in EXPECTED_COLOURS.items()):
+        print("--- AC-2 Colour Table Verified ---")
+        return True
+    print("  [FAIL] AC-2 colour table mismatch!")
+    return False
 
 
-def _check_location_all_facts() -> list:
-    """Load location_all and check its record count, driver count and time order."""
-    loc_all = _load("location_all")
-    assert len(loc_all) == 3300  # noqa: S101 - a failed check must stop the script
+def _check_location_all_facts(loc_all: list) -> bool:
+    """Check the record count, the driver count and the time order of location_all."""
     distinct_drivers = {r["driver_number"] for r in loc_all}
-    assert len(distinct_drivers) >= 18  # noqa: S101 - a failed check must stop the script
-    # Sortedness
     keys = [(_parse_ts(r["date"]), r["driver_number"]) for r in loc_all]
-    assert all(keys[i] <= keys[i + 1] for i in range(len(keys) - 1))  # noqa: S101 - a failed check must stop the script
-    print("--- AC-1c location_all Facts Verified ---")
-    return loc_all
+    in_order = all(keys[i] <= keys[i + 1] for i in range(len(keys) - 1))
+    if len(loc_all) == 3300 and len(distinct_drivers) >= 18 and in_order:
+        print("--- AC-1c location_all Facts Verified ---")
+        return True
+    print("  [FAIL] AC-1c location_all facts mismatch!")
+    return False
 
 
 def _derive_projection(loc_all: list) -> _Projection:
@@ -475,19 +474,28 @@ def _print_status_strings() -> None:
             print(f"  Status: {base}{suffix}")
 
 
-def _assert_expected(outline: list, cells_t0: dict, cells_end: dict, view_cells: dict, view_offsets: dict) -> None:
-    """Compare each derived table with its pinned copy. A mismatch raises AssertionError."""
-    assert tuple(outline) == EXPECTED_OUTLINE  # noqa: S101 - a failed check must stop the script
-    assert cells_t0 == EXPECTED_CELLS_T0  # noqa: S101 - a failed check must stop the script
-    assert cells_end == EXPECTED_CELLS_END  # noqa: S101 - a failed check must stop the script
-    assert view_cells == EXPECTED_VIEW_CELLS_T0  # noqa: S101 - a failed check must stop the script
-    assert view_offsets == EXPECTED_SPAN_OFFSETS_T0  # noqa: S101 - a failed check must stop the script
+def _check_expected(outline: list, cells_t0: dict, cells_end: dict, view_cells: dict, view_offsets: dict) -> bool:
+    """Compare each derived table with its pinned copy. Print one line for each table that differs."""
+    tables = [
+        ("EXPECTED_OUTLINE", tuple(outline), EXPECTED_OUTLINE),
+        ("EXPECTED_CELLS_T0", cells_t0, EXPECTED_CELLS_T0),
+        ("EXPECTED_CELLS_END", cells_end, EXPECTED_CELLS_END),
+        ("EXPECTED_VIEW_CELLS_T0", view_cells, EXPECTED_VIEW_CELLS_T0),
+        ("EXPECTED_SPAN_OFFSETS_T0", view_offsets, EXPECTED_SPAN_OFFSETS_T0),
+    ]
+    differing = [name for name, derived, expected in tables if derived != expected]
+    for name in differing:
+        print(f"  [FAIL] {name} mismatch!")
+    return not differing
 
 
 def main() -> None:
+    # No check is an `assert`: `python -O` removes each `assert`, and then a mismatch gives a success verdict.
     drivers = _load("drivers")
-    styles = _check_colour_table(drivers)
-    loc_all = _check_location_all_facts()
+    styles = get_driver_styles(drivers)
+    colours_ok = _check_colour_table(styles)
+    loc_all = _load("location_all")
+    facts_ok = _check_location_all_facts(loc_all)
 
     proj = _derive_projection(loc_all)
     _print_projection(proj)
@@ -508,12 +516,15 @@ def main() -> None:
     events = merge_raw_events()
     state_t0 = fold_events([e for e in events if e[0] <= t0])
     view_cells, view_offsets = _derive_view_cells(markers_t0, state_t0[0], drivers, proj)
-    _assert_expected(outline, cells_t0, cells_end, view_cells, view_offsets)
+    tables_ok = _check_expected(outline, cells_t0, cells_end, view_cells, view_offsets)
 
     state_end = fold_events(events)
     _print_timing_views([("Tick-0", state_t0), ("End-State", state_end)], drivers, _load("stints"), styles)
     _print_status_strings()
-    print("MATCH VERDICT: SUCCESS")
+    # Each check ran, so one failure hides no other. The exit code carries the verdict.
+    ok = colours_ok and facts_ok and tables_ok
+    print("MATCH VERDICT: SUCCESS" if ok else "MATCH VERDICT: FAILED")
+    raise SystemExit(0 if ok else 1)
 
 
 if __name__ == "__main__":

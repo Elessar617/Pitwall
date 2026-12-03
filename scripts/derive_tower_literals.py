@@ -222,8 +222,8 @@ def build_and_sort_rows(
     return [x[2] for x in rows]
 
 
-def verify_rows(final_rows: list[tuple[str, ...]]) -> None:
-    """Print timing tower rows and check verification against SPEC AC-7.
+def verify_rows(final_rows: list[tuple[str, ...]]) -> bool:
+    """Print timing tower rows and check verification against SPEC AC-7. Return True when the rows match.
 
     Loop Bound: Bounded by 22 target rows.
     """
@@ -239,10 +239,12 @@ def verify_rows(final_rows: list[tuple[str, ...]]) -> None:
             match = False
 
     print("--- Verdict ---")
-    if match and len(final_rows) == len(EXPECTED_AC7):
+    ok = match and len(final_rows) == len(EXPECTED_AC7)
+    if ok:
         print("MATCH VERDICT: SUCCESS (Printed rows EXACTLY match the SPEC AC-7 table)")
     else:
         print("MATCH VERDICT: FAILED (Printed rows do NOT match the SPEC AC-7 table)")
+    return ok
 
 
 def _parse_ts(value: str) -> datetime:
@@ -325,7 +327,9 @@ def main() -> None:
         current_laps,
     )
 
-    verify_rows(final_rows)
+    ok = verify_rows(final_rows)
+    # The exit code carries the verdict, so a caller that does not read the text sees a mismatch.
+    raise SystemExit(0 if ok else 1)
 
 
 if __name__ == "__main__":
