@@ -32,6 +32,8 @@ packages = ["src/pitwall"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src/pitwall"]
+# The live-probe tooling in scripts/ is imported by its tests as top-level modules.
+pythonpath = ["scripts"]
 addopts = "--doctest-modules"
 asyncio_mode = "auto"
 
@@ -76,5 +78,15 @@ ignore = [
 "tests/*" = ["S101"]
 
 [tool.ty.src]
-include = ["src", "tests"]
+include = [
+    "src",
+    "tests",
+    "scripts/live_probe.py",
+    "scripts/live_probe_checks.py",
+    "scripts/live_probe_ledger.py",
+]
 exclude = ["external", "lab"]
+
+[tool.ty.environment]
+# The live-probe tooling in scripts/ is imported by its tests as top-level modules.
+extra-paths = ["scripts"]
