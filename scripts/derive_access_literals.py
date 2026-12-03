@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+
+"""Derive the access literals of iteration 17 from the real code and the real documents.
+
+Run from the repo root:  uv run python scripts/derive_access_literals.py
+
+Every comparison prints the EXPECTED value (typed here from the SPEC tables) and the DERIVED
+value (computed from the code or read from a document) on separate lines. The last line is
+`MATCH VERDICT: SUCCESS` only when every comparison matched.
+"""
+
+import ast
+import asyncio
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+from live_probe_checks import classify_status
+
+from pitwall.openf1 import OpenF1AccessDeniedError, OpenF1Client, OpenF1Credentials, OpenF1LoginError
+from pitwall.openf1.auth import CredentialsError, credentials_from_env
+from pitwall.openf1.live import LiveSource
+from pitwall.openf1.models import Session
+from pitwall.openf1.pacer import RequestPacer
+from pitwall.screens import live_status
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CHECKLIST = REPO_ROOT / "ship" / "live-validation-checklist.md"
+MAX_FUNCTION_LINES = 60
+MAX_FILE_LINES = 800
+ALLOWED_LONG_FUNCTIONS = {"parse_args", "_replay_worker"}
+CHANGED_FILES = (
+    "src/pitwall/openf1/__init__.py",
+    "src/pitwall/openf1/auth.py",
+    "src/pitwall/openf1/client.py",
+    "src/pitwall/openf1/errors.py",
+    "src/pitwall/openf1/live.py",
+    "src/pitwall/openf1/models.py",
+    "src/pitwall/openf1/pacer.py",
+    "src/pitwall/screens/live_status.py",
+    "src/pitwall/screens/live_timing.py",
+    "src/pitwall/app.py",
+    "src/pitwall/cli.py",
+    "scripts/live_probe.py",
+    "scripts/live_probe_checks.py",
+    "scripts/derive_access_literals.py",
+)
+
+# EXPECTED strings: typed from the "Pinned strings" table of the SPEC. {N} is the HTTP status.
+EXPECTED_STATUS = {
+    "S-REFUSED-ANON": (
+        "Live unavailable — OpenF1 refused access (HTTP 401). "
+        "Live data needs an OpenF1 subscription: set OPENF1_USERNAME and OPENF1_PASSWORD.",
+        "refused",
+    ),
+    "S-REFUSED-AUTH": (
+        "Live unavailable — OpenF1 refused access (HTTP 403). Check that the account has an OpenF1 subscription.",
+        "refused",
+    ),
+    "S-LOGIN": (
+        "Live unavailable — OpenF1 login failed (HTTP 401). Check OPENF1_USERNAME and OPENF1_PASSWORD.",
+        "login_failed",
+    ),
+    "S-LOGIN-OTHER": ("Live unavailable — OpenF1 login failed (HTTP 500).", "login_failed"),
+    "S-STOP-REFUSED": ("Live stopped — OpenF1 refused access (HTTP 403).", "stopped_refused"),
+    "S-STOP-LOGIN": ("Live stopped — OpenF1 login failed (HTTP 401).", "stopped_refused"),
+}
+EXPECTED_NOTIFICATION = {"N-REFUSED": "OpenF1 refused access (HTTP 401)", "N-LOGIN": "OpenF1 login failed (HTTP 401)"}
+EXPECTED_USAGE = {
+    "E-HALF-P": "OPENF1_PASSWORD is not set, but OPENF1_USERNAME is set. Set both or neither.",
+    "E-HALF-U": "OPENF1_USERNAME is not set, but OPENF1_PASSWORD is set. Set both or neither.",
+}
+EXPECTED_OLD_STATUS = {
+    "Connecting to live session…": "connecting",
+    "No live session — start pitwall with --live or --replay <fixtures-dir>.": "not_live",
+    "Live: Race — waiting for data…": "waiting",
+    "Live · data to 20:32:29 UTC": "ticking",
+    "Live · data to 20:32:29 UTC · retrying (1)": "ticking",
+    "Live ended · data to 20:32:29 UTC": "ended",
+    "Live unavailable — could not reach OpenF1.": "unreachable",
+    "Live unavailable — no session found.": "no_session",
+    "Live: Race has not started — begins 19:00 UTC.": "upcoming",
+    "Live unavailable — latest session (Race) ended 21:00 UTC.": "session_ended",
+}
+# EXPECTED budget numbers: typed from the "Request budget" section of the SPEC.
+EXPECTED_BUDGET = {
+    "requests in the first 60 s": 22,
+    "worst closed 60 s window in the first 120 s": 26,
+    "worst closed 1 s window": 3,
+    "token requests in 70 minutes": 2,
+    "requests of tick 0": 8,
+    "requests of tick 1": 6,
+    "requests of tick 6 (stints)": 7,
+    "worst closed 60 s window in 70 minutes is at most 30": True,
+    "contrast: P=10 s without the pacer breaks the 3 per second limit": True,
+    "contrast: P=10 s without the pacer breaks the 30 per minute limit": True,
+}
+
+results: list[bool] = []
+
+
+def compare(label: str, expected: object, derived: object) -> None:
+    ok = expected == derived
+    results.append(ok)
+    print(f"  {'MATCH   ' if ok else 'MISMATCH'} {label}")
+    print(f"    expected: {expected!r}")
+    print(f"    derived : {derived!r}")
+
+
+def derive_strings() -> None:
+    print("1. status, notification and usage strings (expected vs built by the code)")
+    built = {
+        "S-REFUSED-ANON": live_status.discovery_status(OpenF1AccessDeniedError(401), has_credentials=False),
+        "S-REFUSED-AUTH": live_status.discovery_status(OpenF1AccessDeniedError(403), has_credentials=True),
+        "S-LOGIN": live_status.discovery_status(OpenF1LoginError(401), has_credentials=True),
+        "S-LOGIN-OTHER": live_status.discovery_status(OpenF1LoginError(500), has_credentials=True),
+        "S-STOP-REFUSED": live_status.stopped_status(OpenF1AccessDeniedError(403)),
+        "S-STOP-LOGIN": live_status.stopped_status(OpenF1LoginError(401)),
+    }
+    for name, (text, _state) in EXPECTED_STATUS.items():
+        compare(name, text, built[name])
+    compare("N-REFUSED", EXPECTED_NOTIFICATION["N-REFUSED"], str(OpenF1AccessDeniedError(401)))
+    compare("N-LOGIN", EXPECTED_NOTIFICATION["N-LOGIN"], str(OpenF1LoginError(401)))
+    for name, env in (("E-HALF-P", {"OPENF1_USERNAME": "u"}), ("E-HALF-U", {"OPENF1_PASSWORD": "p"})):
+        compare(name, EXPECTED_USAGE[name], _usage_error(env))
+
+
+def _usage_error(environ: dict[str, str]) -> str:
+    try:
+        credentials_from_env(environ)
+    except CredentialsError as exc:
+        return str(exc)
+    return "no error"
+
+
+def checklist_strings() -> list[str]:
+    """The first backticked cell of each table row of the checklist."""
+    found = []
+    for line in CHECKLIST.read_text(encoding="utf-8").splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.startswith("| ") and len(cells) >= 3 and cells[1].startswith("`") and cells[1].endswith("`"):
+            found.append(cells[1].strip("`"))
+    return found
+
+
+def derive_checklist() -> None:
+    print("2. new status strings against the checklist table and classify_status")
+    table = checklist_strings()
+    for name, (text, state) in EXPECTED_STATUS.items():
+        compare(f"{name} is a row of the checklist table", True, text in table)
+        compare(f"{name} state", state, classify_status(text))
+    print("3. the ten old status strings (no regression)")
+    for text, state in EXPECTED_OLD_STATUS.items():
+        compare(f"row present: {text}", True, text in table)
+        compare(f"state of: {text}", state, classify_status(text))
+
+
+class _Clock:
+    """A fake clock. Its sleep moves it, so no run waits on real time."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class _NoPacing(RequestPacer):
+    """The contrast: a pacer that never makes a request wait."""
+
+    def next_start(self, now: float) -> float:
+        return now
+
+
+T0 = datetime(2026, 5, 24, 19, 0, tzinfo=UTC)
+SESSION = Session(11291, 1285, "Race", T0, T0 + timedelta(hours=2))
+SESSION_ROW = {
+    "session_key": 11291,
+    "meeting_key": 1285,
+    "session_name": "Race",
+    "date_start": "2026-05-24T19:00:00+00:00",
+    "date_end": "2026-05-24T21:00:00+00:00",
+}
+DRIVER_ROW = {"driver_number": 1, "name_acronym": "VER", "full_name": "Max Verstappen", "team_name": "Red Bull"}
+SIM_CREDENTIALS = OpenF1Credentials(username="sim", password="pw-SECRET-1")  # noqa: S106 - made-up simulation value
+
+
+def window_maximum(times: list[float], width: float) -> int:
+    ordered = sorted(times)
+    return max((sum(1 for t in ordered[i:] if t <= start + width) for i, start in enumerate(ordered)), default=0)
+
+
+async def simulate(poll_s: float, horizon_s: float, *, paced: bool) -> tuple[list[float], int, list[int]]:
+    """Run the real client and LiveSource over a fake server. Return start times, token POSTs, per-tick counts."""
+    clock = _Clock()
+    starts: list[float] = []
+    posts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal posts
+        starts.append(clock.now)
+        if request.method == "POST":
+            posts += 1
+            return httpx.Response(200, json={"access_token": "tok-SECRET-2", "expires_in": "3600"})
+        name = request.url.path.rstrip("/").rsplit("/", 1)[-1]
+        rows = {"sessions": [SESSION_ROW], "drivers": [DRIVER_ROW]}.get(name, [])
+        return httpx.Response(200, json=rows)
+
+    pacer = RequestPacer(clock=clock) if paced else _NoPacing(clock=clock)
+    client = OpenF1Client(
+        transport=httpx.MockTransport(handler), sleep=clock.sleep, credentials=SIM_CREDENTIALS, pacer=pacer
+    )
+    source = LiveSource(
+        client,
+        SESSION,
+        poll_interval_s=poll_s,
+        sleep=clock.sleep,
+        clock=lambda: T0 + timedelta(minutes=10, seconds=clock.now),
+    )
+    per_tick: list[int] = []
+    async with client:
+        await client.get_sessions("latest")
+        before = len(starts)
+        async for _tick in source.ticks():
+            per_tick.append(len(starts) - before)
+            before = len(starts)
+            if clock.now >= horizon_s:
+                break
+    return starts, posts, per_tick
+
+
+def derive_budget() -> None:
+    print("4. request budget, simulated with the real client, pacer and LiveSource")
+    starts, posts, per_tick = asyncio.run(simulate(15.0, 70 * 60.0, paced=True))
+    first_120 = [t for t in starts if t <= 120.0]
+    derived = {
+        "requests in the first 60 s": len([t for t in starts if t <= 60.0]),
+        "worst closed 60 s window in the first 120 s": window_maximum(first_120, 60.0),
+        "worst closed 1 s window": window_maximum(starts, 1.0),
+        "token requests in 70 minutes": posts,
+        "requests of tick 0": per_tick[0],
+        "requests of tick 1": per_tick[1],
+        "requests of tick 6 (stints)": per_tick[6],
+        "worst closed 60 s window in 70 minutes is at most 30": window_maximum(starts, 60.0) <= 30,
+    }
+    contrast, _posts, _ticks = asyncio.run(simulate(10.0, 10 * 60.0, paced=False))
+    derived["contrast: P=10 s without the pacer breaks the 3 per second limit"] = window_maximum(contrast, 1.0) > 3
+    derived["contrast: P=10 s without the pacer breaks the 30 per minute limit"] = window_maximum(contrast, 60.0) > 30
+    print(f"  P=15 s with the pacer: 70 min, {len(starts)} requests, per-tick counts {per_tick[:7]}")
+    print(
+        f"  P=10 s no pacer: 10 min, 1 s max {window_maximum(contrast, 1.0)}, 60 s max {window_maximum(contrast, 60.0)}"
+    )
+    for label, expected in EXPECTED_BUDGET.items():
+        compare(label, expected, derived[label])
+
+
+def long_functions(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and node.end_lineno is not None
+        and node.end_lineno - node.lineno + 1 > MAX_FUNCTION_LINES
+    ]
+
+
+def derive_sizes() -> None:
+    print("5. size caps of the changed files")
+    long_found: list[str] = []
+    for relative in CHANGED_FILES:
+        path = REPO_ROOT / relative
+        long_found += long_functions(path)
+        lines = len(path.read_text(encoding="utf-8").splitlines())
+        compare(f"{relative} is at most {MAX_FILE_LINES} lines", True, lines <= MAX_FILE_LINES)
+    compare(
+        f"functions over {MAX_FUNCTION_LINES} lines in the changed files",
+        sorted(ALLOWED_LONG_FUNCTIONS),
+        sorted(long_found),
+    )
+
+
+def main() -> int:
+    derive_strings()
+    derive_checklist()
+    derive_budget()
+    derive_sizes()
+    failed = results.count(False)
+    print(f"{len(results)} comparisons, {failed} mismatched")
+    print("MATCH VERDICT: SUCCESS" if failed == 0 else "MATCH VERDICT: FAILED")
+    return 0 if failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
