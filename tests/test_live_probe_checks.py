@@ -419,8 +419,9 @@ def test_map_caption_check_is_not_observed_when_the_map_never_showed():
 
 
 def drill(*during_and_after: dict[str, Any]) -> list[dict[str, Any]]:
-    """An outage from +100 s to +145 s with healthy data before it."""
-    return [ticking(90), event(100, "outage_start"), event(145, "outage_end"), *during_and_after]
+    """An outage from +100 s to +145 s with healthy data before it and one request that met the outage."""
+    injected = http(110, status=None, error="ConnectError", injected=True)
+    return [ticking(90), event(100, "outage_start"), injected, event(145, "outage_end"), *during_and_after]
 
 
 def test_outage_drill_passes_on_retry_then_recovery():
@@ -461,6 +462,29 @@ def test_outage_drill_is_not_observed_when_the_app_had_no_data_before_the_outage
 def test_outage_drill_is_not_observed_when_the_run_stopped_inside_the_outage():
     records = [ticking(90), event(100, "outage_start"), ticking(120, suffix=" · retrying (1)")]
     assert check_outage_drill(records).verdict == "not_observed"
+
+
+def test_outage_drill_is_not_observed_when_no_request_of_the_run_met_the_outage():
+    records = [ticking(90), event(100, "outage_start"), event(145, "outage_end")]
+    records += [ticking(120, suffix=" · retrying (1)"), ticking(170)]
+    check = check_outage_drill(records)
+    assert check.verdict == "not_observed"
+    assert "no request of run 1 met the outage" in check.evidence
+
+
+def test_outage_drill_ignores_an_injected_request_of_another_run():
+    other = http(110, status=None, error="ConnectError", injected=True, phase="run-2")
+    records = [ticking(90), event(100, "outage_start"), other, event(145, "outage_end")]
+    records += [ticking(120, suffix=" · retrying (1)"), ticking(170)]
+    assert check_outage_drill(records).verdict == "not_observed"
+
+
+def test_outage_drill_says_the_app_was_not_running_when_the_window_passed_unsampled():
+    settings = {"outage_at": at(100), "outage_for": 45.0}
+    records = [event(0, "probe_start", settings=settings), ticking(200)]
+    check = check_outage_drill(records)
+    assert check.verdict == "not_observed"
+    assert "not running in the outage window" in check.evidence
 
 
 def test_crash_check_fails_on_a_run_error_event():

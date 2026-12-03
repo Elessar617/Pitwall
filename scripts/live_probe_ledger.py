@@ -8,6 +8,7 @@ re-exports every public name, so callers keep importing them from live_probe.
 
 import json
 import math
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -36,9 +37,30 @@ SESSION_META_KEYS = (
 )
 
 
+_SECRET_KEYS = r"(?:access_token|refresh_token|password)"  # noqa: S105 - a regex of field names, not a credential
+# Order matters: the quoted form first, so the bare form never sees a quote.
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # A token is long. A short word after "bearer" is prose, unless the text ends there (a token cut by a cap).
+    (re.compile(r"\b(bearer)\s+(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z0-9._~+/=-]+$)", re.IGNORECASE), r"\1 [REDACTED]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)*"), "[REDACTED]"),
+    (re.compile(rf"({_SECRET_KEYS}[\"']?\s*[:=]\s*)([\"'])[^\"']*[\"']?", re.IGNORECASE), r"\1\2[REDACTED]\2"),
+    (re.compile(rf"({_SECRET_KEYS}[\"']?\s*[:=]\s*)[^\s\"'&,;}}]+", re.IGNORECASE), r"\1[REDACTED]"),
+)
+
+
+def _scrub_secrets(text: str) -> str:
+    """Hide a bearer token, a JWT, and the value of a token or password field."""
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def clean_text(text: str, limit: int | None = None) -> str:
-    """Replace every non-printable character (newline, escape, tab) with a space, then cap the length."""
-    cleaned = "".join(char if char.isprintable() else " " for char in text)
+    """Hide secrets, replace every non-printable character with a space, then cap the length.
+
+    The scrub runs before the cap, so a token cut short by the cap is still hidden.
+    """
+    cleaned = "".join(char if char.isprintable() else " " for char in _scrub_secrets(text))
     return cleaned if limit is None else cleaned[:limit]
 
 
@@ -72,10 +94,10 @@ class Ledger:
             self._write({"kind": "event", "ts": stamp, "name": "ledger_full", "run": 0, "limit": self.limit})
 
 
-def _parse_line(path: Path, number: int, line: str) -> Record:
-    """Parse one ledger line; a line that is not a JSON object is an error with its line number."""
+def _parse_line(path: Path, number: int, line: bytes) -> Record:
+    """Parse one ledger line; a line that is not a UTF-8 JSON object is an error with its line number."""
     try:
-        record = json.loads(line)
+        record = json.loads(line.decode("utf-8"))
     except ValueError as exc:
         raise ValueError(f"{path}:{number}: not valid JSON") from exc  # noqa: TRY003 - names the bad line
     if not isinstance(record, dict):
@@ -86,10 +108,14 @@ def _parse_line(path: Path, number: int, line: str) -> Record:
 def read_ledger(path: Path) -> list[Record]:
     """Load a saved ledger.
 
-    A last line that is not JSON is a write cut short by a kill. It is skipped
-    with one warning. A bad line anywhere else is an error with its line number.
+    A last line that is not valid UTF-8 or not JSON is a write cut short by a
+    kill. It is skipped with one warning. A bad line anywhere else is an error
+    with its line number. Lines split on the newline byte only: a status text
+    may hold U+2028 or U+0085, which json.dumps writes raw.
     """
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = path.read_bytes().split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()
     records: list[Record] = []
     for number, line in enumerate(lines, start=1):
         try:

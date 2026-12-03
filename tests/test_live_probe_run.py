@@ -3,6 +3,7 @@
 import asyncio
 import signal
 import subprocess
+import threading
 from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -189,6 +190,8 @@ async def test_run_records_a_probe_timeout_and_still_writes_the_report(tmp_path,
     monkeypatch.setattr(live_probe, "install_stop_handlers", lambda loop, task: None)
     monkeypatch.setattr(live_probe, "read_build", lambda: {"version": "t", "commit": None, "dirty": None})
     monkeypatch.setattr(live_probe, "BACKSTOP_GRACE_S", -10_000.0)
+    # The negative grace would give the real watchdog a negative interval: it would end the test process.
+    monkeypatch.setattr(live_probe, "arm_watchdog", lambda limit_s: threading.Timer(1e9, lambda: None))
     args = plan_args("--out-dir", str(tmp_path), "--max-duration", "900")
 
     code = await live_probe._run(args)

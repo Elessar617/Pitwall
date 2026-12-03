@@ -258,7 +258,10 @@ async def test_recording_transport_never_stores_a_token_response_or_a_request_he
     assert ledger.records[1]["detail"] is None
     for secret in ("USER-VALUE", "PASS-VALUE", "HEADER-VALUE"):
         assert secret not in written
-    assert written.count("TOKEN-VALUE") == 2  # only the refused non-token request kept its body
+    # Only the refused non-token request kept its body. Its detail text stays;
+    # the access_token value in it is redacted.
+    assert written.count("TOKEN-VALUE") == 1
+    assert '\\"access_token\\":\\"[REDACTED]\\"' in written
 
 
 async def test_recording_transport_injects_an_outage_without_calling_openf1(tmp_path):

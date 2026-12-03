@@ -26,9 +26,11 @@ import argparse
 import asyncio
 import json
 import math
+import os
 import signal
 import subprocess
 import sys
+import threading
 import traceback
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
@@ -82,6 +84,7 @@ MAX_DURATION_S = 6 * 3600.0
 DEFAULT_MAX_MEDIAN_LAG_S = 120.0
 MAX_WATCH_INTERVAL_S = 600.0
 BACKSTOP_GRACE_S = 120.0
+WATCHDOG_GRACE_S = 300.0
 GIT_TIMEOUT_S = 5
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 SCREEN_SIZE = (120, 40)
@@ -242,14 +245,20 @@ def sample_screen(app: PitwallApp, run: int, moment: datetime, previous: str | N
 
 
 def _mark_outage(probe: Probe, run: int, now: datetime) -> None:
-    """Record the moment the injected outage starts and the moment it ends, once each."""
+    """Record the start at a sample inside the outage and the end at the first sample after it, once each.
+
+    A window that passed with no sample inside it leaves no event: the drill
+    never ran, and the report must not call that a failure.
+    """
     outage = probe.transport.outage
     if outage is None:
         return
-    for name, moment in (("outage_start", outage.start), ("outage_end", outage.end)):
-        if now >= moment and name not in probe.outage_events:
-            probe.outage_events.add(name)
-            probe.ledger.add(_event(probe, name, run))
+    if "outage_start" not in probe.outage_events and outage.covers(now):
+        probe.outage_events.add("outage_start")
+        probe.ledger.add(_event(probe, "outage_start", run))
+    if "outage_start" in probe.outage_events and "outage_end" not in probe.outage_events and now >= outage.end:
+        probe.outage_events.add("outage_end")
+        probe.ledger.add(_event(probe, "outage_end", run))
 
 
 def _stop_reason(probe: Probe, app: PitwallApp, status: str | None, now: datetime) -> str | None:
@@ -596,8 +605,77 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class Watchdog(Protocol):
+    daemon: bool
+
+    def start(self) -> None: ...
+
+    def cancel(self) -> None: ...
+
+
+def arm_watchdog(
+    limit_s: float,
+    *,
+    timer: Callable[..., Watchdog] = threading.Timer,
+    kill: Callable[[int], object] = os._exit,
+) -> Watchdog:
+    """Start a daemon timer that ends the process with EXIT_INTERNAL after `limit_s` seconds.
+
+    Last resort for an app that never stops after the backstop cancel. Without
+    it the process lives on, and under the scheduler `caffeinate` keeps the Mac awake.
+    """
+
+    def fire() -> None:
+        print(f"live_probe: watchdog expired after {limit_s:g} s; the probe is stuck and ends now", file=sys.stderr)
+        kill(EXIT_INTERNAL)
+
+    watchdog = timer(limit_s, fire)
+    watchdog.daemon = True
+    watchdog.start()
+    return watchdog
+
+
+async def _close_transport(inner: httpx.AsyncBaseTransport, task: asyncio.Task[Any]) -> None:
+    """Close the transport. A signal during the close must not cost the report."""
+    try:
+        await inner.aclose()
+    except asyncio.CancelledError:
+        # Failure mode: the first stop signal arrived while the close ran. The
+        # close is over either way, so clear the cancel and go on to the report.
+        task.uncancel()
+
+
+async def _session_part(probe: Probe, plan: Plan, task: asyncio.Task[Any]) -> None:
+    """Run the session under the backstop; a signal or a probe defect still leaves its ledger event."""
+    ledger = probe.ledger
+
+    def record_timeout() -> None:
+        ledger.add({"kind": "event", "ts": _utc_now().isoformat(), "name": "probe_timeout", "run": 0})
+
+    try:
+        # Backstop: a hang in the app or the network must not hold the report back.
+        await run_with_backstop(probe_session(probe, plan), backstop_limit_s(plan.deadline, _utc_now()), record_timeout)
+    except asyncio.CancelledError:
+        # A signal stopped the probe (logout, shutdown, Ctrl-C). The evidence
+        # recorded so far still gets its report.
+        task.uncancel()
+        ledger.add({"kind": "event", "ts": _utc_now().isoformat(), "name": "probe_interrupted", "run": 0})
+    except Exception as exc:
+        # Failure mode: a defect in the probe. The run cannot be trusted, so the
+        # ledger says so (exit code 70) and the report still gets written.
+        traceback.print_exc()
+        ledger.add(
+            {"kind": "event", "ts": _utc_now().isoformat(), "name": "probe_error", "run": 0, "error": error_detail(exc)}
+        )
+
+
 async def _run(args: argparse.Namespace) -> int:
     """Probe one session against the real OpenF1 API and write its report."""
+    task = asyncio.current_task()
+    if task is None:
+        raise RuntimeError("the probe must run inside an asyncio task")  # noqa: TRY003 - invariant of asyncio.run
+    # First act: a signal during the set-up below must reach the report path.
+    install_stop_handlers(asyncio.get_running_loop(), task)
     started = _utc_now()
     suffix = f"-{args.expect_session}" if args.expect_session else ""
     out_dir = args.out_dir / f"{started:%Y%m%dT%H%M%SZ}{suffix}"
@@ -611,25 +689,13 @@ async def _run(args: argparse.Namespace) -> int:
     transport = RecordingTransport(inner, ledger, _utc_now, outage=outage)
     factory = make_app_factory(transport, db_path=str(out_dir / "pitwall.db"))
     probe = Probe(ledger=ledger, transport=transport, clock=_utc_now, sleep=asyncio.sleep, app_factory=factory)
-    task = asyncio.current_task()
-    if task is None:
-        raise RuntimeError("the probe must run inside an asyncio task")  # noqa: TRY003 - invariant of asyncio.run
-    install_stop_handlers(asyncio.get_running_loop(), task)
     plan = build_plan(args, started)
-
-    def record_timeout() -> None:
-        ledger.add({"kind": "event", "ts": _utc_now().isoformat(), "name": "probe_timeout", "run": 0})
-
+    watchdog = arm_watchdog(backstop_limit_s(plan.deadline, _utc_now()) + WATCHDOG_GRACE_S)
     try:
-        # Backstop: a hang in the app or the network must not hold the report back.
-        await run_with_backstop(probe_session(probe, plan), backstop_limit_s(plan.deadline, _utc_now()), record_timeout)
-    except asyncio.CancelledError:
-        # A signal stopped the probe (logout, shutdown, Ctrl-C). The evidence
-        # recorded so far still gets its report.
-        task.uncancel()
-        ledger.add({"kind": "event", "ts": _utc_now().isoformat(), "name": "probe_interrupted", "run": 0})
+        await _session_part(probe, plan, task)
     finally:
-        await inner.aclose()
+        await _close_transport(inner, task)
+        watchdog.cancel()
     return _finish(out_dir, ledger.records, _settings(args))
 
 

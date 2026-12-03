@@ -466,7 +466,10 @@ def check_outage_drill(records: Sequence[Record]) -> Check:
     start = next((_when(e) for e in events if e.get("name") == "outage_start"), None)
     end = next((_when(e) for e in events if e.get("name") == "outage_end"), None)
     if start is None:
-        return Check("outage_drill", title, "not_observed", "no outage was injected")
+        # An outage window that passed with no app run in it leaves no event.
+        asked = _probe_settings(records).get("outage_at")
+        evidence = "the app was not running in the outage window" if asked else "no outage was injected"
+        return Check("outage_drill", title, "not_observed", evidence)
     samples = _samples(records)
     before = [s for s in samples if _when(s) < start and classify_status(s["status"]) == "ticking"]
     if not before:
@@ -476,6 +479,9 @@ def check_outage_drill(records: Sequence[Record]) -> Check:
     # The whole drill must come from the run that had data before the outage:
     # a restarted app that shows data again proves nothing about recovery.
     run = max(before, key=_when).get("run")
+    met = [r for r in _of_kind(records, "http") if r.get("injected") and r.get("phase") == f"run-{run}"]
+    if not met:
+        return Check("outage_drill", title, "not_observed", f"no request of run {run} met the outage")
     after_start = [s for s in samples if _when(s) >= start and s.get("run") == run]
     retries = [s for s in after_start if retry_count(s["status"]) > 0]
     if not retries:
@@ -501,6 +507,9 @@ def check_crash(records: Sequence[Record]) -> Check:
     """No app run ended with an unhandled error, a non-zero return code, or a probe timeout."""
     title = "The app ran without an unhandled error"
     events = _of_kind(records, "event")
+    broken = next((e for e in events if e.get("name") == "probe_error"), None)
+    if broken is not None:
+        return Check("crash", title, "fail", f"the probe itself failed: {broken.get('error')}")
     errors = [e for e in events if e.get("name") == "run_error"]
     if errors:
         return Check("crash", title, "fail", f"{_count(len(errors), 'run')} raised: {errors[0].get('error')}")
@@ -651,6 +660,9 @@ def _validated(records: Sequence[Record], verdicts: dict[str, Verdict]) -> bool:
 
 def _exit_code(records: Sequence[Record], checks: Sequence[Check]) -> int:
     verdicts = {check.check_id: check.verdict for check in checks}
+    # A probe defect voids the run: code 1 would claim the app failed.
+    if any(e.get("name") == "probe_error" for e in _of_kind(records, "event")):
+        return EXIT_INTERNAL
     if verdicts["access"] == "fail" and verdicts["data_lag"] == "not_observed":
         return EXIT_ACCESS_DENIED
     if "fail" in verdicts.values():

@@ -9,6 +9,7 @@ import httpx
 import pytest
 from conftest import wrap_transport
 from live_probe import DETAIL_LIMIT, MAX_RECORDS, Ledger, RecordingTransport, read_ledger
+from live_probe_ledger import clean_text
 
 NOW = datetime(2026, 5, 24, 20, 32, 35, tzinfo=UTC)
 SESSION = {"session_key": 11291, "session_name": "Race"}
@@ -236,3 +237,93 @@ async def test_session_metadata_strings_are_cleaned_and_capped_at_100_characters
     assert name.startswith("Race | x | y")
     assert len(name) == 100
     assert json.dumps(name).count("\\n") == 0
+
+
+# --- reading a saved ledger byte by byte ---------------------------------------------
+
+
+def test_read_ledger_skips_a_last_line_cut_inside_a_multi_byte_character(tmp_path, capsys):
+    path = tmp_path / "ledger.jsonl"
+    cut = '{"kind": "sample", "status": "Live — data"}'.encode().split("—".encode())[0]
+    path.write_bytes(b'{"kind": "event"}\n' + cut + "—".encode()[:2])
+
+    records = read_ledger(path)
+
+    assert records == [{"kind": "event"}]
+    warnings = capsys.readouterr().err.splitlines()
+    assert len(warnings) == 1
+    assert "ledger.jsonl" in warnings[0]
+
+
+def test_read_ledger_names_a_line_that_is_not_utf8_when_it_is_not_the_last(tmp_path):
+    path = tmp_path / "ledger.jsonl"
+    path.write_bytes(b'{"kind": "event"}\n{"status": "\xe2\x80"}\n{"kind": "event"}\n')
+
+    with pytest.raises(ValueError, match=r"ledger\.jsonl:2"):
+        read_ledger(path)
+
+
+def test_a_status_with_unicode_line_separators_goes_through_the_ledger_unchanged(tmp_path):
+    ledger = Ledger(tmp_path / "ledger.jsonl")
+    first = {"kind": "sample", "status": "a\u2028b\u2029c\u0085d"}
+    ledger.add(first)
+    ledger.add({"kind": "event", "name": "run_end"})
+
+    assert read_ledger(tmp_path / "ledger.jsonl") == [first, {"kind": "event", "name": "run_end"}]
+
+
+# --- secrets never reach the ledger text -----------------------------------------------
+
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Authorization: Bearer abc123.def-456_ghi", "Authorization: Bearer [REDACTED]"),
+        ("authorization: bearer abcdefghijklmnop0123 rejected", "authorization: bearer [REDACTED] rejected"),
+        ("BEARER abcdefghijklmnop0123", "BEARER [REDACTED]"),
+        ("the header was Bearer abc12", "the header was Bearer [REDACTED]"),
+        (f"token {JWT} rejected", "token [REDACTED] rejected"),
+        ('{"access_token": "abc123", "ok": 1}', '{"access_token": "[REDACTED]", "ok": 1}'),
+        ('{"refresh_token":"abc123"}', '{"refresh_token":"[REDACTED]"}'),
+        ('{"password": "hunter 2"}', '{"password": "[REDACTED]"}'),
+        ("grant=x&password=hunter2&next=1", "grant=x&password=[REDACTED]&next=1"),
+        ("access_token=abc123 failed", "access_token=[REDACTED] failed"),
+        ("refresh_token: abc123", "refresh_token: [REDACTED]"),
+    ],
+)
+def test_clean_text_redacts_each_secret_shape(text, expected):
+    assert clean_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Race",
+        "the bearer of the flag",
+        "Bearer of the flag",
+        "missing bearer authentication for this request",
+        '{"detail": "Not authenticated"}',
+        "password reset page",
+        "eyes on the road",
+    ],
+)
+def test_clean_text_leaves_ordinary_text_unchanged(text):
+    assert clean_text(text) == text
+
+
+def test_clean_text_redacts_before_it_caps_the_length():
+    assert clean_text(f"Bearer {JWT}", 14) == "Bearer [REDACT"
+    assert "eyJ" not in clean_text(f"x {JWT}", 6)
+
+
+async def test_a_refused_body_detail_redacts_a_token_cut_short_by_the_excerpt_limit(tmp_path):
+    body = b'{"detail": "' + b"x" * 270 + b" " + JWT.encode() + b'"}'
+    transport, ledger = recorder(lambda request: httpx.Response(401, content=body), tmp_path)
+
+    await get(transport, "https://api.openf1.org/v1/position")
+
+    detail = ledger.records[0]["detail"]
+    assert "eyJ" not in detail
+    assert "[REDACTED]" in detail
