@@ -1,5 +1,6 @@
 """The distribution is pitwall-f1 0.4.0 with two commands and complete metadata."""
 
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -75,4 +76,26 @@ def test_no_license_classifier():
 def test_sdist_include_list_holds_no_scaffold_path():
     sdist = PYPROJECT["tool"]["hatch"]["build"]["targets"]["sdist"]
 
-    assert sdist["include"] == ["/src", "/README.md", "/LICENSE", "/pyproject.toml"]
+    assert sdist["include"] == ["/src/pitwall", "/README.md", "/LICENSE", "/pyproject.toml"]
+
+
+def test_no_tracked_file_outside_the_package_folder_matches_the_sdist_include_list():
+    include = PYPROJECT["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
+    listing = subprocess.run(
+        ["git", "ls-files", "src"],  # noqa: S607 - git comes from the PATH of the developer
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    outside = [name for name in listing.stdout.splitlines() if not name.startswith("src/pitwall/")]
+
+    matched = [
+        name
+        for name in outside
+        for entry in include
+        if Path(name) == Path(entry.lstrip("/")) or Path(entry.lstrip("/")) in Path(name).parents
+    ]
+
+    assert "src/README.md" in outside
+    assert matched == []
