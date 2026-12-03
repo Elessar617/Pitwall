@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# ruff: noqa: C901, B007  (verification script: enumerated checks + asserts are the design)
 """Derive strategy-game literals from the committed excerpt — STDLIB-ONLY.
 
 F11-clean by construction (SPEC-12 D9.4): every value below is DERIVED from
@@ -111,7 +110,7 @@ def score(plan: dict, outcome: tuple, decisions: tuple, prompts_total: int) -> t
     return tyres, pit_pts, dec_pts, finish, tyres + pit_pts + dec_pts + finish
 
 
-def derive_ticks() -> tuple[int, str, int | None, int | None]:
+def derive_ticks() -> tuple[int, str, int | None, int | None]:  # noqa: C901 - one flat derivation of four tick values
     """Tick count/final playhead from the replay window; prompt ticks for PLAN_B."""
     manifest = _load("manifest")
     t0 = _parse_ts(manifest["replay_window"]["start"])
@@ -148,7 +147,7 @@ def derive_ticks() -> tuple[int, str, int | None, int | None]:
             window_tick = tick_of(ts)
             break
     pit_tick = None
-    for ts, kind, lap in sorted(events):
+    for ts, kind, lap in sorted(events):  # noqa: B007 - the tuple has three fields, only two are used
         if kind == "pit":
             pit_tick = tick_of(ts)
             break
@@ -184,7 +183,7 @@ def derive_acronym(driver: int) -> str:
     return "?"
 
 
-def main() -> None:
+def _show_outcome() -> tuple:
     outcome = derive_outcome(1)
     print("--- AC-4 actual outcome (driver 1) ---")
     print(f"  compounds: {outcome[0]}")
@@ -192,20 +191,30 @@ def main() -> None:
     print(f"  pit event laps: {outcome[2]}")
     print(f"  final position: {outcome[3]}")
     print()
+    return outcome
 
+
+def _show_breakdowns(outcome: tuple) -> tuple:
     plan_a = score(PLAN_A, outcome, (), 0)
     plan_b = score(PLAN_B, outcome, ((16, "pit"),), 1)
     print("--- AC-5 breakdowns (tyres, pit, decisions, finish, total) ---")
     print(f"  PLAN_A: {plan_a}")
     print(f"  PLAN_B: {plan_b}")
     print()
+    return plan_a, plan_b
 
-    tick_count, final_playhead, window_tick, pit_tick = derive_ticks()
+
+def _show_ticks() -> tuple:
+    ticks = derive_ticks()
+    tick_count, final_playhead, window_tick, pit_tick = ticks
     print("--- Tick mapping (speed 60, interval 0.5) ---")
     print(f"  ticks: {tick_count}; final playhead: {final_playhead} UTC")
     print(f"  window prompt tick: {window_tick}; pit event tick: {pit_tick}")
     print()
+    return ticks
 
+
+def _show_summary() -> str:
     acronym = derive_acronym(1)
     summary = (
         f"Plan — {acronym} · {' → '.join(PLAN_B['compounds'])} · "
@@ -214,7 +223,10 @@ def main() -> None:
     print("--- Plan summary ---")
     print(f"  {summary}")
     print()
+    return summary
 
+
+def _show_panels(outcome: tuple, plan_a: tuple, plan_b: tuple) -> tuple:
     panel_a = render_panel(PLAN_A, outcome, plan_a, 0, 0)
     panel_b = render_panel(PLAN_B, outcome, plan_b, 1, 1)
     print("--- AC-6 score panels (derived) ---")
@@ -223,7 +235,10 @@ def main() -> None:
     for line in panel_b:
         print(f"  B| {line}")
     print()
+    return panel_a, panel_b
 
+
+def _show_status_timestamps() -> tuple:
     manifest = _load("manifest")
     t0 = _parse_ts(manifest["replay_window"]["start"])
     tick0_ts = t0.strftime("%H:%M:%S")
@@ -231,8 +246,26 @@ def main() -> None:
     print("--- AC-9 tick status timestamps ---")
     print(f"  tick 0: {tick0_ts}; tick 1: {tick1_ts}")
     print()
+    return tick0_ts, tick1_ts
 
+
+def _show_verdict(checks: list[tuple[str, bool]]) -> bool:
     print("--- Verification Verdict ---")
+    ok = True
+    for label, passed in checks:
+        print(f"  [{'OK' if passed else 'FAIL'}] {label}")
+        ok = ok and passed
+    print(f"MATCH VERDICT: {'SUCCESS' if ok else 'FAILED'}")
+    return ok
+
+
+def main() -> None:
+    outcome = _show_outcome()
+    plan_a, plan_b = _show_breakdowns(outcome)
+    tick_count, final_playhead, window_tick, pit_tick = _show_ticks()
+    summary = _show_summary()
+    panel_a, panel_b = _show_panels(outcome, plan_a, plan_b)
+    tick0_ts, tick1_ts = _show_status_timestamps()
     checks = [
         ("AC-6 panel A", panel_a == EXPECTED["panel_a"]),
         ("AC-6 panel B", panel_b == EXPECTED["panel_b"]),
@@ -247,11 +280,7 @@ def main() -> None:
         ("pit event tick", pit_tick == EXPECTED["pit_event_tick"]),
         ("plan summary", summary == EXPECTED["plan_summary"]),
     ]
-    ok = True
-    for label, passed in checks:
-        print(f"  [{'OK' if passed else 'FAIL'}] {label}")
-        ok = ok and passed
-    print(f"MATCH VERDICT: {'SUCCESS' if ok else 'FAILED'}")
+    ok = _show_verdict(checks)
     raise SystemExit(0 if ok else 1)
 
 
