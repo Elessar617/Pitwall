@@ -1,5 +1,6 @@
 import argparse
 import os
+import sqlite3
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -9,7 +10,7 @@ if TYPE_CHECKING:
     from pitwall.app import PitwallApp
 
 from pitwall import __version__
-from pitwall.cache.db import default_db_path
+from pitwall.cache.db import connect, default_db_path, init_schema
 from pitwall.config import (
     DEFAULT_REFRESH_INTERVAL_S,
     DEFAULT_REPLAY_SPEED,
@@ -150,6 +151,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
+def _cache_path(args: argparse.Namespace) -> str:
+    return args.db_path if args.db_path is not None else default_db_path()
+
+
+def _prepare_cache(db_path: str) -> None:
+    """Open the cache file, make its tables, and close it again.
+
+    Failure Mode: raises OSError or sqlite3.Error when the path cannot hold a database.
+    """
+    conn = connect(db_path)
+    try:
+        init_schema(conn)
+    finally:
+        conn.close()
+
+
 def build_app(args: argparse.Namespace, credentials: OpenF1Credentials | None = None) -> "PitwallApp":
     """Construct and configure the PitwallApp instance.
 
@@ -157,11 +174,10 @@ def build_app(args: argparse.Namespace, credentials: OpenF1Credentials | None = 
     """
     from pitwall.app import PitwallApp
 
-    db_path = args.db_path if args.db_path is not None else default_db_path()
     config = AppConfig(
         season=default_season(),
         refresh_interval_s=args.refresh_interval,
-        db_path=db_path,
+        db_path=_cache_path(args),
         replay_dir=args.replay,
         replay_speed=args.replay_speed,
         live=args.live,
@@ -183,6 +199,13 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         except CredentialsError as exc:
             sys.stderr.write(f"pitwall: error: {exc}\n")
             return 2
+    db_path = _cache_path(args)
+    try:
+        _prepare_cache(db_path)
+    except (OSError, sqlite3.Error) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        sys.stderr.write(f"pitwall: error: cannot open the cache database {db_path}: {reason}\n")
+        return 2
     app = build_app(args, credentials)
     res = app.run()
     return 0 if res is None else int(res)

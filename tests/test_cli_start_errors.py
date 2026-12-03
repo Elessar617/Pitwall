@@ -1,0 +1,96 @@
+"""Pitwall ends with one stderr line and exit code 2 when it cannot open the cache database."""
+
+import os
+import sqlite3
+
+import pytest
+
+from pitwall.cli import main
+
+PREFIX = "pitwall: error: cannot open the cache database"
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    """Count each run of the app. The count replaces the interactive terminal."""
+    calls: list[object] = []
+
+    def fake_run(self, *args, **kwargs):
+        calls.append(self)
+
+    monkeypatch.setattr("pitwall.app.PitwallApp.run", fake_run)
+    return calls
+
+
+def _assert_one_line_exit(code, capsys, runs, expected_line):
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.out == ""
+    assert captured.err == f"{expected_line}\n"
+    assert runs == []
+
+
+def test_a_folder_as_the_cache_file_ends_with_one_line_and_exit_two(tmp_path, capsys, runs):
+    code = main(["--db-path", str(tmp_path)])
+
+    _assert_one_line_exit(code, capsys, runs, f"{PREFIX} {tmp_path}: unable to open database file")
+
+
+def test_a_file_as_the_parent_ends_with_one_line_and_exit_two(tmp_path, capsys, runs):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x")
+    path = blocker / "x.db"
+
+    code = main(["--db-path", str(path)])
+
+    _assert_one_line_exit(code, capsys, runs, f"{PREFIX} {path}: File exists")
+
+
+def test_a_parent_folder_with_mode_0500_ends_with_one_line_and_exit_two(tmp_path, capsys, runs):
+    assert os.geteuid() != 0, "a root user ignores mode bits, so this test cannot run as root"
+    read_only = tmp_path / "read-only"
+    read_only.mkdir()
+    read_only.chmod(0o500)
+    path = read_only / "sub" / "x.db"
+    try:
+        code = main(["--db-path", str(path)])
+    finally:
+        read_only.chmod(0o700)
+
+    _assert_one_line_exit(code, capsys, runs, f"{PREFIX} {path}: Permission denied")
+
+
+def test_a_file_that_is_not_a_database_ends_with_one_line_and_exit_two(tmp_path, capsys, runs):
+    path = tmp_path / "plain.db"
+    path.write_text("this is text, not a database\n" * 20)
+
+    code = main(["--db-path", str(path)])
+
+    _assert_one_line_exit(code, capsys, runs, f"{PREFIX} {path}: file is not a database")
+
+
+def test_a_default_path_that_is_a_folder_ends_with_one_line_and_exit_two(tmp_path, monkeypatch, capsys, runs):
+    cache_folder = tmp_path / "user-cache"
+    default_path = cache_folder / "pitwall.db"
+    default_path.mkdir(parents=True)
+    monkeypatch.setattr("pitwall.cache.db.user_cache_dir", lambda *args, **kwargs: str(cache_folder))
+
+    code = main([])
+
+    _assert_one_line_exit(code, capsys, runs, f"{PREFIX} {default_path}: unable to open database file")
+
+
+def test_a_good_path_runs_the_app_once_and_leaves_the_tables_in_the_file(tmp_path, capsys, runs):
+    path = tmp_path / "sub" / "good.db"
+
+    code = main(["--db-path", str(path)])
+
+    assert code == 0
+    assert len(runs) == 1
+    assert capsys.readouterr().err == ""
+    conn = sqlite3.connect(path)
+    try:
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    finally:
+        conn.close()
+    assert {"races", "refresh_log"} <= names
