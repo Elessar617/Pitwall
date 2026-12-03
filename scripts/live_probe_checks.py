@@ -123,6 +123,14 @@ STATUS_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("no_session", re.compile(r"Live unavailable — no session found\.")),
     ("upcoming", re.compile(r"Live: .+ has not started — begins \d{2}:\d{2} UTC\.")),
     ("session_ended", re.compile(r"Live unavailable — latest session \(.+\) ended \d{2}:\d{2} UTC\.")),
+    ("refused", re.compile(r"Live unavailable — OpenF1 refused access \(HTTP (?:401|403)\)\. .+")),
+    (
+        "login_failed",
+        re.compile(
+            r"Live unavailable — OpenF1 login failed \(HTTP \d{3}\)\.(?: Check OPENF1_USERNAME and OPENF1_PASSWORD\.)?"
+        ),
+    ),
+    ("stopped_refused", re.compile(r"Live stopped — OpenF1 (?:refused access|login failed) \(HTTP \d{3}\)\.")),
 )
 # States in which the app has correctly found that no session is open.
 NO_SESSION_STATES = frozenset({"connecting", "upcoming", "session_ended", "not_live"})

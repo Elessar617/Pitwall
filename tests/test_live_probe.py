@@ -395,7 +395,7 @@ async def test_watch_once_records_the_session_and_the_refusal_status(build_probe
 async def test_probe_validates_a_run_inside_the_session(build_probe, excerpt_dir):
     probe = build_probe(lambda fake: openf1_handler(excerpt_dir, fake), IN_SESSION)
     probe.ledger.add(probe_start_record(plan_args("--expect-session", "11291"), IN_SESSION, BUILD))
-    deadline = IN_SESSION + timedelta(seconds=60)
+    deadline = IN_SESSION + timedelta(seconds=100)
 
     await probe_session(probe, Plan(deadline=deadline))
 
@@ -411,7 +411,7 @@ async def test_probe_validates_a_run_inside_the_session(build_probe, excerpt_dir
     found = verdicts(probe)
     for check_id in ("crash", "access", "discovery", "status_vocabulary", "live_data", "data_lag", "map"):
         assert found[check_id] == "pass", check_id
-    # The window is the stretch of the session this run watched: the probe ran for 60 s.
+    # The window is the stretch of the session this run watched: the probe ran for 100 s.
     summary = analyze(probe.ledger.records, SPONSOR_LIMITS, IN_SESSION, deadline)
     assert [(c.check_id, c.verdict) for c in summary.checks if c.check_id in ("session", "coverage")] == [
         ("session", "pass"),
@@ -463,14 +463,17 @@ async def test_probe_shows_the_app_once_when_access_is_refused_and_keeps_watchin
     assert [w["outcome"] for w in of_kind(probe, "watch")] == ["denied"] * len(of_kind(probe, "watch"))
     assert 4 <= len(of_kind(probe, "watch")) <= 6
     assert [e["name"] for e in of_kind(probe, "event")] == ["run_start", "run_end"]
-    assert of_kind(probe, "sample")[-1]["status"] == "Live unavailable — could not reach OpenF1."
+    assert of_kind(probe, "sample")[-1]["status"] == (
+        "Live unavailable — OpenF1 refused access (HTTP 401). "
+        "Live data needs an OpenF1 subscription: set OPENF1_USERNAME and OPENF1_PASSWORD."
+    )
     summary = analyze(probe.ledger.records, FREE_LIMITS, SESSION_START, SESSION_END)
     assert summary.exit_code == 4
     access = next(check for check in summary.checks if check.check_id == "access")
     assert "Live session in progress" in access.evidence
 
 
-async def test_probe_stops_a_run_after_five_minutes_of_refused_requests(build_probe, excerpt_dir):
+async def test_probe_stops_a_run_when_the_app_stops_after_refused_requests(build_probe, excerpt_dir):
     # The watch poll, the discovery, and the 8 requests of the first tick succeed; the rest are refused.
     probe = build_probe(lambda fake: openf1_handler(excerpt_dir, fake, refuse_after=10), IN_SESSION)
 
@@ -479,13 +482,14 @@ async def test_probe_stops_a_run_after_five_minutes_of_refused_requests(build_pr
     run_end = next(e for e in of_kind(probe, "event") if e["name"] == "run_end")
     first_refusal = next(r for r in of_kind(probe, "http") if r["status"] == 401)
     refused_for = datetime.fromisoformat(run_end["ts"]) - datetime.fromisoformat(first_refusal["ts"])
-    assert run_end["reason"] == "access_denied"
-    assert DENIED_STOP_S <= refused_for.total_seconds() < DENIED_STOP_S + 30
+    assert run_end["reason"] == "stopped"
+    assert of_kind(probe, "sample")[-1]["status"] == "Live stopped — OpenF1 refused access (HTTP 401)."
+    assert refused_for.total_seconds() < DENIED_STOP_S
     assert len([e for e in of_kind(probe, "event") if e["name"] == "run_start"]) == 1
 
 
 async def test_probe_runs_the_outage_drill(build_probe, excerpt_dir):
-    outage = Outage(IN_SESSION + timedelta(seconds=25), IN_SESSION + timedelta(seconds=50))
+    outage = Outage(IN_SESSION + timedelta(seconds=40), IN_SESSION + timedelta(seconds=60))
     probe = build_probe(lambda fake: openf1_handler(excerpt_dir, fake), IN_SESSION, outage=outage)
 
     await probe_session(probe, Plan(deadline=IN_SESSION + timedelta(seconds=100)))

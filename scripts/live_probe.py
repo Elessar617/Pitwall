@@ -32,7 +32,7 @@ import subprocess
 import sys
 import threading
 import traceback
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -64,13 +64,17 @@ import pitwall
 from pitwall.app import PitwallApp
 from pitwall.config import AppConfig, default_season
 from pitwall.openf1 import (
+    CredentialsError,
     OpenF1Client,
+    OpenF1Credentials,
     OpenF1Error,
     OpenF1HttpError,
     OpenF1NetworkError,
     OpenF1RateLimitedError,
+    credentials_from_env,
 )
 from pitwall.openf1.live import LIVE_OVERRUN_GRACE_S, session_window
+from pitwall.openf1.pacer import RequestPacer
 
 SAMPLE_INTERVAL_S = 5.0
 HEARTBEAT_S = 30.0
@@ -89,7 +93,19 @@ GIT_TIMEOUT_S = 5
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 SCREEN_SIZE = (120, 40)
 DEFAULT_OUT_DIR = Path("data/live-validation")
-TERMINAL_STATES = frozenset({"unreachable", "no_session", "upcoming", "session_ended", "not_live"})
+TERMINAL_STATES = frozenset(
+    {
+        "unreachable",
+        "no_session",
+        "upcoming",
+        "session_ended",
+        "not_live",
+        "refused",
+        "login_failed",
+        "stopped_refused",
+    }
+)
+REFUSAL_STATES = frozenset({"refused", "login_failed", "stopped_refused"})
 TIERS: dict[str, Limits] = {"free": FREE_LIMITS, "sponsor": SPONSOR_LIMITS}
 Window = tuple[datetime | None, datetime | None]
 
@@ -116,6 +132,13 @@ class Probe:
     outage_events: set[str] = field(default_factory=set)
     # Set by probe_session. Every sleep the probe or the watch client makes stops there.
     deadline: datetime | None = None
+    credentials: OpenF1Credentials | None = None
+    # One request budget for the watch client and for every app the probe runs. It reads the probe clock.
+    pacer: RequestPacer | None = None
+
+    def __post_init__(self) -> None:
+        if self.pacer is None:
+            self.pacer = RequestPacer(clock=lambda: self.clock().timestamp())
 
 
 async def bounded_sleep(probe: Probe, seconds: float) -> None:
@@ -147,6 +170,7 @@ def make_app_factory(
             now=clock,
             replay_sleep=app_sleep,
             openf1_transport=transport,
+            openf1_sleep=app_sleep,
         )
 
     return factory
@@ -194,7 +218,10 @@ async def watch_once(probe: Probe) -> str:
     }
     try:
         async with OpenF1Client(
-            transport=probe.transport, sleep=lambda seconds: bounded_sleep(probe, seconds)
+            transport=probe.transport,
+            sleep=lambda seconds: bounded_sleep(probe, seconds),
+            credentials=probe.credentials,
+            pacer=probe.pacer,
         ) as client:
             sessions = await client.get_sessions("latest")
     except OpenF1Error as exc:
@@ -317,6 +344,10 @@ async def run_app(probe: Probe, run: int, stop_at: datetime, stop_reason: str) -
     probe.ledger.add(_event(probe, "run_start", run))
     try:
         app = probe.app_factory()
+        # One login and one request budget for the whole probe run, whatever the factory built.
+        app.openf1_credentials = probe.credentials
+        if probe.pacer is not None:
+            app.openf1_pacer = probe.pacer
         async with app.run_test(size=SCREEN_SIZE) as pilot:
             await pilot.press("l")
             await pilot.pause()
@@ -329,6 +360,12 @@ async def run_app(probe: Probe, run: int, stop_at: datetime, stop_reason: str) -
         return "error"
     probe.ledger.add(_event(probe, "run_end", run, reason=reason, return_code=return_code))
     return reason
+
+
+def _last_status_is_refusal(probe: Probe) -> bool:
+    """True when the app ended its run on a refusal or login-failure status, so the report already shows it."""
+    samples = [record for record in probe.ledger.records if record["kind"] == "sample" and record["status"]]
+    return bool(samples) and classify_status(samples[-1]["status"]) in REFUSAL_STATES
 
 
 async def probe_session(probe: Probe, plan: Plan) -> None:
@@ -361,7 +398,7 @@ async def probe_session(probe: Probe, plan: Plan) -> None:
             if reason == "rejoin":
                 rejoined = True
                 continue
-            refusal_shown = refusal_shown or reason == "access_denied"
+            refusal_shown = refusal_shown or reason == "access_denied" or _last_status_is_refusal(probe)
         await bounded_sleep(probe, plan.watch_interval_s)
 
 
@@ -669,7 +706,7 @@ async def _session_part(probe: Probe, plan: Plan, task: asyncio.Task[Any]) -> No
         )
 
 
-async def _run(args: argparse.Namespace) -> int:
+async def _run(args: argparse.Namespace, credentials: OpenF1Credentials | None = None) -> int:
     """Probe one session against the real OpenF1 API and write its report."""
     task = asyncio.current_task()
     if task is None:
@@ -688,7 +725,14 @@ async def _run(args: argparse.Namespace) -> int:
     inner = httpx.AsyncHTTPTransport()
     transport = RecordingTransport(inner, ledger, _utc_now, outage=outage)
     factory = make_app_factory(transport, db_path=str(out_dir / "pitwall.db"))
-    probe = Probe(ledger=ledger, transport=transport, clock=_utc_now, sleep=asyncio.sleep, app_factory=factory)
+    probe = Probe(
+        ledger=ledger,
+        transport=transport,
+        clock=_utc_now,
+        sleep=asyncio.sleep,
+        app_factory=factory,
+        credentials=credentials,
+    )
     plan = build_plan(args, started)
     watchdog = arm_watchdog(backstop_limit_s(plan.deadline, _utc_now()) + WATCHDOG_GRACE_S)
     try:
@@ -699,9 +743,15 @@ async def _run(args: argparse.Namespace) -> int:
     return _finish(out_dir, ledger.records, _settings(args))
 
 
-def _dispatch(args: argparse.Namespace) -> int:
+def _dispatch(args: argparse.Namespace, environ: Mapping[str, str] | None = None) -> int:
     if args.analyze is None:
-        return asyncio.run(_run(args))
+        # The login comes from the environment only. This is the one place in the scripts that reads it.
+        try:
+            credentials = credentials_from_env(os.environ if environ is None else environ)
+        except CredentialsError as exc:
+            print(f"live_probe: {exc}", file=sys.stderr)
+            return EXIT_USAGE
+        return asyncio.run(_run(args, credentials))
     try:
         records = read_ledger(args.analyze / "ledger.jsonl")
     except (OSError, ValueError) as exc:
@@ -710,7 +760,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     return _finish(args.analyze, records, _settings(args))
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     """Run the probe, or rebuild a report from a saved ledger with --analyze.
 
     A bad argument exits with code 2 through argparse. Any other unexpected
@@ -718,7 +768,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     never shows as Python's default exit code 1 (a failed check).
     """
     try:
-        return _dispatch(parse_args(argv))
+        return _dispatch(parse_args(argv), environ)
     except Exception:
         traceback.print_exc()
         return EXIT_INTERNAL
