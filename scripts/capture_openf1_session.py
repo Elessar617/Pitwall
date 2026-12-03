@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
+from urllib.parse import urlparse
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -41,6 +42,11 @@ RETRY_AFTER_CAP_S = 60.0
 BACKOFF_BASE_S = 5.0
 REQUEST_TIMEOUT_S = 60.0
 RETRYABLE_STATUSES = (0, 429)  # status 0 marks a transport error
+# One answer has at most this many bytes. The script uses only the standard library, so it cannot import the app limit.
+# The largest real answer has 3216688 bytes (a whole-session intervals answer).
+MAX_BODY_BYTES = 16_000_000
+# Status of an answer over MAX_BODY_BYTES. It is not in RETRYABLE_STATUSES, so the script asks once.
+STATUS_TOO_LARGE = -1
 
 Fetch = Callable[[str, float], tuple[int, Mapping[str, str], str]]
 Sleep = Callable[[float], None]
@@ -106,20 +112,36 @@ def print_plan(session_key: int, date_start: str, date_end: str, drivers_str: st
             print(location_url(session_key, drv, start_s, end_s))
 
 
+class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only when its target is https. A refused redirect ends as an HTTPError of the 3xx code."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlparse(newurl).scheme.lower() != "https":
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
+
+
 def real_fetch(url: str, timeout: float) -> tuple[int, Mapping[str, str], str]:
     """Run one HTTP GET. Returns (status, headers, body). Status 0 means a transport error."""
     if not url.startswith("https://"):
         raise ValueError("refusing non-https URL")  # noqa: TRY003 - one-off guard, no custom exception needed
     req = urllib.request.Request(url, headers={"User-Agent": "pitwall-capture/1.0"})  # noqa: S310 - https enforced above
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - scheme validated above
-            return resp.status, dict(resp.headers.items()), resp.read().decode("utf-8")
+        with OPENER.open(req, timeout=timeout) as resp:
+            # Bound: one read of at most MAX_BODY_BYTES + 1 bytes. The extra byte shows that the answer is too large.
+            raw = resp.read(MAX_BODY_BYTES + 1)
+            if len(raw) > MAX_BODY_BYTES:
+                return STATUS_TOO_LARGE, {}, ""
+            return resp.status, dict(resp.headers.items()), raw.decode("utf-8")
     except urllib.error.HTTPError as exc:
         # No caller reads the body of an error answer, so it stays unread: one less read that can fail.
         with exc:
             return exc.code, dict(exc.headers.items()), ""
-    except (urllib.error.URLError, OSError, http.client.HTTPException, UnicodeDecodeError) as exc:
-        # Failure mode: no usable answer (no connection, a body cut short, or bytes that are not UTF-8).
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
+        # Failure mode: no usable answer (no connection, a body cut short, bytes that are not UTF-8, or a redirect target that cannot be parsed).
         return 0, {}, str(exc)
 
 
@@ -173,6 +195,8 @@ def fetch_rows(client: RateLimitedClient, url: str) -> tuple[list[dict] | None, 
         return [], None
     if status == 0:
         return None, "transport error"
+    if status == STATUS_TOO_LARGE:
+        return None, "body too large"
     if status != 200:
         return None, f"HTTP {status}"
     try:

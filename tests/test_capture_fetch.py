@@ -24,6 +24,7 @@ class FakeAnswer:
         self.status = status
         self.headers = Message()
         self._body = body
+        self.amounts: list[int] = []
 
     def __enter__(self) -> "FakeAnswer":
         return self
@@ -31,10 +32,11 @@ class FakeAnswer:
     def __exit__(self, *exc: object) -> None:
         return None
 
-    def read(self) -> bytes:
+    def read(self, amount: int = -1) -> bytes:
+        self.amounts.append(amount)
         if isinstance(self._body, Exception):
             raise self._body
-        return self._body
+        return self._body if amount < 0 else self._body[:amount]
 
 
 def patch_urlopen(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> None:
@@ -45,7 +47,7 @@ def patch_urlopen(monkeypatch: pytest.MonkeyPatch, outcome: Any) -> None:
             raise outcome
         return outcome
 
-    monkeypatch.setattr(cap.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(cap.OPENER, "open", fake_urlopen)
 
 
 def http_error(status: int, **headers: str) -> urllib.error.HTTPError:
@@ -108,6 +110,40 @@ def test_real_fetch_reads_a_body_that_is_not_utf8_as_a_transport_error(monkeypat
 def test_real_fetch_refuses_a_url_that_is_not_https(url):
     with pytest.raises(ValueError, match="non-https"):
         cap.real_fetch(url, TIMEOUT_S)
+
+
+# --- the read limit ------------------------------------------------------------------------
+
+
+def test_real_fetch_reads_at_most_the_limit_plus_one_byte(monkeypatch):
+    answer = FakeAnswer(b"[]")
+    patch_urlopen(monkeypatch, answer)
+
+    cap.real_fetch(URL, TIMEOUT_S)
+
+    assert answer.amounts == [cap.MAX_BODY_BYTES + 1]
+
+
+def test_real_fetch_returns_a_body_of_exactly_the_limit(monkeypatch):
+    patch_urlopen(monkeypatch, FakeAnswer(b" " * cap.MAX_BODY_BYTES))
+
+    status, _headers, body = cap.real_fetch(URL, TIMEOUT_S)
+
+    assert (status, len(body)) == (200, cap.MAX_BODY_BYTES)
+
+
+def test_real_fetch_returns_the_too_large_status_for_one_byte_over_the_limit(monkeypatch):
+    patch_urlopen(monkeypatch, FakeAnswer(b" " * (cap.MAX_BODY_BYTES + 1)))
+
+    assert cap.real_fetch(URL, TIMEOUT_S) == (cap.STATUS_TOO_LARGE, {}, "")
+
+
+def test_a_body_over_the_limit_is_a_gap_and_is_not_retried(tmp_path):
+    world = FakeWorld(lambda url, _i: reply(cap.STATUS_TOO_LARGE) if "/laps?" in url else None)
+
+    assert run(world, tmp_path) == cap.EXIT_INCOMPLETE
+    assert read_manifest(tmp_path)["gaps"] == [{"kind": "stream", "name": "laps", "cause": "body too large"}]
+    assert len(world.urls_for("/laps?")) == 1
 
 
 # --- answers that look complete but are not -------------------------------------------------
