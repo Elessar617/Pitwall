@@ -24,7 +24,7 @@ class StrategyPlan:
             raise ValueError("plan must have between 1 and 8 stints")  # noqa: TRY003 - spec-pinned message
         for compound in self.compounds:
             if compound not in COMPOUNDS:
-                raise ValueError(f"unknown compound: {compound}")  # noqa: TRY003
+                raise ValueError(f"unknown compound: {compound}")  # noqa: TRY003 - the message names the unknown compound
         if len(self.pit_laps) != len(self.compounds) - 1:
             raise ValueError("pit_laps must have exactly one fewer entry than compounds")  # noqa: TRY003 - spec-pinned message
         for lap in self.pit_laps:

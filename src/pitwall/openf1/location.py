@@ -34,7 +34,7 @@ class LocationFeed:
         # Failure Mode: raises ValueError if points are unsorted.
         for i in range(len(points) - 1):
             if points[i].date > points[i + 1].date:
-                raise ValueError("Points must be sorted non-decreasingly by timestamp")  # noqa: TRY003
+                raise ValueError("Points must be sorted non-decreasingly by timestamp")  # noqa: TRY003 - the message names the sort rule that broke
         self._points = points
         self._cursor_idx = 0
         self._last_playhead: datetime | None = None
@@ -46,7 +46,7 @@ class LocationFeed:
         # Invariants: playhead must be non-decreasing across calls.
         # Failure Mode: raises ValueError if playhead is strictly smaller than the previous one.
         if self._last_playhead is not None and playhead < self._last_playhead:
-            raise ValueError("Playhead cannot regress")  # noqa: TRY003
+            raise ValueError("Playhead cannot regress")  # noqa: TRY003 - the message names the playhead rule that broke
         self._last_playhead = playhead
 
         num_points = len(self._points)

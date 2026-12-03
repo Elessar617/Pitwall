@@ -490,7 +490,7 @@ def select_constructor_standings(conn: sqlite3.Connection, season: int) -> list[
     ]
 
 
-def upsert_race_results(conn: sqlite3.Connection, season: int, round: int, results: list[RaceResult]) -> None:  # noqa: A002
+def upsert_race_results(conn: sqlite3.Connection, season: int, round: int, results: list[RaceResult]) -> None:  # noqa: A002 - round is the domain term for a race number
     """Upsert race results and dependencies into the database.
 
     Invariant: Pre-seed nested driver and constructor profiles to prevent referential integrity failures.
@@ -540,7 +540,7 @@ def upsert_race_results(conn: sqlite3.Connection, season: int, round: int, resul
             )
 
 
-def select_race_results(conn: sqlite3.Connection, season: int, round: int) -> list[RaceResult]:  # noqa: A002
+def select_race_results(conn: sqlite3.Connection, season: int, round: int) -> list[RaceResult]:  # noqa: A002 - round is the domain term for a race number
     """Retrieve race results for the season and round, ordered by result_order."""
     rows = _fetchall(
         conn,

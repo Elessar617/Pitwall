@@ -75,7 +75,7 @@ def _read_json(file_path: Path) -> Any:
         with open(file_path, encoding="utf-8") as f:
             return json.load(f)
     except json.JSONDecodeError as e:
-        raise ReplayDataError(f"Invalid JSON in {file_path.name}: {e}") from e  # noqa: TRY003
+        raise ReplayDataError(f"Invalid JSON in {file_path.name}: {e}") from e  # noqa: TRY003 - the message names the file and the parse error
 
 
 def _read_replay_start(path: Path) -> datetime | None:
@@ -117,7 +117,7 @@ def load_session(path: Path) -> ReplaySession:
     for name, parser in parsers.items():
         file_path = path / f"{name}.json"
         if not file_path.exists():
-            raise ReplayDataError(f"Missing required file: {name}.json")  # noqa: TRY003
+            raise ReplayDataError(f"Missing required file: {name}.json")  # noqa: TRY003 - the message names the missing file
         loaded[name] = parser(_read_json(file_path))
 
     replay_start = _read_replay_start(path)
@@ -176,9 +176,9 @@ class ReplayEngine:
         start_at: datetime | None = None,
     ) -> None:
         if speed <= 0:
-            raise ValueError("Speed must be positive")  # noqa: TRY003
+            raise ValueError("Speed must be positive")  # noqa: TRY003 - the message states the speed rule
         if tick_interval_s <= 0:
-            raise ValueError("Tick interval must be positive")  # noqa: TRY003
+            raise ValueError("Tick interval must be positive")  # noqa: TRY003 - the message states the tick interval rule
         self.events = events
         self.speed = speed
         self.tick_interval_s = tick_interval_s

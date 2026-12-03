@@ -117,7 +117,7 @@ class SeasonStore:
             session_starts = self._get_session_starts(season, round_num)
             if fetched_at is None:
                 # Invariant: cache_present implies a refresh-log timestamp.
-                raise sqlite3.DataError("cache present without refresh log")  # noqa: TRY003
+                raise sqlite3.DataError("cache present without refresh log")  # noqa: TRY003 - the message names the broken cache invariant
             stale = is_stale(fetched_at, self.now(), session_starts)
 
             if not stale:
@@ -176,7 +176,7 @@ class SeasonStore:
             fetch_fn=lambda: self.client.get_constructor_standings(season),
         )
 
-    async def get_race_results(self, season: int, round: int) -> StoreResult:  # noqa: A002
+    async def get_race_results(self, season: int, round: int) -> StoreResult:  # noqa: A002 - round is the domain term for a race number
         """Fetch race results for a season round (scope results:season:round)."""
         scope = f"results:{season}:{round}"
         return await self._read_through(

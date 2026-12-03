@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002
+# ruff: noqa: RUF001, RUF002 - the multiplication sign is the speed label in the UI
 import asyncio
 from collections.abc import Sequence
 from pathlib import Path

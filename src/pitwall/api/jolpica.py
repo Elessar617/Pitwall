@@ -157,7 +157,7 @@ class JolpicaClient:
         """
         return await self._fetch(f"/{season}/constructorstandings/", parse_constructor_standings)
 
-    async def get_results(self, season: int | str, round: int | str) -> list[RaceResult]:  # noqa: A002
+    async def get_results(self, season: int | str, round: int | str) -> list[RaceResult]:  # noqa: A002 - round is the domain term for a race number
         """Fetch race results for a specific season and round.
 
         Invariant: Retrievable via the results endpoint and returned as a list of typed RaceResult models.

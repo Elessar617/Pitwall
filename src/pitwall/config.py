@@ -37,19 +37,19 @@ class AppConfig:
 
     def __post_init__(self) -> None:
         if not (MIN_SEASON <= self.season <= MAX_SEASON):
-            raise ValueError(  # noqa: TRY003
+            raise ValueError(  # noqa: TRY003 - the message names the season bounds
                 f"season must be between {MIN_SEASON} and {MAX_SEASON}"
             )
         if self.refresh_interval_s < MIN_REFRESH_INTERVAL_S:
-            raise ValueError(  # noqa: TRY003
+            raise ValueError(  # noqa: TRY003 - the message names the minimum interval
                 f"refresh_interval_s must be at least {MIN_REFRESH_INTERVAL_S}"
             )
         if not (MIN_REPLAY_SPEED <= self.replay_speed <= MAX_REPLAY_SPEED):
-            raise ValueError(  # noqa: TRY003
+            raise ValueError(  # noqa: TRY003 - the message names the speed bounds
                 f"replay_speed must be between {MIN_REPLAY_SPEED} and {MAX_REPLAY_SPEED}"
             )
         if self.live and self.replay_dir is not None:
-            raise ValueError("cannot enable live mode with replay_dir set")  # noqa: TRY003
+            raise ValueError("cannot enable live mode with replay_dir set")  # noqa: TRY003 - the message names the two clashing options
 
 
 def default_season(now: datetime | None = None) -> int:

@@ -58,7 +58,7 @@ def build_projection(points: Sequence[LocationPoint]) -> MapProjection:
     """Build MapProjection bounding box and scale over all points."""
     # Safety Check: empty list is a ValueError.
     if not points:
-        raise ValueError("Cannot build projection from empty points list")  # noqa: TRY003
+        raise ValueError("Cannot build projection from empty points list")  # noqa: TRY003 - the message names the empty input
 
     x_values = [p.x for p in points]
     y_values = [p.y for p in points]

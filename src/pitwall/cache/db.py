@@ -24,7 +24,7 @@ def _required_datetime(value: str) -> datetime.datetime:
     """A NOT NULL datetime column: decoding never yields None (schema invariant)."""
     decoded = from_db_datetime(value)
     if decoded is None:
-        raise sqlite3.DataError("NOT NULL datetime column decoded to None")  # noqa: TRY003
+        raise sqlite3.DataError("NOT NULL datetime column decoded to None")  # noqa: TRY003 - the message names the broken schema invariant
     return decoded
 
 
@@ -295,7 +295,7 @@ def get_refresh_log_metadata(conn: sqlite3.Connection, scope: str) -> tuple[date
 # re-exported here so existing `from pitwall.cache.db import ...` call sites keep
 # working. This import must stay BELOW the serde/cursor helpers entities depends
 # on, or the circular module initialization fails; hence the E402 suppression.
-from pitwall.cache.entities import (  # noqa: E402
+from pitwall.cache.entities import (  # noqa: E402 - the import must follow the helpers to avoid a circular import
     get_constructor,
     get_driver,
     select_constructor_standings,
