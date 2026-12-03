@@ -66,6 +66,8 @@ EXIT_USAGE = 2
 EXIT_NOTHING = 3
 EXIT_OPENF1 = 4
 EXIT_INTERNAL = 70
+# `launchctl print` exits with 113 when launchd holds no such service (measured on macOS 27.0.1).
+LAUNCHD_NO_SERVICE = 113
 
 LABEL_PREFIX = "dev.pitwall.live-probe"
 # A label becomes a file name and a launchctl target, so nothing outside this shape is accepted.
@@ -336,11 +338,17 @@ def caffeinate(popen: Callable[..., Any] = subprocess.Popen) -> Iterator[None]:
     caffeinate -w watches this process and exits with it, so a crash here
     cannot leave the Mac held awake.
     """
-    keeper = popen([CAFFEINATE, "-is", "-w", str(os.getpid())], stdin=subprocess.DEVNULL)
+    keeper = None
+    try:
+        keeper = popen([CAFFEINATE, "-is", "-w", str(os.getpid())], stdin=subprocess.DEVNULL)
+    except OSError as exc:
+        # The probe result is worth more than the hold, so the block runs without it.
+        print(f"schedule_live_probe: cannot start caffeinate, the probe runs without the hold: {exc}", file=sys.stderr)
     try:
         yield
     finally:
-        _stop_keeper(keeper)
+        if keeper is not None:
+            _stop_keeper(keeper)
 
 
 def _stop_keeper(keeper: Any) -> None:
@@ -358,10 +366,17 @@ def _stop_keeper(keeper: Any) -> None:
 
 
 def _launchd_state(env: Env, label: str) -> str:
-    """One of absent, idle or running, as launchd reports the job now."""
+    """One of absent, idle or running, as launchd reports the job now.
+
+    Only the no-such-service code means absent. Any other failure raises, so a
+    job that launchd holds never reads as absent.
+    """
     done = env.launchctl(["print", f"{env.host.domain}/{label}"])
-    if done.returncode != 0:
+    if done.returncode == LAUNCHD_NO_SERVICE:
         return "absent"
+    if done.returncode != 0:
+        detail = done.stderr.strip()
+        raise LaunchdError(f"cannot read the state of {label} from launchd ({done.returncode}): {detail}")  # noqa: TRY003 - names the job
     running = any(line.strip() == "state = running" for line in done.stdout.splitlines())
     return "running" if running else "idle"
 
@@ -541,10 +556,14 @@ def _status_row(env: Env, label: str) -> dict[str, Any]:
         expires = _flag_value(program, "--not-after")
     except (OSError, ValueError, ExpatError, KeyError, IndexError, TypeError):
         return {"label": label, "error": "unreadable property list"}
+    try:
+        loaded = _launchd_state(env, label) != "absent"
+    except LaunchdError as exc:
+        return {"label": label, "error": str(exc)}
     return {
         "label": label,
         "title": title,
-        "loaded": _launchd_state(env, label) != "absent",
+        "loaded": loaded,
         "fires_local": fires_local,
         "expires": expires,
         "runnable": runnable,
@@ -589,7 +608,15 @@ def cmd_run_job(env: Env, args: argparse.Namespace) -> int:
         # the probe's report line must reach the log file first.
         sys.stdout.flush()
         sys.stderr.flush()
-        remove_job(env, args.label)
+        _remove_after_run(env, args.label)
+
+
+def _remove_after_run(env: Env, label: str) -> None:
+    """Remove the finished job. A failure goes to stderr and never replaces what the run returned or raised."""
+    try:
+        remove_job(env, label)
+    except (LaunchdError, OSError) as exc:
+        print(f"schedule_live_probe: {label}: cannot remove the job after the run: {exc}", file=sys.stderr)
 
 
 COMMANDS: dict[str, Callable[[Env, argparse.Namespace], int]] = {
