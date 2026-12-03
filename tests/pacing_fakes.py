@@ -73,3 +73,21 @@ def data_or_token(token: str = SECRET_TOKEN) -> Callable[[httpx.Request], httpx.
         return httpx.Response(200, json=[])
 
     return handler
+
+
+DRIVER_ROW = {"driver_number": 1, "name_acronym": "VER", "full_name": "Max Verstappen", "team_name": "Red Bull"}
+
+
+def stream_name(request: httpx.Request) -> str:
+    """The last path segment of a request: 'drivers', 'position', 'token', and so on."""
+    return request.url.path.rstrip("/").rsplit("/", 1)[-1]
+
+
+def window_maximum(times: list[float], width: float) -> int:
+    """Most requests inside any closed window [a, a + width]. Windows start at a request time."""
+    ordered = sorted(times)
+    best = 0
+    for i, start in enumerate(ordered):
+        count = sum(1 for t in ordered[i:] if t <= start + width)
+        best = max(best, count)
+    return best

@@ -2,10 +2,10 @@ import asyncio
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, TypeGuard
 
 from pitwall.openf1.client import OpenF1Client
-from pitwall.openf1.errors import OpenF1Error
+from pitwall.openf1.errors import OpenF1AccessDeniedError, OpenF1Error, OpenF1HttpError, OpenF1LoginError
 from pitwall.openf1.models import (
     LocationPoint,
     Session,
@@ -16,7 +16,7 @@ from pitwall.openf1.replay import KIND_PRIORITY, ReplayEvent, ReplayTick, TickSo
 
 LIVE_PRE_SESSION_GRACE_S = 900.0
 LIVE_OVERRUN_GRACE_S = 3600.0
-LIVE_POLL_INTERVAL_S = 10.0
+LIVE_POLL_INTERVAL_S = 15.0
 LIVE_LOCATION_BACKFILL_S = 300.0
 LIVE_CURSOR_OVERLAP_S = 1.0
 # 240 s covers the longest realistic lap; +1 s guards the exact-second
@@ -38,6 +38,13 @@ def session_window(session: Session, now: datetime) -> str:
         return "ended"
     else:
         return "open"
+
+
+def _is_refusal(exc: OpenF1Error) -> TypeGuard[OpenF1HttpError]:
+    """True for a 401/403 on data, or a login that OpenF1 rejected. Another login failure may pass later."""
+    if isinstance(exc, OpenF1AccessDeniedError):
+        return True
+    return isinstance(exc, OpenF1LoginError) and exc.rejected
 
 
 class LiveSource(TickSource):
@@ -66,6 +73,7 @@ class LiveSource(TickSource):
         self.data_head: datetime | None = None
         self.consecutive_failures: int = 0
         self.outline_ready: bool = False
+        self._refusal: OpenF1HttpError | None = None
 
         self._location_buffer: list[LocationPoint] = []
         self._outline_taken: bool = False
@@ -89,6 +97,15 @@ class LiveSource(TickSource):
         self._laps_started_emitted: set[tuple[int, int]] = set()
         self._laps_completed_emitted: set[tuple[int, int]] = set()
         self._any_failed: bool = False
+        # Per-tick counters. A tick is refused when every request it sent was refused.
+        self._attempted = 0
+        self._refused = 0
+        self._last_refusal: OpenF1HttpError | None = None
+
+    @property
+    def refusal(self) -> OpenF1HttpError | None:
+        """The last refusal of the tick that stopped the loop, or None while the loop ends any other way."""
+        return self._refusal
 
     def take_outline_points(self) -> tuple[LocationPoint, ...]:
         """Return accumulated location points and clear the buffer (PERF-1: also stops buffering)."""
@@ -103,20 +120,24 @@ class LiveSource(TickSource):
 
     async def _poll_stream(self, fetch_fn: Callable[[], Awaitable[list[Any]]]) -> tuple[list[Any], bool]:
         """Wrap request in exception containment and record failures."""
+        self._attempted += 1
         try:
             res = await fetch_fn()
-        except OpenF1Error:
+        except OpenF1Error as exc:
             # NASA style comment:
             # Failure Mode: OpenF1Error is contained per endpoint.
             # Capturing failures at the stream boundary prevents a single down stream
             # or connection error from crashing the entire live polling process.
             self._any_failed = True
+            if _is_refusal(exc):
+                self._refused += 1
+                self._last_refusal = exc
             return [], False
         else:
             return res, True
 
     async def _update_drivers(self) -> None:
-        """Fetch drivers wholesale on first tick."""
+        """Fetch drivers wholesale. The caller asks again on each tick while the list is empty."""
         data, success = await self._poll_stream(lambda: self.client.get_drivers(self.session.session_key))
         if success:
             self.drivers = tuple(data)
@@ -270,9 +291,9 @@ class LiveSource(TickSource):
             if self.clock() > limit_date:
                 break
 
-            self._any_failed = False
+            self._begin_tick()
 
-            if k == 0:
+            if k == 0 or not self.drivers:
                 await self._update_drivers()
 
             if k % STINTS_REFRESH_TICKS == 0:
@@ -281,18 +302,40 @@ class LiveSource(TickSource):
             tick_events = await self._collect_tick_events(k)
             loc_points = await self._update_location(k)
 
-            max_ts = self.data_head
-            for e in tick_events:
-                if max_ts is None or e.ts > max_ts:
-                    max_ts = e.ts
-            for p in loc_points:
-                if max_ts is None or p.date > max_ts:
-                    max_ts = p.date
-            self.data_head = max_ts
-
-            if self._any_failed:
-                self.consecutive_failures += 1
-            else:
-                self.consecutive_failures = 0
+            self._advance_data_head(tick_events, loc_points)
+            refused = self._end_tick()
 
             yield ReplayTick(index=k, playhead=self.data_head or self.session.date_start, events=tick_events)
+            if refused:
+                return
+
+    def _begin_tick(self) -> None:
+        self._any_failed = False
+        self._attempted = 0
+        self._refused = 0
+        self._last_refusal = None
+
+    def _advance_data_head(self, tick_events: tuple[ReplayEvent, ...], loc_points: list[LocationPoint]) -> None:
+        max_ts = self.data_head
+        for e in tick_events:
+            if max_ts is None or e.ts > max_ts:
+                max_ts = e.ts
+        for p in loc_points:
+            if max_ts is None or p.date > max_ts:
+                max_ts = p.date
+        self.data_head = max_ts
+
+    def _end_tick(self) -> bool:
+        """Update the failure count. Return True when every request of the tick was refused.
+
+        The refusal is recorded before the tick is yielded, so a consumer that stops
+        at that tick still sees it.
+        """
+        if self._any_failed:
+            self.consecutive_failures += 1
+        else:
+            self.consecutive_failures = 0
+        refused = self._attempted >= 1 and self._refused == self._attempted
+        if refused:
+            self._refusal = self._last_refusal
+        return refused
