@@ -11,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 # Pairs of (folder below the repo root, glob pattern) for the function length test.
-FUNCTION_FOLDERS = (("scripts", "*.py"),)
+FUNCTION_FOLDERS = (("src", "**/*.py"), ("scripts", "*.py"))
 # Pairs of (folder below the repo root, glob pattern) for the file length test.
 FILE_FOLDERS = (("src", "**/*.py"), ("scripts", "*.py"), ("tests", "*.py"))
 MAX_FUNCTION_LINES = 60
@@ -41,7 +41,7 @@ def test_each_folder_of_the_lists_holds_a_python_file(folder, pattern):
     assert any((ROOT / folder).glob(pattern))
 
 
-def test_no_function_in_scripts_is_over_60_lines():
+def test_no_function_is_over_60_lines():
     too_long = [
         f"{path.relative_to(ROOT)}:{number} {name} {length}"
         for path in _python_files(FUNCTION_FOLDERS)

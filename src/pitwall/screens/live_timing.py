@@ -21,6 +21,7 @@ from pitwall.openf1 import (
     ReplayDataError,
     ReplayEngine,
     ReplayEvent,
+    ReplaySession,
     Session,
     load_location_all,
     load_session,
@@ -329,6 +330,36 @@ class LiveTimingScreen(PitwallScreen):
             map_widget.border_title = title
             map_widget.border_subtitle = subtitle
 
+    async def _load_replay(self, replay_dir: str) -> tuple[ReplaySession, list[ReplayEvent], list[Any]]:
+        """Load the session, merge its events and read the location points.
+
+        Failure Mode: raises ReplayDataError, DataParseError or OSError when the files are absent or corrupt.
+        The caller owns the message to the user.
+        """
+        session = await asyncio.to_thread(load_session, Path(replay_dir))
+        events = merge_events(session)
+        location_points = await asyncio.to_thread(load_location_all, Path(replay_dir))
+        return session, events, location_points
+
+    def _bind_replay_session(
+        self,
+        session: ReplaySession,
+        has_map: bool,
+        projection: MapProjection | None,
+        outline: tuple[str, ...] | None,
+    ) -> None:
+        # NASA style comment:
+        # Ownership: Binds current replay session metadata and styling contexts to the
+        # screen instance so that manual view cycling can re-render the exact same frame.
+        self._state = fold_events([])
+        self._drivers = session.drivers
+        self._stints = session.stints
+        self._styles = driver_styles(session.drivers)
+        self._has_map = has_map
+        self._projection = projection
+        self._outline = outline
+        self._markers = {}
+
     @work(exclusive=True, group="live-replay")
     async def _replay_worker(self) -> None:
         replay_dir = self.app.config.replay_dir
@@ -343,9 +374,7 @@ class LiveTimingScreen(PitwallScreen):
             # Invariant: the replay worker only starts when config.replay_dir is set.
             return
         try:
-            session = await asyncio.to_thread(load_session, Path(replay_dir))
-            events = merge_events(session)
-            location_points = await asyncio.to_thread(load_location_all, Path(replay_dir))
+            session, events, location_points = await self._load_replay(replay_dir)
         except (ReplayDataError, DataParseError, OSError) as exc:
             self._show_unavailable("Replay unavailable — failed to load replay data.", status, table, map_widget, exc)
             return
@@ -362,21 +391,10 @@ class LiveTimingScreen(PitwallScreen):
             sleep=self.app.replay_sleep,
         )
         self._init_table(table)
-        state = fold_events([])
         last_playhead = session.replay_start
         has_map, projection, outline, feed = self._init_map(location_points)
-
-        # NASA style comment:
-        # Ownership: Binds current replay session metadata and styling contexts to the
-        # screen instance so that manual view cycling can re-render the exact same frame.
-        self._state = state
-        self._drivers = session.drivers
-        self._stints = session.stints
-        self._styles = driver_styles(session.drivers)
-        self._has_map = has_map
-        self._projection = projection
-        self._outline = outline
-        self._markers = {}
+        self._bind_replay_session(session, has_map, projection, outline)
+        state = self._state
 
         async for tick in engine.ticks():
             state = fold_events(tick.events, state)

@@ -22,6 +22,7 @@ def _length(path: str, name: str) -> int:
     [
         pytest.param("src/pitwall/cli.py", "parse_args", id="parse_args"),
         pytest.param("src/pitwall/cache/db.py", "init_schema", id="init_schema"),
+        pytest.param("src/pitwall/screens/live_timing.py", "_replay_worker", id="_replay_worker"),
     ],
 )
 def test_function_fits_one_page(path, name):

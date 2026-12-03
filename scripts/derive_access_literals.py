@@ -37,7 +37,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CHECKLIST = REPO_ROOT / "ship" / "live-validation-checklist.md"
 MAX_FUNCTION_LINES = 60
 MAX_FILE_LINES = 800
-ALLOWED_LONG_FUNCTIONS = {"_replay_worker"}
+ALLOWED_LONG_FUNCTIONS: set[str] = set()
 CHANGED_FILES = (
     "src/pitwall/openf1/__init__.py",
     "src/pitwall/openf1/auth.py",
