@@ -1,8 +1,14 @@
 """A bad session row from OpenF1 gives the scheduler a short error."""
 
+import dataclasses
+import json
+from datetime import datetime
+from pathlib import Path
+
 import httpx
 import pytest
 import schedule_live_probe as slp
+from test_schedule_live_probe import World
 
 DEEP_LEVELS = 9000
 PREFIX = "OpenF1 sent an unusable session list: "
@@ -33,3 +39,57 @@ def test_a_bad_session_row_gives_a_short_fetch_error(field: str) -> None:
 
     assert str(raised.value).startswith(PREFIX)
     assert len(str(raised.value)) <= MAX_TEXT
+
+
+# The four dates of a session that fetch_sessions once returned and session_job could not turn into UTC.
+M13_ROWS = [
+    ("9999-12-31T23:00:00-05:00", "9999-12-31T23:30:00-05:00"),
+    ("9999-12-31T22:00:00+00:00", "9999-12-31T23:30:00+00:00"),
+    ("0001-01-01T00:00:00+00:00", "0001-01-01T01:00:00+00:00"),
+    ("0001-01-01T00:30:00+05:00", "0001-01-01T01:30:00+05:00"),
+]
+# The two dates at the limits of the OpenF1 date check.
+EDGE_ROWS = [
+    ("1950-01-01T00:00:00+14:00", "1950-01-01T01:00:00+14:00"),
+    ("2100-12-31T22:00:00-12:00", "2100-12-31T23:59:59-12:00"),
+]
+NORMAL_ROW = ("2026-12-04T09:30:00+00:00", "2026-12-04T10:30:00+00:00")
+
+
+def transport_for(rows: list[tuple[str, str]]) -> httpx.MockTransport:
+    body = [
+        {"session_key": n, "meeting_key": 2, "session_name": "Race", "date_start": start, "date_end": end}
+        for n, (start, end) in enumerate(rows, start=1)
+    ]
+    return httpx.MockTransport(lambda request: httpx.Response(200, content=json.dumps(body).encode()))
+
+
+@pytest.mark.parametrize(("start", "end"), M13_ROWS)
+def test_a_session_date_that_cannot_become_utc_is_a_fetch_error(start, end):
+    with pytest.raises(slp.FetchError) as raised:
+        slp.fetch_sessions(2026, transport_for([(start, end)]))
+
+    assert str(raised.value) == f"{PREFIX}Malformed datetime for field 'date_start': {start}"
+
+
+@pytest.mark.parametrize(("start", "end"), M13_ROWS)
+def test_install_exits_4_and_installs_no_job_for_such_a_list(tmp_path: Path, capsys, start, end):
+    world = World(tmp_path)
+    transport = transport_for([(start, end)])
+    world.env = dataclasses.replace(world.env, fetch=lambda year: slp.fetch_sessions(year, transport))
+
+    code = world.run("install")
+
+    assert code == 4
+    assert capsys.readouterr().err.startswith("schedule_live_probe: " + PREFIX)
+    assert world.plists() == []
+    assert world.launchctl.calls == []
+
+
+def test_every_returned_session_survives_session_job():
+    sessions = slp.fetch_sessions(2026, transport_for([NORMAL_ROW, *EDGE_ROWS]))
+
+    jobs = [slp.session_job(session, "free") for session in sessions]
+
+    assert len(jobs) == 3
+    assert all(isinstance(job.fire_at, datetime) and job.fire_at.tzinfo is not None for job in jobs)

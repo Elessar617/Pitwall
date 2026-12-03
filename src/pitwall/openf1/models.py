@@ -14,6 +14,13 @@ from pitwall.models import (
 )
 from pitwall.openf1.errors import OpenF1DataError
 
+# The same limits as the season range of pitwall.config. No session date lies outside them.
+MIN_DATE_YEAR = 1950
+MAX_DATE_YEAR = 2100
+# The largest real lap has 133.826 s and the largest real coordinate has 16761. Each limit is far above.
+MAX_LAP_DURATION_S = 86_400.0
+MAX_COORDINATE = 1_000_000.0
+
 
 @dataclass(frozen=True)
 class SessionDriver:
@@ -93,8 +100,10 @@ def parse_timestamp(val: Any, field_name: str) -> datetime:
             dt = dt.replace(tzinfo=UTC)
     except ValueError as e:
         raise DataParseError.malformed_coercion("datetime", field_name, val) from e
-    else:
-        return dt
+    # Invariant: a year outside the limits would overflow the UTC arithmetic of later code.
+    if not MIN_DATE_YEAR <= dt.year <= MAX_DATE_YEAR:
+        raise DataParseError.malformed_coercion("datetime", field_name, val)
+    return dt
 
 
 def parse_optional_timestamp(val: Any, field_name: str) -> datetime | None:
@@ -109,6 +118,21 @@ def _optional_float(val: Any, field_name: str) -> float | None:
     if val is None or val == "":
         return None
     return coerce_float(val, field_name)
+
+
+def _limited_float(val: Any, field_name: str, limit: float) -> float:
+    """Coerce a value to a float with an absolute value of at most `limit`."""
+    number = coerce_float(val, field_name)
+    if abs(number) > limit:
+        raise DataParseError.malformed_coercion("float", field_name, val)
+    return number
+
+
+def _optional_limited_float(val: Any, field_name: str, limit: float) -> float | None:
+    """Like _optional_float, with an absolute value of at most `limit`."""
+    if val is None or val == "":
+        return None
+    return _limited_float(val, field_name, limit)
 
 
 def _optional_string(val: Any, field_name: str) -> str | None:
@@ -127,9 +151,14 @@ def _gap_value(val: Any, field_name: str) -> float | str | None:
     if isinstance(val, bool):
         raise DataParseError.malformed_coercion("gap_value", field_name, val)
     if isinstance(val, (int, float)):
-        if not math.isfinite(val):
+        try:
+            finite = math.isfinite(val)
+            number = float(val)
+        except OverflowError as e:
+            raise DataParseError.malformed_coercion("gap_value", field_name, val) from e
+        if not finite:
             raise DataParseError.malformed_coercion("gap_value", field_name, val)
-        return float(val)
+        return number
     if isinstance(val, str):
         return val
     raise DataParseError.malformed_coercion("gap_value", field_name, val)
@@ -223,7 +252,7 @@ def parse_laps(data: Any) -> list[Lap]:
             driver_number=coerce_int(get_required(d, "driver_number", "lap"), "driver_number"),
             lap_number=coerce_int(get_required(d, "lap_number", "lap"), "lap_number"),
             date_start=parse_optional_timestamp(d.get("date_start"), "date_start"),
-            lap_duration=_optional_float(d.get("lap_duration"), "lap_duration"),
+            lap_duration=_optional_limited_float(d.get("lap_duration"), "lap_duration", MAX_LAP_DURATION_S),
         ),
     )
 
@@ -316,8 +345,8 @@ def parse_location(data: Any) -> list[LocationPoint]:
         lambda d: LocationPoint(
             date=parse_timestamp(get_required(d, "date", "location"), "date"),
             driver_number=coerce_int(get_required(d, "driver_number", "location"), "driver_number"),
-            x=coerce_float(get_required(d, "x", "location"), "x"),
-            y=coerce_float(get_required(d, "y", "location"), "y"),
+            x=_limited_float(get_required(d, "x", "location"), "x", MAX_COORDINATE),
+            y=_limited_float(get_required(d, "y", "location"), "y", MAX_COORDINATE),
         ),
     )
 

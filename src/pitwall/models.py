@@ -131,7 +131,7 @@ def coerce_float(val: Any, field_name: str) -> float:
         raise DataParseError.malformed_coercion("float", field_name, val)
     try:
         f = float(val)
-    except (ValueError, TypeError) as e:
+    except (ValueError, TypeError, OverflowError) as e:
         raise DataParseError.malformed_coercion("float", field_name, val) from e
     if not math.isfinite(f):
         raise DataParseError.malformed_coercion("float", field_name, val)
