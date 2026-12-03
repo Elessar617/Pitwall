@@ -30,7 +30,7 @@ jobs:
         run: uv sync --dev
 
       - name: Tests (warnings as errors, doctests on)
-        run: uv run pytest -W error
+        run: uv run pytest -W error --cov=pitwall --cov-report=term
 
       - name: Lint
         run: uv run ruff check .
