@@ -62,6 +62,26 @@ map (press `v` to cycle battle views), `g` to play the strategy game. Keys:
 `s` schedule · `n` standings · `r` results · `p` profiles · `l` live ·
 `g` game · `v` views · `q` quit.
 
+## Live data and your OpenF1 login
+
+Live data needs an OpenF1 subscription. During a live session OpenF1 refuses a request without a login. Then `pitwall --live` shows this text:
+
+`Live unavailable — OpenF1 refused access (HTTP 401). Live data needs an OpenF1 subscription: set OPENF1_USERNAME and OPENF1_PASSWORD.`
+
+Past sessions of 2023 and later are free without a login (source: <https://openf1.org/docs/>).
+
+To log in, set two environment variables before you start Pitwall:
+
+```bash
+export OPENF1_USERNAME=<your OpenF1 username>
+export OPENF1_PASSWORD=<your OpenF1 password>
+uv run pitwall --live
+```
+
+Set both or neither. If you set only one, Pitwall stops and tells you which one is missing. Pitwall reads the two values from the environment only. It writes nothing to disk, and no command-line option takes a password.
+
+Pitwall polls once every 15 seconds. This keeps it below the OpenF1 limits of 30 requests per minute and 3 requests per second.
+
 ## Development
 
 ```bash

@@ -24,7 +24,7 @@ uv run pitwall --live
 ## What to verify
 
 1. **Discovery**: Make sure that the first request goes to `sessions?session_key=latest`. The app must read the numeric `session_key` from the answer. Each later request must use that number (for example `drivers?session_key=<session_key>`), not the text `latest`.
-2. **Request rate**: Make sure that the app stays below 1 request per second. At the default interval of 10.0 seconds, one tick sends a maximum of 8 requests, which is approximately 0.8 requests per second. The probe also measures the app against the OpenF1 account limit: 30 requests per minute and 3 per second for a free account (see `ship/docs/2026-07-12-research-openf1-rate-limits.md`).
+2. **Request rate**: Make sure that the app stays inside the OpenF1 limits of 30 requests per minute and 3 requests per second, with the login. The default interval is 15.0 seconds. One tick sends six streams, and tick 0 sends at most 8 requests. The app sends a request only when the request pacer allows it, so a retry cannot break the limits. The probe measures the app against the account limit (see `ship/docs/2026-07-12-research-openf1-rate-limits.md`).
 3. **Location lag**: Location data (the car coordinates) can be hours or days later than the other data. The braille track map needs a minimum span and a minimum number of points to draw the outline. Without them, the map does not show, and the screen must show the timing tower only, with no error. It is correct if the map never shows.
 4. **HTTP 404 as empty**: Make sure that the app reads an HTTP 404 answer for a stream as an empty stream (`events == ()`). A 404 must not cause an error message or a crash.
 5. **Status strings**: Make sure that each status the screen shows is exactly one of the strings in the table below:
@@ -43,6 +43,14 @@ uv run pitwall --live
 | Discovery empty/404 | `Live unavailable — no session found.` | API returned empty or 404 response for session list. |
 | Upcoming session | `Live: Race has not started — begins 19:00 UTC.` | Clock time is before `date_start` minus pre-session grace. |
 | Ended session | `Live unavailable — latest session (Race) ended 21:00 UTC.` | Clock time is past `date_end` plus overrun grace. |
+| Refused, no login | `Live unavailable — OpenF1 refused access (HTTP 401). Live data needs an OpenF1 subscription: set OPENF1_USERNAME and OPENF1_PASSWORD.` | The discovery request got HTTP 401 or 403, and no login is set. |
+| Refused, with login | `Live unavailable — OpenF1 refused access (HTTP 403). Check that the account has an OpenF1 subscription.` | The discovery request got HTTP 401 or 403, and a login is set. |
+| Login rejected | `Live unavailable — OpenF1 login failed (HTTP 401). Check OPENF1_USERNAME and OPENF1_PASSWORD.` | The token request got an HTTP 4xx answer other than 429. The app shows one error notification. |
+| Login failed, other cause | `Live unavailable — OpenF1 login failed (HTTP 500).` | The token request got HTTP 429 or 5xx, or a 200 answer with no token. The app shows one error notification. |
+| Loop stopped after a refusal | `Live stopped — OpenF1 refused access (HTTP 403).` | Every request of one tick got HTTP 401 or 403. The loop ends, and the table and map stay as they were. |
+| Loop stopped after a rejected login | `Live stopped — OpenF1 login failed (HTTP 401).` | Every request of one tick failed with a rejected login. The loop ends. |
+
+6. **Return to the Live screen**: Press `s`, then `l`. Make sure that the status goes back to `Connecting to live session…` and that live data shows again after the next poll.
 
 ## Known degradations
 
@@ -59,6 +67,8 @@ uv run pitwall --live
 ## Unattended run
 
 `scripts/live_probe.py` runs these checks with no person present. The probe starts the real app without a terminal, records each OpenF1 request and each status string, and writes one verdict for each check.
+
+The probe reads `OPENF1_USERNAME` and `OPENF1_PASSWORD` from its environment. It exits with code 2 when only one of the two is set. When both are set, the probe and each app run log in and share one request budget.
 
 Schedule one probe run for each session in the next 7 days (macOS, launchd):
 
@@ -149,7 +159,7 @@ uv run python scripts/live_probe.py --analyze data/live-validation/<run folder>
 ```
 
 > [!NOTE]
-> OpenF1 answers HTTP 401 to a request without a login while a session is live (see <https://github.com/br-g/openf1/discussions/221>). A run without a login during a session ends with exit code 4.
+> OpenF1 answers HTTP 401 to a request without a login while a session is live (see <https://github.com/br-g/openf1/discussions/221>). A run without a login during a session ends with exit code 4. A run with a login ends with 0, 1 or 3, and not with 4, when the account has the subscription.
 
 ## Post-session fixture capture
 
