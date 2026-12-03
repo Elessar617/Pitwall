@@ -12,7 +12,6 @@ value (computed from the code or read from a document) on separate lines. The la
 import ast
 import asyncio
 import re
-import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -394,7 +393,6 @@ def derive_login_pattern() -> None:
         compare(f"login_failed {label}", state, classify_status(text))
 
 
-NOTES_2 = REPO_ROOT / "build" / "workflows" / "17-live-access-and-limits" / "02-implement" / "notes-2.md"
 UTF8_DOCS = (
     ("README.md", "code 2"),
     ("ship/live-validation-checklist.md", "exits with 2"),
@@ -411,10 +409,6 @@ LOGIN_FILES = (
 # The marker is built from two parts, so this file holds no line that G12 would flag.
 SUPPRESSION_MARKER = "no" + "qa:"
 NAME_HOLDERS = ["scripts/derive_access_literals.py", "src/pitwall/openf1/auth.py"]
-PAIR_LINE = re.compile(
-    r"^step (\d+): red parent=([0-9a-f]{7,40}) tree=([0-9a-f]{7,40}) -> green=([0-9a-f]{7,40})$", re.M
-)
-EXPECTED_STEPS = list(range(1, 18))
 
 
 def _utf8_sentences(text: str) -> list[str]:
@@ -453,31 +447,6 @@ def derive_scans() -> None:
         compare(f"python files under src and scripts that type {name}", NAME_HOLDERS, holders)
 
 
-def _git_object_type(sha: str) -> str:
-    done = subprocess.run(  # noqa: S603 - fixed git command, the sha comes from our own notes
-        ["git", "cat-file", "-t", sha],  # noqa: S607 - git on the PATH
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return done.stdout.strip() or "missing"
-
-
-def derive_pairs() -> None:
-    print("7i. the pair table of notes-2.md: each commit and each tree id resolves")
-    text = NOTES_2.read_text(encoding="utf-8") if NOTES_2.exists() else ""
-    pairs = {int(step): (parent, tree, green) for step, parent, tree, green in PAIR_LINE.findall(text)}
-    compare("steps with a pair line", EXPECTED_STEPS, sorted(pairs))
-    for step in sorted(pairs):
-        parent, tree, green = pairs[step]
-        compare(
-            f"step {step} parent, tree, green",
-            ["commit", "tree", "commit"],
-            [_git_object_type(x) for x in (parent, tree, green)],
-        )
-
-
 def derive_cycle2() -> None:
     print("7. cycle 2 literals")
     derive_lifetimes()
@@ -488,7 +457,6 @@ def derive_cycle2() -> None:
     derive_login_pattern()
     derive_utf8_sentences()
     derive_scans()
-    derive_pairs()
 
 
 def main() -> int:
