@@ -207,5 +207,6 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         sys.stderr.write(f"pitwall: error: cannot open the cache database {db_path}: {reason}\n")
         return 2
     app = build_app(args, credentials)
-    res = app.run()
-    return 0 if res is None else int(res)
+    app.run()
+    # Textual sets return_code to a nonzero value when an error stops the app.
+    return app.return_code or 0

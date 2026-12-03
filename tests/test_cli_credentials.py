@@ -10,6 +10,8 @@ HALF_U = "OPENF1_USERNAME is not set, but OPENF1_PASSWORD is set. Set both or ne
 class SentinelApp:
     """Stands in for the app: run() returns at once, so no terminal opens."""
 
+    return_code = None
+
     def run(self):
         return None
 

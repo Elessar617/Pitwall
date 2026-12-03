@@ -14,6 +14,8 @@ def built(monkeypatch):
     calls = []
 
     class Sentinel:
+        return_code = None
+
         def run(self):
             return None
 

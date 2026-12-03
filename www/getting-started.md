@@ -61,6 +61,13 @@ example `Live unavailable — latest session (Race) ended 15:00 UTC.`
     legitimately sit out a live race even while timing flows. The replay mode
     is the reliable demo.
 
+## Exit codes
+
+Pitwall ends with exit code 0 after a normal quit. It ends with exit code 1 when
+an error stops the app after the start. It ends with exit code 2 when it does not
+start, for example after a usage error, a bad login value, or a cache database
+that it cannot open.
+
 ## First keys
 
 Press <span class="pitwall-key">l</span> for live timing,

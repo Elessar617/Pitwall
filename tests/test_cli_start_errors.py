@@ -2,11 +2,14 @@
 
 import os
 import sqlite3
+from pathlib import Path
 
 import pytest
 
+from pitwall.app import PitwallApp
 from pitwall.cli import main
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 PREFIX = "pitwall: error: cannot open the cache database"
 
 
@@ -94,3 +97,47 @@ def test_a_good_path_runs_the_app_once_and_leaves_the_tables_in_the_file(tmp_pat
     finally:
         conn.close()
     assert {"races", "refresh_log"} <= names
+
+
+class StoppedApp:
+    """Stands in for the app: run() returns at once and the app reports its return code."""
+
+    def __init__(self, return_code):
+        self.return_code = return_code
+
+    def run(self):
+        return None
+
+
+def test_an_error_in_on_mount_under_a_headless_run_gives_exit_code_1(tmp_path, monkeypatch):
+    def broken_mount(self):
+        raise RuntimeError("the screen cannot start")  # noqa: TRY003 - made-up failure for the test
+
+    real_run = PitwallApp.run
+    monkeypatch.setattr("pitwall.app.PitwallApp.on_mount", broken_mount)
+    monkeypatch.setattr("pitwall.app.PitwallApp.run", lambda self: real_run(self, headless=True))
+
+    code = main(["--db-path", str(tmp_path / "x.db")])
+
+    assert code == 1
+
+
+@pytest.mark.parametrize("return_code", [1, 3])
+def test_main_returns_the_return_code_of_the_app_when_it_is_not_zero(tmp_path, monkeypatch, return_code):
+    monkeypatch.setattr("pitwall.cli.build_app", lambda args, credentials=None: StoppedApp(return_code))
+
+    assert main(["--db-path", str(tmp_path / "x.db")]) == return_code
+
+
+@pytest.mark.parametrize("return_code", [0, None])
+def test_main_returns_zero_after_a_normal_quit(tmp_path, monkeypatch, return_code):
+    monkeypatch.setattr("pitwall.cli.build_app", lambda args, credentials=None: StoppedApp(return_code))
+
+    assert main(["--db-path", str(tmp_path / "x.db")]) == 0
+
+
+def test_getting_started_names_the_three_exit_codes():
+    text = (REPO_ROOT / "www" / "getting-started.md").read_text(encoding="utf-8")
+
+    for code in ("0", "1", "2"):
+        assert f"exit code {code}" in text
