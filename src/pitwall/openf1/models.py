@@ -329,6 +329,23 @@ class Session:
     session_name: str
     date_start: datetime
     date_end: datetime
+    circuit_short_name: str | None = None
+    location: str | None = None
+
+    @property
+    def circuit_label(self) -> str | None:
+        """Name of the circuit for display, or None when the API gave none."""
+        if self.circuit_short_name is not None:
+            return self.circuit_short_name
+        return self.location
+
+
+def _lenient_label(row: dict[str, Any], key: str) -> str | None:
+    """Return a non-blank string field unchanged, else None. Never raises: the label is cosmetic."""
+    value = row.get(key)
+    if isinstance(value, str) and value.strip():
+        return value
+    return None
 
 
 @_openf1_parse_boundary
@@ -349,5 +366,7 @@ def parse_sessions(data: Any) -> list[Session]:
             session_name=coerce_required_string(get_required(d, "session_name", "session"), "session_name"),
             date_start=_required_timestamp(d, "date_start", "session"),
             date_end=_required_timestamp(d, "date_end", "session"),
+            circuit_short_name=_lenient_label(d, "circuit_short_name"),
+            location=_lenient_label(d, "location"),
         ),
     )

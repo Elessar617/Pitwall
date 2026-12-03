@@ -30,12 +30,20 @@ def test_parse_sessions_success():
     assert session.date_start == datetime(2026, 5, 24, 19, 0, tzinfo=UTC)
     assert session.date_end == datetime(2026, 5, 24, 21, 0, tzinfo=UTC)
 
-    # Extra keys ignored: Session has exactly those five fields
+    # Other keys are ignored: Session has exactly these seven fields
     # Let's inspect the fields of the Session dataclass
     import dataclasses
 
     fields = [f.name for f in dataclasses.fields(Session)]
-    assert set(fields) == {"session_key", "meeting_key", "session_name", "date_start", "date_end"}
+    assert set(fields) == {
+        "session_key",
+        "meeting_key",
+        "session_name",
+        "date_start",
+        "date_end",
+        "circuit_short_name",
+        "location",
+    }
 
 
 def test_parse_sessions_rejections():
