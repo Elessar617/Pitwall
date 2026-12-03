@@ -147,3 +147,6 @@ tests/lib/
 
 # Live-probe run output (raw ledgers and reports stay local; findings go to ship/docs/).
 data/live-validation/
+
+# Pinned checkout that the scheduled live-probe jobs run from (a local git worktree).
+/.worktrees/
