@@ -202,7 +202,7 @@ def _describe_body(path: str, status: int, body: bytes) -> Record:
         return {"detail": clean_text(body[:DETAIL_LIMIT].decode("utf-8", errors="replace"), DETAIL_LIMIT)}
     try:
         payload = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {"detail": "the response body is not JSON"}
     if not isinstance(payload, list):
         return {}
