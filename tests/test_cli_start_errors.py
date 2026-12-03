@@ -181,3 +181,14 @@ def test_the_error_line_escapes_a_control_character_in_the_reason(tmp_path, monk
 
     line = _assert_one_clean_line(code, capsys, runs)
     assert line == f"{PREFIX} {path}: {'malformed schema\nname\x1b[31m'!r}\n"
+
+
+def test_a_nul_character_in_the_db_path_is_a_usage_error(tmp_path, capsys, runs):
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--db-path", str(tmp_path / "a\0b.db")])
+
+    captured = capsys.readouterr()
+    assert exc_info.value.code == 2
+    assert captured.out == ""
+    assert captured.err.splitlines()[-1] == "pitwall: error: db-path must not hold a NUL character"
+    assert runs == []

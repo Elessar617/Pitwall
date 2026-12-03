@@ -159,6 +159,9 @@ def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
     if args.db_path == "":
         parser.error("db-path must not be empty")
 
+    if args.db_path is not None and "\0" in args.db_path:
+        parser.error("db-path must not hold a NUL character")
+
     _check_mode_conflicts(parser, args)
     _check_replay_options(parser, args)
 
