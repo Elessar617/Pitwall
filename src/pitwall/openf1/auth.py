@@ -6,18 +6,22 @@ PASSWORD_ENV = "OPENF1_PASSWORD"  # noqa: S105 - the name of an environment vari
 
 
 class CredentialsError(ValueError):
-    """Only one of the two login variables is set."""
+    """The login variables are unusable. The text names a variable, never a value."""
 
-    def __init__(self, set_name: str, missing_name: str) -> None:
-        super().__init__(f"{missing_name} is not set, but {set_name} is set. Set both or neither.")
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
 
 
 class CredentialsEncodingError(CredentialsError):
     """A login value cannot be encoded as UTF-8. The text names the variable, never the value."""
 
     def __init__(self, name: str) -> None:
-        # The parent builds the half-configuration text, so this class calls the base of both.
-        ValueError.__init__(self, f"{name} is not valid UTF-8 text. Set it to plain text and start again.")
+        super().__init__(f"{name} is not valid UTF-8 text. Set it to plain text and start again.")
+
+
+def _half_set(set_name: str, missing_name: str) -> CredentialsError:
+    """Build the error for a login with only one of the two variables set."""
+    return CredentialsError(f"{missing_name} is not set, but {set_name} is set. Set both or neither.")
 
 
 @dataclass(frozen=True)
@@ -54,7 +58,7 @@ def credentials_from_env(environ: Mapping[str, str]) -> OpenF1Credentials | None
             raise CredentialsEncodingError(PASSWORD_ENV)
         return OpenF1Credentials(username=username, password=password)
     if username:
-        raise CredentialsError(USERNAME_ENV, PASSWORD_ENV)
+        raise _half_set(USERNAME_ENV, PASSWORD_ENV)
     if password:
-        raise CredentialsError(PASSWORD_ENV, USERNAME_ENV)
+        raise _half_set(PASSWORD_ENV, USERNAME_ENV)
     return None

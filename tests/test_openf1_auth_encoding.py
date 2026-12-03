@@ -63,3 +63,42 @@ def test_a_valid_non_ascii_value_still_gives_credentials():
 
     assert creds is not None
     assert creds.password == NON_ASCII_PASSWORD
+
+
+HALF_U = "OPENF1_USERNAME is not set, but OPENF1_PASSWORD is set. Set both or neither."
+FOUR_ERRORS = [
+    ({"OPENF1_USERNAME": GOOD_USER}, HALF_P),
+    ({"OPENF1_PASSWORD": GOOD_PASSWORD}, HALF_U),
+    ({"OPENF1_USERNAME": "\udcff", "OPENF1_PASSWORD": GOOD_PASSWORD}, ENC_U),
+    ({"OPENF1_USERNAME": GOOD_USER, "OPENF1_PASSWORD": "\udcff"}, ENC_P),
+]
+
+
+def test_the_encoding_error_calls_the_init_of_its_parent_once(monkeypatch):
+    original = CredentialsError.__init__
+    calls: list[tuple[object, ...]] = []
+
+    def spy(self, *args):
+        calls.append(args)
+        original(self, *args)
+
+    monkeypatch.setattr(CredentialsError, "__init__", spy)
+
+    error = CredentialsEncodingError("OPENF1_USERNAME")
+
+    assert calls == [(ENC_U,)]
+    assert str(error) == ENC_U
+
+
+@pytest.mark.parametrize(
+    ("environ", "text"), FOUR_ERRORS, ids=["half_username", "half_password", "bad_username", "bad_password"]
+)
+def test_each_login_error_keeps_its_text_class_args_and_no_chain(environ, text):
+    with pytest.raises(CredentialsError) as info:
+        credentials_from_env(environ)
+
+    error = info.value
+    assert str(error) == text
+    assert error.args == (text,)
+    assert isinstance(error, CredentialsError)
+    assert (error.__cause__, error.__context__) == (None, None)
