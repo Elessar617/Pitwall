@@ -72,6 +72,37 @@ The probe reads `OPENF1_USERNAME` and `OPENF1_PASSWORD` from its environment. It
 
 If `OPENF1_USERNAME` or `OPENF1_PASSWORD` is not valid UTF-8 text, the probe exits with 2 and sends no request.
 
+A scheduled job does not get the variables of a shell. When its environment holds no login value, the job reads the login from the macOS Keychain. Store the login one time. The `security` program asks for each value, so no value goes into the shell history:
+
+```bash
+security add-generic-password -U -s dev.pitwall.openf1 -a username -w
+```
+
+```bash
+security add-generic-password -U -s dev.pitwall.openf1 -a password -w
+```
+
+Check the stored login. The check logs in to OpenF1 and asks for the latest session, which is two requests:
+
+```bash
+uv run python scripts/check_openf1_login.py
+```
+
+The check prints one line and no stored value. The exit code gives the result:
+
+| Code | Meaning |
+|---|---|
+| 0 | OpenF1 accepted the login. |
+| 1 | Internal error. The traceback is on stderr. |
+| 2 | Usage error: an argument, or only one of the two login values. |
+| 3 | No login: the environment has none, and the Keychain has none. |
+| 4 | Not checked: OpenF1 gave no usable answer. |
+| 5 | The Keychain could not be read. |
+| 6 | OpenF1 refused the login. |
+| 7 | OpenF1 accepted the login, then refused the request. |
+
+A job that finds no login runs the probe without a login. A job that cannot read the Keychain does the same. A locked Keychain gives no answer, and the job stops the read after 10 seconds. The job writes the cause to its `.err.log` file.
+
 Schedule one probe run for each session in the next 7 days (macOS, launchd):
 
 ```bash
@@ -127,7 +158,7 @@ The last line of `data/live-validation/logs/<job label>.out.log` gives the exit 
 | 1 | A check failed. |
 | 2 | Usage error. |
 | 3 | Not validated: no check failed, but the evidence is not sufficient. |
-| 4 | OpenF1 refused access (HTTP 401 or 403), and no live data arrived. |
+| 4 | OpenF1 refused access (HTTP 401 or 403), and no live data arrived. The app had no unhandled error, and it did not show the refusal as a connection failure. |
 | 5 | OpenF1 was unreachable for the whole run. |
 | 70 | Internal error in the probe or the scheduler. The traceback is in the `.err.log` file. After an error during the session, the report shows the evidence to that point. |
 
@@ -139,7 +170,8 @@ The report has one row for each check:
 |---|---|---|
 | The app ran without an unhandled error | No run raised an error, and no run ended with a return code other than 0. The probe had no timeout and no internal error. | None |
 | The ledger did not hit its record limit | The probe recorded each request and each sample. | None |
-| OpenF1 serves the app during the session | No request got HTTP 401 or 403. | Preconditions |
+| OpenF1 serves the app during the session | OpenF1 refused no request. An HTTP 401 is not a refusal when the login request and a good second try of the same request follow it. | Preconditions |
+| A refusal does not show as a connection failure | No sample showed `Live unavailable — could not reach OpenF1.` while a refusal was the last failed request of its run. `not_observed` is correct when OpenF1 refused no request of the app. | Status strings |
 | The app followed the expected session | Each `sessions` answer had the session key of the schedule. | Discovery |
 | Discovery uses latest, streams use the numeric key | The first request of each run was `sessions?session_key=latest`. Each stream request had the number. | Discovery |
 | Request rate per minute, and per second | The app stayed inside the OpenF1 account limit. | Request rate |
