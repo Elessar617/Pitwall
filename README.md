@@ -57,6 +57,8 @@ uv run pitwall --live   # follow a live session
 
 Pitwall requires Python 3.13+, and `uv` provisions that interpreter for you.
 
+Pitwall keeps its cache database in your user cache folder. Use `--db-path PATH` to choose another file.
+
 The recorded demo is the fastest tour: press `l` for the timing tower + track
 map (press `v` to cycle battle views), `g` to play the strategy game. Keys:
 `s` schedule · `n` standings · `r` results · `p` profiles · `l` live ·

@@ -5,7 +5,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-DEFAULT_DB_PATH = "data/pitwall.db"
+from platformdirs import user_cache_dir
+
+CACHE_APP_NAME = "pitwall"
+DB_FILE_NAME = "pitwall.db"
 
 
 def to_db_datetime(dt: datetime.datetime | None) -> str | None:
@@ -94,12 +97,19 @@ def _write_cursor(conn: sqlite3.Connection) -> Iterator[sqlite3.Cursor]:
         cursor.close()
 
 
-def connect(path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
+def default_db_path() -> str:
+    """Return the cache database file in the user cache folder. It makes no folder."""
+    return str(Path(user_cache_dir(CACHE_APP_NAME)) / DB_FILE_NAME)
+
+
+def connect(path: str | None = None) -> sqlite3.Connection:
     """Create a database connection and enable foreign keys.
 
     Ownership & Concurrency: The caller owns the lifetime of the returned connection.
     Safety Tradeoff: Enforces immediate schema constraints but requires thread-safety management externally.
+    A path of None selects the file in the user cache folder.
     """
+    path = default_db_path() if path is None else path
     # Invariant: Ensure the parent directories exist before creating the DB file.
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
@@ -311,8 +321,8 @@ from pitwall.cache.entities import (  # noqa: E402 - the import must follow the 
 )
 
 __all__ = [
-    "DEFAULT_DB_PATH",
     "connect",
+    "default_db_path",
     "from_db_date",
     "from_db_datetime",
     "get_constructor",

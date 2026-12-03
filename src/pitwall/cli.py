@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from pitwall.app import PitwallApp
 
 from pitwall import __version__
+from pitwall.cache.db import default_db_path
 from pitwall.config import (
     DEFAULT_REFRESH_INTERVAL_S,
     DEFAULT_REPLAY_SPEED,
@@ -60,6 +61,17 @@ def _add_mode_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_cache_option(parser: argparse.ArgumentParser) -> None:
+    # argparse expands each percent sign in help text, so a percent sign in the path is doubled.
+    shown_path = default_db_path().replace("%", "%%")
+    parser.add_argument(
+        "--db-path",
+        metavar="PATH",
+        default=None,
+        help=f"Cache database file (default: {shown_path}).",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the argument parser with every option added."""
     parser = argparse.ArgumentParser(
@@ -81,15 +93,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Refresh interval in seconds (minimum {MIN_REFRESH_INTERVAL_S}, default {DEFAULT_REFRESH_INTERVAL_S}).",
     )
     _add_mode_options(parser)
+    _add_cache_option(parser)
     return parser
 
 
-def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Apply the checks across options in a fixed order. Each failure calls parser.error, which exits with 2."""
-    # Invariant: Refresh interval must be at least 5 seconds.
-    if args.refresh_interval < MIN_REFRESH_INTERVAL_S:
-        parser.error(f"refresh-interval must be at least {MIN_REFRESH_INTERVAL_S}")
-
+def _check_mode_conflicts(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.live and args.replay is not None:
         parser.error("cannot specify --live with --replay")
 
@@ -102,6 +110,8 @@ def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
     if args.demo:
         args.replay = str(demo_dir())
 
+
+def _check_replay_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     if args.replay is not None and not Path(args.replay).is_dir():
         parser.error(f"replay directory does not exist: {args.replay}")
 
@@ -113,6 +123,19 @@ def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None
 
     if args.replay_speed < MIN_REPLAY_SPEED or args.replay_speed > MAX_REPLAY_SPEED:
         parser.error(f"replay-speed must be between {MIN_REPLAY_SPEED} and {MAX_REPLAY_SPEED}")
+
+
+def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Apply the checks across options in a fixed order. Each failure calls parser.error, which exits with 2."""
+    # Invariant: Refresh interval must be at least 5 seconds.
+    if args.refresh_interval < MIN_REFRESH_INTERVAL_S:
+        parser.error(f"refresh-interval must be at least {MIN_REFRESH_INTERVAL_S}")
+
+    if args.db_path == "":
+        parser.error("db-path must not be empty")
+
+    _check_mode_conflicts(parser, args)
+    _check_replay_options(parser, args)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -134,9 +157,11 @@ def build_app(args: argparse.Namespace, credentials: OpenF1Credentials | None = 
     """
     from pitwall.app import PitwallApp
 
+    db_path = args.db_path if args.db_path is not None else default_db_path()
     config = AppConfig(
         season=default_season(),
         refresh_interval_s=args.refresh_interval,
+        db_path=db_path,
         replay_dir=args.replay,
         replay_speed=args.replay_speed,
         live=args.live,

@@ -1,7 +1,7 @@
 import dataclasses
 from datetime import UTC, datetime
 
-from pitwall.cache.db import DEFAULT_DB_PATH
+from pitwall.cache.db import default_db_path
 
 # Season validation boundaries defined by the F1 championship start (1950)
 # and a reasonable future limit (2100) to catch input errors.
@@ -30,7 +30,7 @@ class AppConfig:
 
     season: int
     refresh_interval_s: int = DEFAULT_REFRESH_INTERVAL_S
-    db_path: str = DEFAULT_DB_PATH
+    db_path: str = dataclasses.field(default_factory=default_db_path)
     replay_dir: str | None = None
     replay_speed: float = DEFAULT_REPLAY_SPEED
     live: bool = False

@@ -28,7 +28,8 @@ Inside a clone, prefix the commands below with `uv run`.
 
 **Season mode (default).** Live season data — schedule, standings, results,
 profiles — fetched from the Jolpica F1 API and cached locally, so it degrades
-gracefully offline.
+gracefully offline. The cache database lives in your user cache folder. Use
+`--db-path PATH` to choose another file.
 
 ```console
 $ pitwall

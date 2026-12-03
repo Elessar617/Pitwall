@@ -12,6 +12,16 @@ from pitwall.cache.store import SeasonStore
 from pitwall.demo import demo_dir
 
 
+@pytest.fixture(autouse=True)
+def _isolated_user_cache(tmp_path_factory, monkeypatch):
+    """Point the user cache folder at a temporary folder, so that no test writes into the real one.
+
+    The folder comes from tmp_path_factory, not tmp_path, so tests that list their own tmp_path see no extra entry.
+    """
+    folder = tmp_path_factory.mktemp("user-cache")
+    monkeypatch.setattr("pitwall.cache.db.user_cache_dir", lambda app_name, *args, **kwargs: str(folder / app_name))
+
+
 @pytest.fixture
 def jolpica_payload():
     """Fixture that returns a function to load Jolpica JSON fixtures by name."""
