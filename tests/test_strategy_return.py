@@ -246,3 +246,88 @@ async def test_without_replay_or_demo_the_text_is_unchanged(injected_store):
         assert text(w["status"]) == NO_REPLAY
         assert w["form"].display is False
     await client.aclose()
+
+
+def prompt_is_shown(w):
+    return w["prompt"].display is True
+
+
+async def drain_until(pilot, gate, predicate):
+    """Release the sleep gate until the predicate holds. Return False when the bound runs out first."""
+    for _ in range(MAX_DRAIN_PAUSES):
+        if predicate():
+            return True
+        gate.release()
+        await pilot.pause()
+    return predicate()
+
+
+async def abandon_a_run_at_its_window_prompt(app, pilot, gate, decision_key=None):
+    """Start a run, wait for the pit window prompt, then leave and come back. Return the new widgets."""
+    w = await start_the_run(app, pilot, gate)
+    assert await drain_until(pilot, gate, lambda: prompt_is_shown(w))
+    if decision_key is not None:
+        await press(pilot, decision_key)
+    await leave_and_return(pilot)
+    return widgets(app.screen)
+
+
+async def play_the_second_game_to_its_prompt(app, pilot, gate, w):
+    await fill_wizard(pilot)
+    await press(pilot, "enter")
+    return await drain_until(pilot, gate, lambda: prompt_is_shown(w))
+
+
+async def play_a_fresh_game_without_a_decision(store, excerpt_dir):
+    """Return the score text and the status text of one whole game in a new app."""
+    gate = SleepGate()
+    app = make_app(store, gate, replay_dir=str(excerpt_dir))
+    async with app.run_test(size=(80, 24)) as pilot:
+        w = await start_the_run(app, pilot, gate)
+        await finish_the_run(pilot, gate, w)
+        return text(w["score"]), text(w["status"])
+
+
+async def test_the_second_game_shows_its_pit_window_prompt_again(injected_store, excerpt_dir):
+    _conn, client, store, _requests = injected_store
+    gate = SleepGate()
+    app = make_app(store, gate, replay_dir=str(excerpt_dir))
+    async with app.run_test(size=(80, 24)) as pilot:
+        w = await abandon_a_run_at_its_window_prompt(app, pilot, gate)
+        assert w["prompt"].display is False
+
+        shown = await play_the_second_game_to_its_prompt(app, pilot, gate, w)
+
+        assert shown
+        assert text(w["prompt"]).startswith("Pit window — planned stop at lap")
+    await client.aclose()
+
+
+async def test_the_second_game_asks_for_one_decision_at_the_window(injected_store, excerpt_dir):
+    _conn, client, store, _requests = injected_store
+    gate = SleepGate()
+    app = make_app(store, gate, replay_dir=str(excerpt_dir))
+    async with app.run_test(size=(80, 24)) as pilot:
+        w = await abandon_a_run_at_its_window_prompt(app, pilot, gate)
+        assert await play_the_second_game_to_its_prompt(app, pilot, gate, w)
+
+        await press(pilot, "1")
+
+        assert text(w["prompt"]).startswith("Decision recorded — pit now")
+    await client.aclose()
+
+
+async def test_the_second_game_ends_with_the_score_and_status_of_a_fresh_game(injected_store, excerpt_dir):
+    _conn, client, store, _requests = injected_store
+    fresh_score, fresh_status = await play_a_fresh_game_without_a_decision(store, excerpt_dir)
+    gate = SleepGate()
+    app = make_app(store, gate, replay_dir=str(excerpt_dir))
+    async with app.run_test(size=(80, 24)) as pilot:
+        w = await abandon_a_run_at_its_window_prompt(app, pilot, gate, decision_key="1")
+        assert await play_the_second_game_to_its_prompt(app, pilot, gate, w)
+
+        await finish_the_run(pilot, gate, w)
+
+        assert text(w["score"]) == fresh_score
+        assert text(w["status"]) == fresh_status
+    await client.aclose()
