@@ -86,6 +86,7 @@ include = [
     "scripts/live_probe_keychain.py",
     "scripts/live_probe_ledger.py",
     "scripts/live_probe_report.py",
+    "scripts/live_probe_refusals.py",
     "scripts/schedule_live_probe.py",
     "scripts/capture_openf1_session.py",
     "scripts/check_openf1_login.py",

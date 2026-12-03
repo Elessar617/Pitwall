@@ -18,6 +18,7 @@ Every `ts` is an ISO 8601 UTC timestamp. This module reads those records and
 decides each row of ship/live-validation-checklist.md. It does no I/O, so a
 verdict can be derived again from a saved ledger (live_probe.py --analyze DIR).
 live_probe_report.py renders the result as the text of REPORT.md.
+live_probe_refusals.py decides which HTTP 401 and 403 answers are refusals.
 
 Exit codes, shared with live_probe.py:
 
@@ -40,6 +41,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
 from typing import Any, Literal
+
+from live_probe_refusals import DENIED_STATUSES as DENIED_STATUSES
+from live_probe_refusals import is_token_path as is_token_path
+from live_probe_refusals import split_denials
 
 from pitwall.openf1.auth import PASSWORD_ENV, USERNAME_ENV
 
@@ -69,12 +74,6 @@ REJOIN_LIMIT_S = 120.0
 LAG_AHEAD_LIMIT_S = -5.0
 
 SESSIONS_PATH = "/v1/sessions"
-DENIED_STATUSES = (401, 403)
-
-
-def is_token_path(path: str) -> bool:
-    """True when a URL path has a segment equal to `token`, in any letter case."""
-    return any(segment.lower() == "token" for segment in path.split("/"))
 
 
 @dataclass(frozen=True)
@@ -299,14 +298,20 @@ def check_rate_limited(records: Sequence[Record]) -> Check:
 
 
 def check_access(records: Sequence[Record]) -> Check:
-    """OpenF1 never refused a request with HTTP 401 or 403."""
+    """OpenF1 refused no request: a 401 that a token renewal resolves is not a refusal."""
     title = "OpenF1 serves the app during the session"
     requests = _of_kind(records, "http")
     if not requests:
         return Check("access", title, "not_observed", "no request was recorded")
-    denied = sorted((r for r in requests if r.get("status") in DENIED_STATUSES), key=_when)
+    denied, renewed = split_denials(records)
     if not denied:
-        return Check("access", title, "pass", f"0 of {_count(len(requests), 'request')} were refused")
+        evidence = f"0 of {_count(len(requests), 'request')} were refused"
+        if renewed:
+            verb = "was" if len(renewed) == 1 else "were"
+            evidence += (
+                f"; {_count(len(renewed), 'HTTP 401 answer')} {verb} followed by a token renewal and a good answer"
+            )
+        return Check("access", title, "pass", evidence)
     codes = "/".join(str(code) for code in sorted({r["status"] for r in denied}))
     detail = next((r["detail"] for r in denied if r.get("detail")), None)
     said = f"; the server said: {detail}" if detail else ""
