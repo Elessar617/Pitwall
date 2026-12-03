@@ -14,9 +14,9 @@ class CredentialsError(ValueError):
 
 @dataclass(frozen=True)
 class OpenF1Credentials:
-    """Login for the OpenF1 token endpoint. The password stays out of repr and str."""
+    """Login for the OpenF1 token endpoint. The username and the password stay out of repr and str."""
 
-    username: str
+    username: str = field(repr=False)
     password: str = field(repr=False)
 
 

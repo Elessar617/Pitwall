@@ -359,11 +359,18 @@ def derive_unexpected() -> None:
     compare("X-UNEXPECTED", EXPECTED_UNEXPECTED, asyncio.run(_guard_text()))
 
 
+def derive_credentials_repr() -> None:
+    print("7d. the repr of the credentials hides both values")
+    shown = repr(OpenF1Credentials(username="user-SECRET-0", password="pw-SECRET-1"))  # noqa: S106 - made-up value
+    compare("repr(OpenF1Credentials(...))", "OpenF1Credentials()", shown)
+
+
 def derive_cycle2() -> None:
     print("7. cycle 2 literals")
     derive_lifetimes()
     derive_tokens()
     derive_unexpected()
+    derive_credentials_repr()
 
 
 def main() -> int:

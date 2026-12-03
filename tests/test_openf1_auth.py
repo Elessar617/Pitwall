@@ -81,3 +81,11 @@ def test_credentials_types_are_exported_from_the_package():
     assert openf1.OpenF1Credentials is OpenF1Credentials
     assert openf1.CredentialsError is CredentialsError
     assert openf1.credentials_from_env is credentials_from_env
+
+
+def test_repr_and_str_hide_the_username_and_the_password():
+    creds = OpenF1Credentials(username="user-SECRET-0", password="pw-SECRET-1")  # noqa: S106 - made-up test value
+
+    assert repr(creds) == str(creds) == "OpenF1Credentials()"
+    assert (creds.username, creds.password) == ("user-SECRET-0", "pw-SECRET-1")
+    assert creds == OpenF1Credentials(username="user-SECRET-0", password="pw-SECRET-1")  # noqa: S106 - made-up test value
