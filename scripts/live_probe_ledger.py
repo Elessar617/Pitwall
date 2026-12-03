@@ -98,7 +98,8 @@ def _parse_line(path: Path, number: int, line: bytes) -> Record:
     """Parse one ledger line; a line that is not a UTF-8 JSON object is an error with its line number."""
     try:
         record = json.loads(line.decode("utf-8"))
-    except ValueError as exc:
+    # A deep line ends in RecursionError. Its cause is not a ValueError, so read_ledger does not skip it as a cut write.
+    except (ValueError, RecursionError) as exc:
         raise ValueError(f"{path}:{number}: not valid JSON") from exc  # noqa: TRY003 - names the bad line
     if not isinstance(record, dict):
         raise ValueError(f"{path}:{number}: not a JSON object")  # noqa: TRY003, TRY004 - names the bad line; the contract is ValueError
