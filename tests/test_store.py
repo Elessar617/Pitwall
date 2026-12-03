@@ -98,16 +98,8 @@ async def test_store_pre_seeded_fresh_cache_skips_transport(db_conn, jolpica_pay
     assert len(result.data) == 22
 
 
-@pytest.mark.asyncio
-async def test_store_scope_wiring_staleness_isolation(db_conn, jolpica_payload) -> None:
-    """AC-12: Staleness evaluations are isolated to their respective scopes.
-
-    Assumption: Schedule/Races are configured. Round 1 has sessions completed in the past.
-    Round 2 has a session start strictly between the cache's fetched_at and now.
-    Invariant: Querying round 1's results cache should hit Source.CACHE (unaffected by round 2 session).
-    Invariant: Querying season-wide schedule cache should hit Source.NETWORK (invalidated by round 2 session).
-    """
-
+def _seed_staleness_scenario(db_conn, jolpica_payload):
+    """Seed a schedule where round 2 has a session in the staleness window, and results for round 1."""
     # Seed schedule with custom session starts
     # Round 1: sessions long in the past
     # Round 2: session starting inside the staleness window
@@ -143,6 +135,20 @@ async def test_store_scope_wiring_staleness_isolation(db_conn, jolpica_payload) 
     fetched_at = datetime.datetime(2026, 6, 9, 10, 0, tzinfo=datetime.UTC)
     set_refresh_log(db_conn, "schedule:2026", fetched_at, record_count=len(parsed_races))
     set_refresh_log(db_conn, "results:2026:1", fetched_at, record_count=len(parsed_results))
+    return fetched_at
+
+
+@pytest.mark.asyncio
+async def test_store_scope_wiring_staleness_isolation(db_conn, jolpica_payload) -> None:
+    """AC-12: Staleness evaluations are isolated to their respective scopes.
+
+    Assumption: Schedule/Races are configured. Round 1 has sessions completed in the past.
+    Round 2 has a session start strictly between the cache's fetched_at and now.
+    Invariant: Querying round 1's results cache should hit Source.CACHE (unaffected by round 2 session).
+    Invariant: Querying season-wide schedule cache should hit Source.NETWORK (invalidated by round 2 session).
+    """
+
+    fetched_at = _seed_staleness_scenario(db_conn, jolpica_payload)
 
     # Setup store with mock clock set to now (12:00:00)
     # Window: 10:00:00 to 12:00:00. Round 2 session starts at 11:00:00.
@@ -281,13 +287,8 @@ async def test_store_coverage_for_remaining_methods(db_conn, jolpica_payload) ->
     assert len(res_c.data) == 11
 
 
-@pytest.mark.asyncio
-async def test_store_drivers_and_constructors_only_return_entities_for_requested_season(db_conn) -> None:
-    """Adversary Finding 1: Season-scoped driver/constructor cache reads return cross-season data.
-
-    Cache reads for drivers:{season} and constructors:{season} must return only entities
-    fetched for that specific season, even if other entities exist globally.
-    """
+def _season_entities():
+    """Build a driver and a constructor for 2026 and for 2025."""
     driver_2026 = Driver(
         driver_id="alpha",
         permanent_number=1,
@@ -321,6 +322,17 @@ async def test_store_drivers_and_constructors_only_return_entities_for_requested
         name="Team B",
         nationality="French",
     )
+    return driver_2026, driver_2025, constructor_2026, constructor_2025
+
+
+@pytest.mark.asyncio
+async def test_store_drivers_and_constructors_only_return_entities_for_requested_season(db_conn) -> None:
+    """Adversary Finding 1: Season-scoped driver/constructor cache reads return cross-season data.
+
+    Cache reads for drivers:{season} and constructors:{season} must return only entities
+    fetched for that specific season, even if other entities exist globally.
+    """
+    driver_2026, driver_2025, constructor_2026, constructor_2025 = _season_entities()
 
     mock_now = datetime.datetime(2026, 6, 9, 10, 0, tzinfo=datetime.UTC)
 
@@ -408,6 +420,43 @@ async def test_store_empty_table_on_network_failure_propagates_error(db_conn) ->
         await store.get_schedule(season=2026)
 
 
+async def _check_the_outage_serves_stale_empty_results(db_conn, mock_now):
+    """Fail the transport 25 hours later and check that the empty results are served stale."""
+    # 3. Cache is stale (outage scenario)
+    # We set clock to 25 hours later, making the cache stale.
+    stale_time = mock_now + datetime.timedelta(hours=25)
+
+    # Configure transport to fail
+    def failing_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection failed")  # noqa: TRY003 - the fake transport copies the text of a real connect failure
+
+    failing_client = JolpicaClient(transport=wrap_transport(failing_handler))
+    store_stale = SeasonStore(db_conn, failing_client, now=lambda: stale_time)
+
+    # Stale read should serve stale cache with [] instead of erroring
+    result_stale = await store_stale.get_race_results(season=2026, round=99)
+    assert result_stale.source == Source.STALE_CACHE
+    assert result_stale.data == []
+
+
+async def _check_a_bogus_log_still_fetches(db_conn, client, recorded_requests, mock_now):
+    """Seed a log row without a fetch and check that the store still fetches."""
+    # 4. Bogus log case: refresh_log has row but no recorded fetch
+    # We clear the database connection or use a new one to simulate bogus state
+    # Actually, we can just seed the refresh log with a bogus entry for a different round,
+    # e.g., results:2026:98, but the results table has no rows.
+    # No fetch was ever recorded for round 98 on this store instance.
+    set_refresh_log(db_conn, "results:2026:98", mock_now)
+
+    # Try fetching round 98 (with the original client, which returns empty payload)
+    recorded_requests.clear()
+    store_bogus = SeasonStore(db_conn, client, now=lambda: mock_now)
+    result_bogus = await store_bogus.get_race_results(season=2026, round=98)
+    # Since there was no recorded fetch for round 98 on this run/state, it must trigger a network fetch
+    assert result_bogus.source == Source.NETWORK
+    assert len(recorded_requests) == 1
+
+
 @pytest.mark.asyncio
 async def test_successful_empty_fetch_becomes_cache_hit_and_stale_serves(db_conn) -> None:
     """Verify that a successful empty fetch becomes a cache hit on the second call, stale-serves on outage, and triggers fetch if bogus."""
@@ -448,45 +497,13 @@ async def test_successful_empty_fetch_becomes_cache_hit_and_stale_serves(db_conn
     assert result_repeat.data == []
     assert len(recorded_requests) == 1  # No additional network requests
 
-    # 3. Cache is stale (outage scenario)
-    # We set clock to 25 hours later, making the cache stale.
-    stale_time = mock_now + datetime.timedelta(hours=25)
+    await _check_the_outage_serves_stale_empty_results(db_conn, mock_now)
 
-    # Configure transport to fail
-    def failing_handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("Connection failed")  # noqa: TRY003 - the fake transport copies the text of a real connect failure
-
-    failing_client = JolpicaClient(transport=wrap_transport(failing_handler))
-    store_stale = SeasonStore(db_conn, failing_client, now=lambda: stale_time)
-
-    # Stale read should serve stale cache with [] instead of erroring
-    result_stale = await store_stale.get_race_results(season=2026, round=99)
-    assert result_stale.source == Source.STALE_CACHE
-    assert result_stale.data == []
-
-    # 4. Bogus log case: refresh_log has row but no recorded fetch
-    # We clear the database connection or use a new one to simulate bogus state
-    # Actually, we can just seed the refresh log with a bogus entry for a different round,
-    # e.g., results:2026:98, but the results table has no rows.
-    # No fetch was ever recorded for round 98 on this store instance.
-    set_refresh_log(db_conn, "results:2026:98", mock_now)
-
-    # Try fetching round 98 (with the original client, which returns empty payload)
-    recorded_requests.clear()
-    store_bogus = SeasonStore(db_conn, client, now=lambda: mock_now)
-    result_bogus = await store_bogus.get_race_results(season=2026, round=98)
-    # Since there was no recorded fetch for round 98 on this run/state, it must trigger a network fetch
-    assert result_bogus.source == Source.NETWORK
-    assert len(recorded_requests) == 1
+    await _check_a_bogus_log_still_fetches(db_conn, client, recorded_requests, mock_now)
 
 
-@pytest.mark.asyncio
-async def test_store_empty_schedule_refresh_replace_semantics(db_conn) -> None:
-    """Verify that a successful empty schedule refresh replaces the schedule scope in the store."""
-    import datetime
-
-    from pitwall.api.jolpica import JolpicaClient
-    from pitwall.cache.store import SeasonStore, Source
+def _melbourne_round_1():
+    """Build round 1 of 2026 on the Melbourne circuit."""
     from pitwall.models import Circuit, Race
 
     circuit = Circuit(
@@ -512,6 +529,34 @@ async def test_store_empty_schedule_refresh_replace_semantics(db_conn) -> None:
         sprint=None,
         sprint_qualifying=None,
     )
+    return round_1
+
+
+async def _check_an_outage_serves_the_empty_schedule(db_conn, mock_now):
+    """Fail the transport 25 hours later and check that the empty schedule is served stale."""
+    # Outage 25 hours later serves STALE_CACHE with []
+    outage_time = mock_now + datetime.timedelta(hours=25)
+
+    def failing_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Outage")
+
+    failing_client = JolpicaClient(transport=wrap_transport(failing_handler))
+    store_outage = SeasonStore(db_conn, failing_client, now=lambda: outage_time)
+
+    res3 = await store_outage.get_schedule(season=2026)
+    assert res3.source == Source.STALE_CACHE
+    assert res3.data == []
+
+
+@pytest.mark.asyncio
+async def test_store_empty_schedule_refresh_replace_semantics(db_conn) -> None:
+    """Verify that a successful empty schedule refresh replaces the schedule scope in the store."""
+    import datetime
+
+    from pitwall.api.jolpica import JolpicaClient
+    from pitwall.cache.store import SeasonStore, Source
+
+    round_1 = _melbourne_round_1()
 
     # 1. Seed round_1 in races
     upsert_races(db_conn, [round_1])
@@ -552,224 +597,4 @@ async def test_store_empty_schedule_refresh_replace_semantics(db_conn) -> None:
     assert res2.data == []
     assert len(recorded_requests) == 1
 
-    # Outage 25 hours later serves STALE_CACHE with []
-    outage_time = mock_now + datetime.timedelta(hours=25)
-
-    def failing_handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("Outage")
-
-    failing_client = JolpicaClient(transport=wrap_transport(failing_handler))
-    store_outage = SeasonStore(db_conn, failing_client, now=lambda: outage_time)
-
-    res3 = await store_outage.get_schedule(season=2026)
-    assert res3.source == Source.STALE_CACHE
-    assert res3.data == []
-
-
-@pytest.mark.asyncio
-async def test_store_cross_helper_atomicity(db_conn, jolpica_payload) -> None:
-    """Verify that a SeasonStore refresh failure leaves global profiles and logs untouched.
-
-    iter15 re-pin (CARRY-POSITION-TEXT): present-but-null required strings now fail
-    the PARSE boundary (DataParseError -> stale-serve) instead of reaching SQLite,
-    so the store degrades to STALE_CACHE while all cached state stays untouched.
-    DB-level rollback atomicity remains covered by the transactional tests in
-    tests/test_db.py.
-    """
-    import copy
-    import datetime
-
-    from pitwall.cache.db import (
-        get_constructor,
-        get_driver,
-        select_driver_standings,
-        select_race_results,
-    )
-    from pitwall.models import Circuit, Constructor, Driver, DriverStanding, Race, RaceResult
-
-    # --- 1. Driver Standings Store Atomicity ---
-    # Setup: Seed baseline profiles and standings.
-    old_driver = Driver(
-        driver_id="shared",
-        permanent_number=10,
-        code="SHD",
-        url="http://shared.com",
-        given_name="OldName",
-        family_name="OldFamily",
-        date_of_birth=datetime.date(1990, 1, 1),
-        nationality="British",
-    )
-    old_constructor = Constructor(
-        constructor_id="shared_team",
-        url="http://shared-c.com",
-        name="OldTeam",
-        nationality="British",
-    )
-    upsert_drivers(db_conn, [old_driver])
-    upsert_constructors(db_conn, [old_constructor])
-
-    ds_old = DriverStanding(
-        position=1,
-        position_text="1",
-        points=10.0,
-        wins=1,
-        driver=old_driver,
-        constructors=[old_constructor],
-    )
-    from pitwall.cache.db import upsert_driver_standings
-
-    upsert_driver_standings(db_conn, season=2026, standings=[ds_old])
-
-    stale_time = datetime.datetime(2026, 6, 8, 10, 0, tzinfo=datetime.UTC)
-    set_refresh_log(db_conn, "driver_standings:2026", stale_time, record_count=1)
-
-    # Configure mock transport to return standings payload with new profile info,
-    # but a bad standing entry with positionText=null (None) to trigger DB constraint failure.
-    standings_payload = copy.deepcopy(jolpica_payload("driverstandings"))
-    standing_list = standings_payload["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"]
-    # Clear other entries to keep it simple, leaving only 2 entries
-    standing_list[0]["Driver"]["driverId"] = "shared"
-    standing_list[0]["Driver"]["givenName"] = "NewNameFromFailedRefresh"
-    standing_list[0]["Driver"]["familyName"] = "NewFamily"
-    standing_list[0]["Constructors"][0]["constructorId"] = "shared_team"
-    standing_list[0]["Constructors"][0]["name"] = "NewTeam"
-    # Make it fail by setting positionText to null (None)
-    standing_list[0]["positionText"] = None
-
-    def standings_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=standings_payload)
-
-    mock_now = datetime.datetime(2026, 6, 9, 10, 0, tzinfo=datetime.UTC)
-    client1 = JolpicaClient(transport=wrap_transport(standings_handler))
-    store1 = SeasonStore(db_conn, client1, now=lambda: mock_now)
-
-    # The fetch happens (mock_now is 24h+ past stale_time) but the parse
-    # boundary rejects the null positionText -> the store serves stale cache.
-    result1 = await store1.get_driver_standings(season=2026)
-    assert result1.source is Source.STALE_CACHE
-
-    # Assert: Check that global profiles, standings, and refresh log are untouched and no transaction is left open.
-    assert db_conn.in_transaction is False
-    driver = get_driver(db_conn, "shared")
-    assert driver is not None
-    assert driver.given_name == "OldName"
-    constructor = get_constructor(db_conn, "shared_team")
-    assert constructor is not None
-    assert constructor.name == "OldTeam"
-    assert select_driver_standings(db_conn, season=2026) == [ds_old]
-    assert get_refresh_log(db_conn, "driver_standings:2026") == stale_time
-
-    # --- 2. Race Results Store Atomicity ---
-    # Setup: Seed circuit, race, and baseline results.
-    circuit = Circuit(
-        circuit_id="melbourne",
-        url="http://m.com",
-        circuit_name="Melbourne",
-        lat=-37.8497,
-        long=144.968,
-        locality="Melbourne",
-        country="Australia",
-    )
-    race = Race(
-        season=2026,
-        round=1,
-        url="http://r.com",
-        race_name="Melbourne GP",
-        circuit=circuit,
-        start=datetime.datetime(2026, 3, 8, 12, 0, tzinfo=datetime.UTC),
-        fp1=None,
-        fp2=None,
-        fp3=None,
-        qualifying=None,
-        sprint=None,
-        sprint_qualifying=None,
-    )
-    upsert_races(db_conn, [race])
-
-    res_old = RaceResult(
-        number=1,
-        position=1,
-        position_text="1",
-        points=25.0,
-        driver=old_driver,
-        constructor=old_constructor,
-        grid=1,
-        laps=58,
-        status="Finished",
-        time_millis=None,
-        time_str=None,
-        fastest_lap=None,
-    )
-    upsert_race_results(db_conn, season=2026, round=1, results=[res_old])
-    set_refresh_log(db_conn, "results:2026:1", stale_time, record_count=1)
-
-    # Configure mock transport to return results payload with new profile info,
-    # but a bad result entry with positionText=null (None) to trigger DB constraint failure.
-    results_payload = copy.deepcopy(jolpica_payload("results"))
-    results_list = results_payload["MRData"]["RaceTable"]["Races"][0]["Results"]
-    results_list[0]["Driver"]["driverId"] = "shared"
-    results_list[0]["Driver"]["givenName"] = "NewNameFromFailedRefreshResults"
-    results_list[0]["Driver"]["familyName"] = "NewFamilyResults"
-    results_list[0]["Constructor"]["constructorId"] = "shared_team"
-    results_list[0]["Constructor"]["name"] = "NewTeamResults"
-    results_list[0]["positionText"] = None
-
-    def results_handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=results_payload)
-
-    client2 = JolpicaClient(transport=wrap_transport(results_handler))
-    store2 = SeasonStore(db_conn, client2, now=lambda: mock_now)
-
-    # iter15 re-pin: the parse boundary rejects the null field -> stale-serve.
-    result2 = await store2.get_race_results(season=2026, round=1)
-    assert result2.source is Source.STALE_CACHE
-
-    # Assert: Check that global profiles, race results, and refresh log are untouched and no transaction is left open.
-    assert db_conn.in_transaction is False
-    driver2 = get_driver(db_conn, "shared")
-    assert driver2 is not None
-    assert driver2.given_name == "OldName"
-    constructor2 = get_constructor(db_conn, "shared_team")
-    assert constructor2 is not None
-    assert constructor2.name == "OldTeam"
-    assert select_race_results(db_conn, season=2026, round=1) == [res_old]
-    assert get_refresh_log(db_conn, "results:2026:1") == stale_time
-
-
-async def test_null_position_text_degrades_to_stale_serve(db_conn, jolpica_payload):
-    """iter15 CARRY-POSITION-TEXT: present-but-null strings hit the parse boundary,
-    so the store degrades to stale-serve instead of raising sqlite3.IntegrityError."""
-    import copy
-    import datetime
-
-    from pitwall.api.jolpica import JolpicaClient
-    from pitwall.cache.db import set_refresh_log, upsert_driver_standings
-    from pitwall.cache.store import Source
-    from pitwall.models import parse_driver_standings
-
-    good = jolpica_payload("driverstandings")
-    # Seed the cache with good data marked stale.
-    drivers = parse_driver_standings(good)
-    upsert_driver_standings(db_conn, 2026, drivers)
-    set_refresh_log(
-        db_conn,
-        "driver_standings:2026",
-        datetime.datetime(2026, 6, 7, 8, 0, tzinfo=datetime.UTC),
-        record_count=len(drivers),
-    )
-
-    evil = copy.deepcopy(good)
-    evil["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"][0]["positionText"] = None
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=evil)
-
-    from conftest import wrap_transport
-
-    client = JolpicaClient(transport=wrap_transport(handler))
-    from pitwall.cache.store import SeasonStore
-
-    store = SeasonStore(db_conn, client, now=lambda: datetime.datetime(2026, 6, 9, 14, 30, tzinfo=datetime.UTC))
-    result = await store.get_driver_standings(2026)
-    assert result.source is Source.STALE_CACHE
-    await client.aclose()
+    await _check_an_outage_serves_the_empty_schedule(db_conn, mock_now)

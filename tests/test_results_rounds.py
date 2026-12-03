@@ -49,6 +49,44 @@ def _seed_stale(db_conn, jolpica_payload):
     set_refresh_log(db_conn, f"results:{SEASON}:6", old_fetched, record_count=len(results))
 
 
+async def _check_round_6_again_from_cache(pilot, app, requests, results_table, rounds_table):
+    """Press up and check that round 6 comes back from the cache."""
+    # Press up (back to round 6)
+    await pilot.press("up")
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+    assert rounds_table.cursor_row == 5
+
+    r6_requests_after = [r for r in requests if "/2026/6/results" in r.url.path]
+    assert len(r6_requests_after) == 1  # cache reuse
+
+    assert results_table.display is True
+    assert results_table.row_count == 22
+
+
+async def _check_round_7_is_empty(pilot, app, requests, rounds_table, detail_title, detail_status, results_table):
+    """Press down and check the empty round 7."""
+    # Press down (rounds table focused, cursor 5 -> 6)
+    await pilot.press("down")
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+    assert rounds_table.cursor_row == 6
+
+    r7_requests = [r for r in requests if "/2026/7/results" in r.url.path]
+    assert len(r7_requests) == 1
+
+    # 'Round 7 — Barcelona Grand Prix' title
+    assert detail_title.display is True
+    assert str(detail_title.content) == "Round 7 — Barcelona Grand Prix"
+
+    # 'No results available for round 7.' status
+    assert detail_status.display is True
+    assert str(detail_status.content) == "No results available for round 7."
+    assert results_table.display is False
+
+
 async def test_round_switching_empty_and_cache_reuse(db_conn, jolpica_payload):
     from conftest import wrap_transport
 
@@ -100,39 +138,28 @@ async def test_round_switching_empty_and_cache_reuse(db_conn, jolpica_payload):
         r6_requests = [r for r in requests if "/2026/6/results" in r.url.path]
         assert len(r6_requests) == 1
 
-        # Press down (rounds table focused, cursor 5 -> 6)
-        await pilot.press("down")
-        await app.workers.wait_for_complete()
-        await pilot.pause()
+        await _check_round_7_is_empty(pilot, app, requests, rounds_table, detail_title, detail_status, results_table)
 
-        assert rounds_table.cursor_row == 6
-
-        r7_requests = [r for r in requests if "/2026/7/results" in r.url.path]
-        assert len(r7_requests) == 1
-
-        # 'Round 7 — Barcelona Grand Prix' title
-        assert detail_title.display is True
-        assert str(detail_title.content) == "Round 7 — Barcelona Grand Prix"
-
-        # 'No results available for round 7.' status
-        assert detail_status.display is True
-        assert str(detail_status.content) == "No results available for round 7."
-        assert results_table.display is False
-
-        # Press up (back to round 6)
-        await pilot.press("up")
-        await app.workers.wait_for_complete()
-        await pilot.pause()
-
-        assert rounds_table.cursor_row == 5
-
-        r6_requests_after = [r for r in requests if "/2026/6/results" in r.url.path]
-        assert len(r6_requests_after) == 1  # cache reuse
-
-        assert results_table.display is True
-        assert results_table.row_count == 22
+        await _check_round_6_again_from_cache(pilot, app, requests, results_table, rounds_table)
 
     await client.aclose()
+
+
+def _check_the_loading_state(app, detail_title, detail_status, results_table, rounds_table):
+    """Check the screen while the round results are still loading."""
+    # 'Loading results for round 6…'
+    assert detail_status.display is True
+    assert str(detail_status.content) == "Loading results for round 6…"
+    assert results_table.display is False
+
+    # rounds table focused
+    assert rounds_table.display is True
+    assert app.focused is rounds_table
+
+    # subtitle untouched by round fetches
+    assert app.sub_title == "season 2026 · data as of 14:30 UTC"
+    assert detail_title.display is True
+    assert str(detail_title.content) == "Round 6 — Monaco Grand Prix"
 
 
 async def test_round_loading_state_and_chassis_isolation(db_conn, jolpica_payload):
@@ -180,19 +207,7 @@ async def test_round_loading_state_and_chassis_isolation(db_conn, jolpica_payloa
             results_table = screen.query_one("#results-table", DataTable)
             rounds_table = screen.query_one("#results-rounds-table", DataTable)
 
-            # 'Loading results for round 6…'
-            assert detail_status.display is True
-            assert str(detail_status.content) == "Loading results for round 6…"
-            assert results_table.display is False
-
-            # rounds table focused
-            assert rounds_table.display is True
-            assert app.focused is rounds_table
-
-            # subtitle untouched by round fetches
-            assert app.sub_title == "season 2026 · data as of 14:30 UTC"
-            assert detail_title.display is True
-            assert str(detail_title.content) == "Round 6 — Monaco Grand Prix"
+            _check_the_loading_state(app, detail_title, detail_status, results_table, rounds_table)
 
             gate.set()
             await app.workers.wait_for_complete()

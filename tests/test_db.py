@@ -56,17 +56,8 @@ def test_init_schema_idempotency(tmp_path: Path) -> None:
         conn.close()
 
 
-def test_entity_upsert_select_round_trip(db_conn, jolpica_payload) -> None:
-    """AC-10: Per-entity upsert and select return identical model representation.
-
-    Assumption: We parse real fixtures representing schedule (races), drivers, constructors,
-    driver standings, constructor standings, and race results, and perform full serialization
-    and deserialization cycles.
-    Invariant: Re-upserting identical keys with modified fields performs in-place update,
-    preserving total table row counts and returning modified data.
-    """
-    conn = db_conn
-
+def _check_races_round_trip(conn, jolpica_payload):
+    """Check the races: round trip and in-place update."""
     # --- 1. Races ---
     races = parse_races(jolpica_payload("races"))
     upsert_races(conn, races)
@@ -81,6 +72,9 @@ def test_entity_upsert_select_round_trip(db_conn, jolpica_payload) -> None:
     assert len(selected_races_after) == len(races)
     assert selected_races_after[0].url == "https://updated-race-url.com"
 
+
+def _check_drivers_round_trip(conn, jolpica_payload):
+    """Check the drivers: round trip and in-place update."""
     # --- 2. Drivers ---
     drivers = parse_drivers(jolpica_payload("drivers"))
     upsert_drivers(conn, drivers)
@@ -97,6 +91,9 @@ def test_entity_upsert_select_round_trip(db_conn, jolpica_payload) -> None:
     assert retrieved_modified_driver is not None
     assert retrieved_modified_driver.given_name == "SurgicallyUpdatedName"
 
+
+def _check_constructors_round_trip(conn, jolpica_payload):
+    """Check the constructors: round trip and in-place update."""
     # --- 3. Constructors ---
     constructors = parse_constructors(jolpica_payload("constructors"))
     upsert_constructors(conn, constructors)
@@ -114,6 +111,9 @@ def test_entity_upsert_select_round_trip(db_conn, jolpica_payload) -> None:
     assert retrieved_modified_constructor is not None
     assert retrieved_modified_constructor.name == "SurgicallyUpdatedConstructor"
 
+
+def _check_driver_standings_round_trip(conn, jolpica_payload):
+    """Check the driver standings: round trip and in-place update."""
     # --- 4. Driver Standings ---
     # Standings have foreign keys referencing drivers and constructors.
     # Because referential integrity is enabled (PRAGMA foreign_keys), upsert_drivers and
@@ -130,6 +130,9 @@ def test_entity_upsert_select_round_trip(db_conn, jolpica_payload) -> None:
     assert len(selected_standings_after) == len(standings)
     assert selected_standings_after[0].points == 999.5
 
+
+def _check_constructor_standings_round_trip(conn, jolpica_payload):
+    """Check the constructor standings: round trip and in-place update."""
     # --- 5. Constructor Standings ---
     c_standings = parse_constructor_standings(jolpica_payload("constructorstandings"))
     upsert_constructor_standings(conn, season=2026, standings=c_standings)
@@ -143,6 +146,9 @@ def test_entity_upsert_select_round_trip(db_conn, jolpica_payload) -> None:
     assert len(selected_c_standings_after) == len(c_standings)
     assert selected_c_standings_after[0].points == 888.0
 
+
+def _check_race_results_round_trip(conn, jolpica_payload):
+    """Check the race results: round trip and in-place update."""
     # --- 6. Race Results ---
     results = parse_results(jolpica_payload("results"))
     upsert_race_results(conn, season=2026, round=1, results=results)
@@ -155,6 +161,59 @@ def test_entity_upsert_select_round_trip(db_conn, jolpica_payload) -> None:
     selected_results_after = select_race_results(conn, season=2026, round=1)
     assert len(selected_results_after) == len(results)
     assert selected_results_after[0].grid == 99
+
+
+def test_entity_upsert_select_round_trip(db_conn, jolpica_payload) -> None:
+    """AC-10: Per-entity upsert and select return identical model representation.
+
+    Assumption: We parse real fixtures representing schedule (races), drivers, constructors,
+    driver standings, constructor standings, and race results, and perform full serialization
+    and deserialization cycles.
+    Invariant: Re-upserting identical keys with modified fields performs in-place update,
+    preserving total table row counts and returning modified data.
+    """
+    conn = db_conn
+
+    _check_races_round_trip(conn, jolpica_payload)
+
+    _check_drivers_round_trip(conn, jolpica_payload)
+
+    _check_constructors_round_trip(conn, jolpica_payload)
+
+    _check_driver_standings_round_trip(conn, jolpica_payload)
+
+    _check_constructor_standings_round_trip(conn, jolpica_payload)
+
+    _check_race_results_round_trip(conn, jolpica_payload)
+
+
+def _check_the_driver_missing_from_standings(conn_1, drivers, standings):
+    """Check that the profile query finds the driver that has no standing."""
+    # Identify the standings-absent driver using python set arithmetic
+    driver_ids_in_standings = {s.driver.driver_id for s in standings}
+    driver_ids_in_drivers = {d.driver_id for d in drivers}
+    absent_driver_ids = driver_ids_in_drivers - driver_ids_in_standings
+    assert len(absent_driver_ids) == 1
+    absent_driver_id = next(iter(absent_driver_ids))
+
+    # Assert profile retrieval succeeds for the driver absent from standings
+    absent_driver = get_driver(conn_1, absent_driver_id)
+    assert absent_driver is not None
+    assert absent_driver.driver_id == absent_driver_id
+
+
+def _check_both_connections_select_the_same(conn_1, conn_2):
+    """Check that both databases return the same drivers and standings."""
+    # Select from both databases and verify identity representation
+    selected_drivers_1 = select_drivers(conn_1)
+    selected_drivers_2 = select_drivers(conn_2)
+
+    selected_standings_1 = select_driver_standings(conn_1, season=2026)
+    selected_standings_2 = select_driver_standings(conn_2, season=2026)
+
+    # Lists must contain exactly the same objects, ordered identically (by PK)
+    assert selected_drivers_1 == selected_drivers_2
+    assert selected_standings_1 == selected_standings_2
 
 
 def test_ac05_asymmetry_and_insertion_order_independence(tmp_path: Path, jolpica_payload) -> None:
@@ -189,17 +248,7 @@ def test_ac05_asymmetry_and_insertion_order_independence(tmp_path: Path, jolpica
             upsert_drivers(conn_1, drivers)
             upsert_driver_standings(conn_1, season=2026, standings=standings)
 
-            # Identify the standings-absent driver using python set arithmetic
-            driver_ids_in_standings = {s.driver.driver_id for s in standings}
-            driver_ids_in_drivers = {d.driver_id for d in drivers}
-            absent_driver_ids = driver_ids_in_drivers - driver_ids_in_standings
-            assert len(absent_driver_ids) == 1
-            absent_driver_id = next(iter(absent_driver_ids))
-
-            # Assert profile retrieval succeeds for the driver absent from standings
-            absent_driver = get_driver(conn_1, absent_driver_id)
-            assert absent_driver is not None
-            assert absent_driver.driver_id == absent_driver_id
+            _check_the_driver_missing_from_standings(conn_1, drivers, standings)
 
             shuffled_drivers = list(drivers)
             shuffled_standings = list(standings)
@@ -214,31 +263,18 @@ def test_ac05_asymmetry_and_insertion_order_independence(tmp_path: Path, jolpica
             upsert_drivers(conn_2, shuffled_drivers)
             upsert_driver_standings(conn_2, season=2026, standings=shuffled_standings)
 
-            # Select from both databases and verify identity representation
-            selected_drivers_1 = select_drivers(conn_1)
-            selected_drivers_2 = select_drivers(conn_2)
-
-            selected_standings_1 = select_driver_standings(conn_1, season=2026)
-            selected_standings_2 = select_driver_standings(conn_2, season=2026)
-
-            # Lists must contain exactly the same objects, ordered identically (by PK)
-            assert selected_drivers_1 == selected_drivers_2
-            assert selected_standings_1 == selected_standings_2
+            _check_both_connections_select_the_same(conn_1, conn_2)
         finally:
             conn_2.close()
     finally:
         conn_1.close()
 
 
-def test_season_roster_shared_ids_do_not_leak_or_delete_cross_season(db_conn) -> None:
-    """Verify upserting same driver/constructor IDs in a newer season does not delete older season memberships."""
-    # Invariant: Roster memberships are season-specific. Upserting a driver in season 2026
-    # must not delete the driver's membership in season 2025, even if they share the same ID.
+def _shared_id_records():
+    """Build a driver and a constructor with the same id for the seasons 2025 and 2026."""
     import datetime
 
     from pitwall.models import Constructor, Driver
-
-    conn = db_conn
 
     driver_2025 = Driver(
         driver_id="shared_driver",
@@ -273,6 +309,16 @@ def test_season_roster_shared_ids_do_not_leak_or_delete_cross_season(db_conn) ->
         name="Season2026 Team",
         nationality="British",
     )
+    return driver_2025, driver_2026, constructor_2025, constructor_2026
+
+
+def test_season_roster_shared_ids_do_not_leak_or_delete_cross_season(db_conn) -> None:
+    """Verify upserting same driver/constructor IDs in a newer season does not delete older season memberships."""
+    # Invariant: Roster memberships are season-specific. Upserting a driver in season 2026
+    # must not delete the driver's membership in season 2025, even if they share the same ID.
+    conn = db_conn
+
+    driver_2025, driver_2026, constructor_2025, constructor_2026 = _shared_id_records()
 
     # 1. Upsert season 2025 rosters
     upsert_drivers(conn, [driver_2025], season=2025)

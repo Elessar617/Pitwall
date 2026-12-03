@@ -169,12 +169,8 @@ async def test_live_upcoming(injected_store, excerpt_dir):
         assert str(status_widget.content) == "Live: Race has not started — begins 19:00 UTC."
 
 
-@pytest.mark.asyncio
-async def test_live_waiting_no_data(injected_store, excerpt_dir):
-    """AC-10e: Backfill all 404 -> status 'waiting for data' and table hidden."""
-    _conn, _client, store, _requests = injected_store
-    gate = SleepGate()
-    recorded_requests = []
+def _make_empty_streams_handler(recorded_requests):
+    """Build a mock server that knows the session and answers 404 for every stream."""
 
     # All streams return empty/404
     async def empty_streams_handler(request: httpx.Request) -> httpx.Response:
@@ -197,6 +193,17 @@ async def test_live_waiting_no_data(injected_store, excerpt_dir):
             )
         return httpx.Response(404, json=[])
 
+    return empty_streams_handler
+
+
+@pytest.mark.asyncio
+async def test_live_waiting_no_data(injected_store, excerpt_dir):
+    """AC-10e: Backfill all 404 -> status 'waiting for data' and table hidden."""
+    _conn, _client, store, _requests = injected_store
+    gate = SleepGate()
+    recorded_requests = []
+
+    empty_streams_handler = _make_empty_streams_handler(recorded_requests)
     transport = wrap_transport(empty_streams_handler)
     test_clock = datetime(2026, 5, 24, 20, 33, 0, tzinfo=UTC)
 

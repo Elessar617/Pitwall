@@ -46,6 +46,19 @@ def test_parse_sessions_success():
     }
 
 
+def _record(drop=(), **overrides):
+    """A valid session record, with the keys in `drop` removed and `overrides` applied."""
+    record = {
+        "session_key": 11291,
+        "meeting_key": 1285,
+        "session_name": "Race",
+        "date_start": "2026-05-24T19:00:00+00:00",
+        "date_end": "2026-05-24T21:00:00+00:00",
+    }
+    record.update(overrides)
+    return {key: value for key, value in record.items() if key not in drop}
+
+
 def test_parse_sessions_rejections():
     # AC-1 Rejections:
     from pitwall.openf1.models import parse_sessions
@@ -59,82 +72,24 @@ def test_parse_sessions_rejections():
 
     # 2. missing session_key (names the field)
     with pytest.raises(DataParseError) as exc_info:
-        parse_sessions(
-            [
-                {
-                    "meeting_key": 1285,
-                    "session_name": "Race",
-                    "date_start": "2026-05-24T19:00:00+00:00",
-                    "date_end": "2026-05-24T21:00:00+00:00",
-                }
-            ]
-        )
+        parse_sessions([_record(drop=("session_key",))])
     assert "session_key" in str(exc_info.value)
 
     # 3. boolean meeting_key
     with pytest.raises(DataParseError):
-        parse_sessions(
-            [
-                {
-                    "session_key": 11291,
-                    "meeting_key": True,
-                    "session_name": "Race",
-                    "date_start": "2026-05-24T19:00:00+00:00",
-                    "date_end": "2026-05-24T21:00:00+00:00",
-                }
-            ]
-        )
+        parse_sessions([_record(meeting_key=True)])
 
     # 4. missing/empty date_start
     # Missing date_start
     with pytest.raises(DataParseError):
-        parse_sessions(
-            [
-                {
-                    "session_key": 11291,
-                    "meeting_key": 1285,
-                    "session_name": "Race",
-                    "date_end": "2026-05-24T21:00:00+00:00",
-                }
-            ]
-        )
+        parse_sessions([_record(drop=("date_start",))])
     # Empty date_start
     with pytest.raises(DataParseError):
-        parse_sessions(
-            [
-                {
-                    "session_key": 11291,
-                    "meeting_key": 1285,
-                    "session_name": "Race",
-                    "date_start": "",
-                    "date_end": "2026-05-24T21:00:00+00:00",
-                }
-            ]
-        )
+        parse_sessions([_record(date_start="")])
     # None date_start
     with pytest.raises(DataParseError):
-        parse_sessions(
-            [
-                {
-                    "session_key": 11291,
-                    "meeting_key": 1285,
-                    "session_name": "Race",
-                    "date_start": None,
-                    "date_end": "2026-05-24T21:00:00+00:00",
-                }
-            ]
-        )
+        parse_sessions([_record(date_start=None)])
 
     # 5. naive date_end parses as UTC
-    sessions = parse_sessions(
-        [
-            {
-                "session_key": 11291,
-                "meeting_key": 1285,
-                "session_name": "Race",
-                "date_start": "2026-05-24T19:00:00+00:00",
-                "date_end": "2026-05-24T21:00:00",
-            }
-        ]
-    )
+    sessions = parse_sessions([_record(date_end="2026-05-24T21:00:00")])
     assert sessions[0].date_end == datetime(2026, 5, 24, 21, 0, tzinfo=UTC)

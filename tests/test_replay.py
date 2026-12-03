@@ -22,22 +22,8 @@ from pitwall.openf1.replay import (
 )
 
 
-def test_excerpt_contract(excerpt_dir):
-    expected_files = {
-        "drivers.json",
-        "stints.json",
-        "laps.json",
-        "position.json",
-        "intervals.json",
-        "pit.json",
-        "race_control.json",
-        "location.json",
-        "manifest.json",
-        "location_all.json",
-    }
-    actual_files = {p.name for p in excerpt_dir.iterdir() if p.is_file()}
-    assert actual_files == expected_files
-
+def _check_the_record_counts(excerpt_dir):
+    """Check the record count and the size of each excerpt file."""
     with open(excerpt_dir / "drivers.json", encoding="utf-8") as f:
         assert len(json.load(f)) == 22
     with open(excerpt_dir / "stints.json", encoding="utf-8") as f:
@@ -57,6 +43,9 @@ def test_excerpt_contract(excerpt_dir):
 
     assert (excerpt_dir / "location.json").stat().st_size == 72274
 
+
+def _check_the_manifest(excerpt_dir):
+    """Check the manifest of the excerpt."""
     with open(excerpt_dir / "manifest.json", encoding="utf-8") as f:
         manifest = json.load(f)
     assert isinstance(manifest, dict)
@@ -71,6 +60,9 @@ def test_excerpt_contract(excerpt_dir):
         "end": "2026-05-24T20:32:30+00:00",
     }
 
+
+def _check_the_location_all_data(excerpt_dir):
+    """Check the count, drivers and order of location_all.json."""
     with open(excerpt_dir / "location_all.json", encoding="utf-8") as f:
         location_all_data = json.load(f)
 
@@ -88,7 +80,11 @@ def test_excerpt_contract(excerpt_dir):
     # Sorted non-decreasing by (date, driver_number)
     keys = [(r["date"], r["driver_number"]) for r in location_all_data]
     assert all(keys[i] <= keys[i + 1] for i in range(len(keys) - 1))
+    return location_all_data
 
+
+def _check_the_seed_and_one_hz_rules(location_all_data):
+    """Check the seed record and the 1 Hz rules of each driver."""
     # Seed and 1Hz rules
     seed_limit = datetime.fromisoformat("2026-05-24T20:30:00+00:00")
     end_limit = datetime.fromisoformat("2026-05-24T20:32:30+00:00")
@@ -109,6 +105,31 @@ def test_excerpt_contract(excerpt_dir):
         # 1 Hz rule
         floored_seconds = {dt.replace(microsecond=0) for dt in window_dts}
         assert len(floored_seconds) == len(window_dts)
+
+
+def test_excerpt_contract(excerpt_dir):
+    expected_files = {
+        "drivers.json",
+        "stints.json",
+        "laps.json",
+        "position.json",
+        "intervals.json",
+        "pit.json",
+        "race_control.json",
+        "location.json",
+        "manifest.json",
+        "location_all.json",
+    }
+    actual_files = {p.name for p in excerpt_dir.iterdir() if p.is_file()}
+    assert actual_files == expected_files
+
+    _check_the_record_counts(excerpt_dir)
+
+    _check_the_manifest(excerpt_dir)
+
+    location_all_data = _check_the_location_all_data(excerpt_dir)
+
+    _check_the_seed_and_one_hz_rules(location_all_data)
 
     total_bytes = sum(p.stat().st_size for p in excerpt_dir.glob("*.json"))
     assert total_bytes < 700000
@@ -174,47 +195,8 @@ def test_load_session(excerpt_dir, tmp_path):
     assert session_extra_ignored is not None
 
 
-def test_merge_events(excerpt_dir):
-    session = load_session(excerpt_dir)
-    events = merge_events(session)
-    assert len(events) == 381
-
-    counts = {}
-    for e in events:
-        counts[e.kind] = counts.get(e.kind, 0) + 1
-    assert counts.get("position") == 30
-    assert counts.get("interval") == 272
-    assert counts.get("lap_started") == 38
-    assert counts.get("lap_completed") == 36
-    assert counts.get("pit") == 2
-    assert counts.get("race_control") == 3
-
-    assert all(events[i].ts <= events[i + 1].ts for i in range(len(events) - 1))
-
-    # lap_completed ts == date_start + lap_duration
-    completed_events = [e for e in events if e.kind == "lap_completed"]
-    for ce in completed_events:
-        lap = next(
-            lp
-            for lp in session.laps
-            if lp.driver_number == ce.payload.driver_number and lp.lap_number == ce.payload.lap_number
-        )
-        assert lap.date_start is not None
-        assert lap.lap_duration is not None
-        assert ce.ts == lap.date_start + timedelta(seconds=lap.lap_duration)
-
-    # purity
-    assert merge_events(session) == merge_events(session)
-
-    # synthetic date_start=None lap contributes zero events
-    from dataclasses import replace
-
-    null_start_lap = Lap(driver_number=63, lap_number=99, date_start=None, lap_duration=75.0)
-    session_with_null_lap = replace(session, laps=[*list(session.laps), null_start_lap])
-    events_with_null = merge_events(session_with_null_lap)
-    # Merged events should be identical as null start lap yields no events
-    assert len(events_with_null) == len(events)
-
+def _check_the_same_timestamp_tie_break():
+    """Check the order of events that share one timestamp."""
     # same-ts tie-break KIND_PRIORITY then driver_number then seq
     t0 = datetime(2026, 5, 24, 20, 30, 0, tzinfo=UTC)
     # KIND_PRIORITY order: position (0), interval (1), lap_started (2), lap_completed (3), pit (4), race_control (5)
@@ -267,16 +249,61 @@ def test_merge_events(excerpt_dir):
     assert [m.payload.driver_number for m in merged] == [2, 5, 2, 2, 2, None]
 
 
-@pytest.mark.asyncio
-async def test_engine(excerpt_dir):
+def test_merge_events(excerpt_dir):
     session = load_session(excerpt_dir)
     events = merge_events(session)
+    assert len(events) == 381
 
-    sleep_calls = []
+    counts = {}
+    for e in events:
+        counts[e.kind] = counts.get(e.kind, 0) + 1
+    assert counts.get("position") == 30
+    assert counts.get("interval") == 272
+    assert counts.get("lap_started") == 38
+    assert counts.get("lap_completed") == 36
+    assert counts.get("pit") == 2
+    assert counts.get("race_control") == 3
+
+    assert all(events[i].ts <= events[i + 1].ts for i in range(len(events) - 1))
+
+    # lap_completed ts == date_start + lap_duration
+    completed_events = [e for e in events if e.kind == "lap_completed"]
+    for ce in completed_events:
+        lap = next(
+            lp
+            for lp in session.laps
+            if lp.driver_number == ce.payload.driver_number and lp.lap_number == ce.payload.lap_number
+        )
+        assert lap.date_start is not None
+        assert lap.lap_duration is not None
+        assert ce.ts == lap.date_start + timedelta(seconds=lap.lap_duration)
+
+    # purity
+    assert merge_events(session) == merge_events(session)
+
+    # synthetic date_start=None lap contributes zero events
+    from dataclasses import replace
+
+    null_start_lap = Lap(driver_number=63, lap_number=99, date_start=None, lap_duration=75.0)
+    session_with_null_lap = replace(session, laps=[*list(session.laps), null_start_lap])
+    events_with_null = merge_events(session_with_null_lap)
+    # Merged events should be identical as null start lap yields no events
+    assert len(events_with_null) == len(events)
+
+    _check_the_same_timestamp_tie_break()
+
+
+def _make_record_sleep(sleep_calls):
+    """Build a sleep function that records each call and returns at once."""
 
     async def record_sleep(seconds: float):
         sleep_calls.append(seconds)
 
+    return record_sleep
+
+
+async def _check_the_main_replay(session, events, record_sleep, sleep_calls):
+    """Replay the excerpt twice and check the ticks, the playheads and the sleeps."""
     engine = ReplayEngine(
         events,
         speed=60,
@@ -316,6 +343,9 @@ async def test_engine(excerpt_dir):
     assert ticks2 == ticks
     assert sleep_calls == [0.5] * 12
 
+
+async def _check_the_start_at_cases(events, record_sleep):
+    """Check start_at=None and a start_at far in the future."""
     # start_at=None defaults to first ts
     engine_none_start = ReplayEngine(
         events,
@@ -345,6 +375,9 @@ async def test_engine(excerpt_dir):
     assert ticks_future[0].playhead == far_future
     assert len(ticks_future[0].events) == len(events)
 
+
+async def _check_empty_and_empty_span_replays(session, record_sleep):
+    """Check a replay with no events and a replay with empty ticks in the middle."""
     # empty events -> zero ticks
     engine_empty = ReplayEngine(
         [],
@@ -381,6 +414,22 @@ async def test_engine(excerpt_dir):
     # Ticks at: t0, t0+30, t0+60, t0+90, t0+120
     assert len(ticks_span) == 5
     assert [len(t.events) for t in ticks_span] == [1, 0, 0, 0, 1]
+
+
+@pytest.mark.asyncio
+async def test_engine(excerpt_dir):
+    session = load_session(excerpt_dir)
+    events = merge_events(session)
+
+    sleep_calls = []
+
+    record_sleep = _make_record_sleep(sleep_calls)
+
+    await _check_the_main_replay(session, events, record_sleep, sleep_calls)
+
+    await _check_the_start_at_cases(events, record_sleep)
+
+    await _check_empty_and_empty_span_replays(session, record_sleep)
 
     # speed=0 and tick_interval_s=0 raise ValueError
     with pytest.raises(ValueError):

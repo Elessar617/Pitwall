@@ -51,6 +51,66 @@ async def test_loaded_rounds_list(injected_store):
     await client.aclose()
 
 
+def _check_the_monaco_result_rows(results_table):
+    """Check the rows of the Monaco results table."""
+    # Row 0 = 1, Andrea Kimi Antonelli, Mercedes, 1, 78, 2:23:31.243, Finished, 25
+    assert [str(c) for c in results_table.get_row_at(0)] == [
+        "1",
+        "Andrea Kimi Antonelli",
+        "Mercedes",
+        "1",
+        "78",
+        "2:23:31.243",
+        "Finished",
+        "25",
+    ]
+    # row 1 = 2, Lewis Hamilton, Ferrari, 3, 78, +6.271, Finished, 18
+    assert [str(c) for c in results_table.get_row_at(1)] == [
+        "2",
+        "Lewis Hamilton",
+        "Ferrari",
+        "3",
+        "78",
+        "+6.271",
+        "Finished",
+        "18",
+    ]
+    # row 15 = 16, Carlos Sainz, Williams, 12, 70, —, Retired, 0 (empty-string time → em dash)
+    # Note: U+2014 is used for EM_DASH
+    assert [str(c) for c in results_table.get_row_at(15)] == [
+        "16",
+        "Carlos Sainz",
+        "Williams",
+        "12",
+        "70",
+        "—",
+        "Retired",
+        "0",
+    ]
+    # row 16 = R, Charles Leclerc, Ferrari, 4, 64, —, Retired, 0 (absent Time block)
+    assert [str(c) for c in results_table.get_row_at(16)] == [
+        "R",
+        "Charles Leclerc",
+        "Ferrari",
+        "4",
+        "64",
+        "—",
+        "Retired",
+        "0",
+    ]
+    # row 21 = R, Max Verstappen, Red Bull, 2, 0, —, Retired, 0
+    assert [str(c) for c in results_table.get_row_at(21)] == [
+        "R",
+        "Max Verstappen",
+        "Red Bull",
+        "2",
+        "0",
+        "—",
+        "Retired",
+        "0",
+    ]
+
+
 async def test_default_round_results_and_url(injected_store):
     _conn, client, store, requests = injected_store
     app = PitwallApp(config=AppConfig(season=2026), store=store, now=lambda: FIXED_NOW)
@@ -82,62 +142,7 @@ async def test_default_round_results_and_url(injected_store):
         assert labels == ["Pos", "Driver", "Team", "Grid", "Laps", "Time", "Status", "Pts"]
         assert results_table.row_count == 22
 
-        # Row 0 = 1, Andrea Kimi Antonelli, Mercedes, 1, 78, 2:23:31.243, Finished, 25
-        assert [str(c) for c in results_table.get_row_at(0)] == [
-            "1",
-            "Andrea Kimi Antonelli",
-            "Mercedes",
-            "1",
-            "78",
-            "2:23:31.243",
-            "Finished",
-            "25",
-        ]
-        # row 1 = 2, Lewis Hamilton, Ferrari, 3, 78, +6.271, Finished, 18
-        assert [str(c) for c in results_table.get_row_at(1)] == [
-            "2",
-            "Lewis Hamilton",
-            "Ferrari",
-            "3",
-            "78",
-            "+6.271",
-            "Finished",
-            "18",
-        ]
-        # row 15 = 16, Carlos Sainz, Williams, 12, 70, —, Retired, 0 (empty-string time → em dash)
-        # Note: U+2014 is used for EM_DASH
-        assert [str(c) for c in results_table.get_row_at(15)] == [
-            "16",
-            "Carlos Sainz",
-            "Williams",
-            "12",
-            "70",
-            "—",
-            "Retired",
-            "0",
-        ]
-        # row 16 = R, Charles Leclerc, Ferrari, 4, 64, —, Retired, 0 (absent Time block)
-        assert [str(c) for c in results_table.get_row_at(16)] == [
-            "R",
-            "Charles Leclerc",
-            "Ferrari",
-            "4",
-            "64",
-            "—",
-            "Retired",
-            "0",
-        ]
-        # row 21 = R, Max Verstappen, Red Bull, 2, 0, —, Retired, 0
-        assert [str(c) for c in results_table.get_row_at(21)] == [
-            "R",
-            "Max Verstappen",
-            "Red Bull",
-            "2",
-            "0",
-            "—",
-            "Retired",
-            "0",
-        ]
+        _check_the_monaco_result_rows(results_table)
 
         # The request recorder contains exactly one request whose URL path equals /ergast/f1/2026/6/results/
         results_requests = [r for r in requests if "/results" in r.url.path]
@@ -250,9 +255,35 @@ async def test_empty_schedule_state(db_conn, jolpica_payload, make_fixture_trans
     await client.aclose()
 
 
-async def test_focus_and_nav_keys(injected_store):
+async def _check_the_cross_screen_round_trips(pilot, app, screen, rounds_table, results_table):
+    """Round-trip through the standings and schedule screens."""
     from pitwall.screens import ScheduleScreen, StandingsScreen
 
+    # (c) cross-screen round-trips: n activates StandingsScreen
+    await pilot.press("n")
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+    assert isinstance(app.screen, StandingsScreen)
+
+    # pressing r returns to the same ResultsScreen instance
+    await pilot.press("r")
+    await pilot.pause()
+    assert app.screen is screen
+    assert rounds_table.row_count == 22
+    assert results_table.row_count == 22
+
+    # (d) pressing s activates ScheduleScreen
+    await pilot.press("s")
+    await pilot.pause()
+    assert isinstance(app.screen, ScheduleScreen)
+
+    # r returns to the same instance again
+    await pilot.press("r")
+    await pilot.pause()
+    assert app.screen is screen
+
+
+async def test_focus_and_nav_keys(injected_store):
     _conn, client, store, requests = injected_store
     app = PitwallApp(config=AppConfig(season=2026), store=store, now=lambda: FIXED_NOW)
 
@@ -294,29 +325,7 @@ async def test_focus_and_nav_keys(injected_store):
         results_requests_after = [r for r in requests if "/results/" in r.url.path]
         assert len(results_requests_after) == 1
 
-        # (c) cross-screen round-trips: n activates StandingsScreen
-        await pilot.press("n")
-        await app.workers.wait_for_complete()
-        await pilot.pause()
-        assert isinstance(app.screen, StandingsScreen)
-
-        # pressing r returns to the same ResultsScreen instance
-        await pilot.press("r")
-        await pilot.pause()
-        assert app.screen is screen
-        assert rounds_table.row_count == 22
-        assert results_table.row_count == 22
-
-        # (d) pressing s activates ScheduleScreen
-        await pilot.press("s")
-        await pilot.pause()
-        assert isinstance(app.screen, ScheduleScreen)
-
-        # r returns to the same instance again
-        await pilot.press("r")
-        await pilot.pause()
-        assert app.screen is screen
-
+        await _check_the_cross_screen_round_trips(pilot, app, screen, rounds_table, results_table)
         # pressing q exits cleanly
         await pilot.press("q")
         await pilot.pause()

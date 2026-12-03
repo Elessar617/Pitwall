@@ -82,6 +82,79 @@ EXPECTED_TOWER_ROWS = [
 ]
 
 
+_LIVE_URLS = [
+    "https://api.openf1.org/v1/sessions?session_key=latest",
+    "https://api.openf1.org/v1/drivers?session_key=11291",
+    "https://api.openf1.org/v1/stints?session_key=11291",
+    "https://api.openf1.org/v1/position?session_key=11291",
+    "https://api.openf1.org/v1/intervals?session_key=11291",
+    "https://api.openf1.org/v1/laps?session_key=11291",
+    "https://api.openf1.org/v1/pit?session_key=11291",
+    "https://api.openf1.org/v1/race_control?session_key=11291",
+    "https://api.openf1.org/v1/location?session_key=11291&date%3E2026-05-24T20:28:00",
+    "https://api.openf1.org/v1/position?session_key=11291&date%3E2026-05-24T20:30:34",
+    "https://api.openf1.org/v1/intervals?session_key=11291&date%3E2026-05-24T20:30:58",
+    "https://api.openf1.org/v1/laps?session_key=11291&date%3E2026-05-24T20:26:52",
+    "https://api.openf1.org/v1/pit?session_key=11291&date%3E2026-05-24T20:30:46",
+    "https://api.openf1.org/v1/race_control?session_key=11291&date%3E2026-05-24T20:30:45",
+    "https://api.openf1.org/v1/location?session_key=11291&date%3E2026-05-24T20:32:28",
+]
+
+
+async def _check_the_first_tick(pilot, gate, status_widget, table_widget, map_widget):
+    """Release tick 0 and check the tower, the map and its caption."""
+    # (b) Release tick 0
+    gate.release()
+    for _ in range(100):
+        if len(gate.history) >= 2:
+            break
+        await pilot.pause()
+    else:
+        raise AssertionError("Worker did not reach second sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
+
+    assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
+    assert table_widget.display is True
+    assert table_widget.row_count == 22
+
+    # Tower rows match end-state replay rows
+    actual_rows = [[str(c) for c in table_widget.get_row_at(i)] for i in range(22)]
+    assert actual_rows == [list(r) for r in EXPECTED_TOWER_ROWS]
+
+    # Map visible and outline built
+    assert map_widget.display is True
+    grid_tick0 = list(EXPECTED_GRID)
+    row_0 = grid_tick0[0]
+    # marker at (24,0) cell (row 0, col 24)
+    grid_tick0[0] = row_0[:24] + "●" + row_0[25:]
+    expected_str_tick0 = "\n".join(grid_tick0)
+    assert str(map_widget.content) == expected_str_tick0
+
+    # Dimensions check and caption
+    assert map_widget.region.width == 58
+    assert map_widget.region.height == 34
+    assert table_widget.region.width == 48
+    assert map_widget.border_subtitle == "Montreal · 20:32:29 UTC"
+    return expected_str_tick0
+
+
+async def _check_the_quiet_second_tick(pilot, gate, status_widget, table_widget, map_widget, expected_str_tick0):
+    """Release tick 1 (all 404) and check that the screen stays the same."""
+    # (c) Release tick 1 (all-404)
+    gate.release()
+    for _ in range(100):
+        if len(gate.history) >= 3:
+            break
+        await pilot.pause()
+    else:
+        raise AssertionError("Worker did not reach third sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
+
+    assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
+    assert table_widget.display is True
+    assert map_widget.display is True
+    assert str(map_widget.content) == expected_str_tick0
+    assert map_widget.border_subtitle == "Montreal · 20:32:29 UTC"
+
+
 @pytest.mark.asyncio
 async def test_live_happy_path_stepped(injected_store, excerpt_dir):
     """AC-9: Live screen happy path (gate-stepped, deterministic)."""
@@ -130,71 +203,12 @@ async def test_live_happy_path_stepped(injected_store, excerpt_dir):
             assert map_widget.display is False
             assert map_widget.border_subtitle == ""
 
-            # (b) Release tick 0
-            gate.release()
-            for _ in range(100):
-                if len(gate.history) >= 2:
-                    break
-                await pilot.pause()
-            else:
-                raise AssertionError("Worker did not reach second sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
+            expected_str_tick0 = await _check_the_first_tick(pilot, gate, status_widget, table_widget, map_widget)
 
-            assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
-            assert table_widget.display is True
-            assert table_widget.row_count == 22
-
-            # Tower rows match end-state replay rows
-            actual_rows = [[str(c) for c in table_widget.get_row_at(i)] for i in range(22)]
-            assert actual_rows == [list(r) for r in EXPECTED_TOWER_ROWS]
-
-            # Map visible and outline built
-            assert map_widget.display is True
-            grid_tick0 = list(EXPECTED_GRID)
-            row_0 = grid_tick0[0]
-            # marker at (24,0) cell (row 0, col 24)
-            grid_tick0[0] = row_0[:24] + "●" + row_0[25:]
-            expected_str_tick0 = "\n".join(grid_tick0)
-            assert str(map_widget.content) == expected_str_tick0
-
-            # Dimensions check and caption
-            assert map_widget.region.width == 58
-            assert map_widget.region.height == 34
-            assert table_widget.region.width == 48
-            assert map_widget.border_subtitle == "Montreal · 20:32:29 UTC"
-
-            # (c) Release tick 1 (all-404)
-            gate.release()
-            for _ in range(100):
-                if len(gate.history) >= 3:
-                    break
-                await pilot.pause()
-            else:
-                raise AssertionError("Worker did not reach third sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
-
-            assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
-            assert table_widget.display is True
-            assert map_widget.display is True
-            assert str(map_widget.content) == expected_str_tick0
-            assert map_widget.border_subtitle == "Montreal · 20:32:29 UTC"
+            await _check_the_quiet_second_tick(pilot, gate, status_widget, table_widget, map_widget, expected_str_tick0)
 
             # (e) Pinned 15-URL request log
-            expected_urls = [
-                "https://api.openf1.org/v1/sessions?session_key=latest",
-                "https://api.openf1.org/v1/drivers?session_key=11291",
-                "https://api.openf1.org/v1/stints?session_key=11291",
-                "https://api.openf1.org/v1/position?session_key=11291",
-                "https://api.openf1.org/v1/intervals?session_key=11291",
-                "https://api.openf1.org/v1/laps?session_key=11291",
-                "https://api.openf1.org/v1/pit?session_key=11291",
-                "https://api.openf1.org/v1/race_control?session_key=11291",
-                "https://api.openf1.org/v1/location?session_key=11291&date%3E2026-05-24T20:28:00",
-                "https://api.openf1.org/v1/position?session_key=11291&date%3E2026-05-24T20:30:34",
-                "https://api.openf1.org/v1/intervals?session_key=11291&date%3E2026-05-24T20:30:58",
-                "https://api.openf1.org/v1/laps?session_key=11291&date%3E2026-05-24T20:26:52",
-                "https://api.openf1.org/v1/pit?session_key=11291&date%3E2026-05-24T20:30:46",
-                "https://api.openf1.org/v1/race_control?session_key=11291&date%3E2026-05-24T20:30:45",
-                "https://api.openf1.org/v1/location?session_key=11291&date%3E2026-05-24T20:32:28",
-            ]
+            expected_urls = _LIVE_URLS
             actual_urls = [str(r.url) for r in recorded_requests]
             assert actual_urls == expected_urls
     finally:
@@ -269,12 +283,8 @@ def test_ac11_init_map_signature():
     assert "Any" not in returns_src, "_init_map return type should not contain Any"
 
 
-@pytest.mark.asyncio
-async def test_live_view_colours(injected_store, excerpt_dir):  # noqa: C901 - one stepped scenario checks many states in order
-    """AC-10a: Live styled rows including a driver without team_colour, suffix to status, cycling back."""
-    _conn, _client, store, _requests = injected_store
-    gate = SleepGate()
-    recorded_requests = []
+def _make_custom_handler(excerpt_dir, recorded_requests):
+    """Build a mock server that serves the excerpt, with team colours for driver 1 and not for driver 3."""
 
     # Custom drivers JSON with team_colours
     async def custom_handler(request: httpx.Request) -> httpx.Response:
@@ -327,6 +337,99 @@ async def test_live_view_colours(injected_store, excerpt_dir):  # noqa: C901 - o
 
         return httpx.Response(404, json={"error": "not found"})
 
+    return custom_handler
+
+
+async def _check_the_pre_data_and_first_tick(pilot, app, gate):
+    """Open the live screen, check the pre-data status and release tick 0."""
+    await pilot.press("l")
+    await pilot.pause()
+
+    # Wait for first sleep (waiting for data)
+    for _ in range(100):
+        if len(gate.history) >= 1:
+            break
+        await pilot.pause()
+
+    # Pre-data live status should NOT have the view suffix
+    status_widget = app.screen.query_one("#live-status", Static)
+    assert str(status_widget.content) == "Live: Race — waiting for data…"
+
+    # Try cycling view - should be no-op when pre-data
+    await pilot.press("v")
+    await pilot.pause()
+    assert str(status_widget.content) == "Live: Race — waiting for data…"
+
+    # Release tick 0
+    gate.release()
+
+    # Wait for second sleep (data received)
+    for _ in range(100):
+        if len(gate.history) >= 2:
+            break
+        await pilot.pause()
+
+    assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
+    return status_widget
+
+
+def _check_the_driver_styles(app):
+    """Check that driver 1 has its team colour and driver 3 has no style."""
+    table_widget = app.screen.query_one("#live-table", DataTable)
+
+    # Find rows for driver 1 (NOR) and driver 3 (VER)
+    nor_row_idx = None
+    ver_row_idx = None
+    for idx in range(table_widget.row_count):
+        row = table_widget.get_row_at(idx)
+        if str(row[1]) == "NOR":
+            nor_row_idx = idx
+        elif str(row[1]) == "VER":
+            ver_row_idx = idx
+
+    assert nor_row_idx is not None
+    assert ver_row_idx is not None
+
+    nor_drv_cell = table_widget.get_row_at(nor_row_idx)[1]
+    ver_drv_cell = table_widget.get_row_at(ver_row_idx)[1]
+
+    # Driver 1 has team_colour style, Driver 3 has fallback empty style
+    assert str(nor_drv_cell.style) == "#F47600"
+    assert ver_drv_cell.style == "" or str(ver_drv_cell.style) == ""
+    return table_widget
+
+
+async def _check_the_view_suffix(pilot, status_widget, table_widget):
+    """Cycle the view and check the status suffix and the row counts."""
+    # Press v -> cycle to lead fight
+    await pilot.press("v")
+    await pilot.pause()
+
+    # Suffix appended to status line
+    assert str(status_widget.content) == "Live · data to 20:32:29 UTC · view: lead fight"
+    assert table_widget.row_count == 5
+
+    # Cycle back to all (v, v, v)
+    await pilot.press("v")  # lead -> podium
+    await pilot.pause()
+    await pilot.press("v")  # podium -> points
+    await pilot.pause()
+    await pilot.press("v")  # points -> all
+    await pilot.pause()
+
+    # Status is restored to the exact pre-existing string without suffix
+    assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
+    assert table_widget.row_count == 22
+
+
+@pytest.mark.asyncio
+async def test_live_view_colours(injected_store, excerpt_dir):
+    """AC-10a: Live styled rows including a driver without team_colour, suffix to status, cycling back."""
+    _conn, _client, store, _requests = injected_store
+    gate = SleepGate()
+    recorded_requests = []
+
+    custom_handler = _make_custom_handler(excerpt_dir, recorded_requests)
     transport = wrap_transport(custom_handler)
     test_clock = datetime(2026, 5, 24, 20, 33, 0, tzinfo=UTC)
 
@@ -343,76 +446,11 @@ async def test_live_view_colours(injected_store, excerpt_dir):  # noqa: C901 - o
             await app.workers.wait_for_complete()
             await pilot.pause()
 
-            await pilot.press("l")
-            await pilot.pause()
+            status_widget = await _check_the_pre_data_and_first_tick(pilot, app, gate)
 
-            # Wait for first sleep (waiting for data)
-            for _ in range(100):
-                if len(gate.history) >= 1:
-                    break
-                await pilot.pause()
+            table_widget = _check_the_driver_styles(app)
 
-            # Pre-data live status should NOT have the view suffix
-            status_widget = app.screen.query_one("#live-status", Static)
-            assert str(status_widget.content) == "Live: Race — waiting for data…"
-
-            # Try cycling view - should be no-op when pre-data
-            await pilot.press("v")
-            await pilot.pause()
-            assert str(status_widget.content) == "Live: Race — waiting for data…"
-
-            # Release tick 0
-            gate.release()
-
-            # Wait for second sleep (data received)
-            for _ in range(100):
-                if len(gate.history) >= 2:
-                    break
-                await pilot.pause()
-
-            assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
-
-            table_widget = app.screen.query_one("#live-table", DataTable)
-
-            # Find rows for driver 1 (NOR) and driver 3 (VER)
-            nor_row_idx = None
-            ver_row_idx = None
-            for idx in range(table_widget.row_count):
-                row = table_widget.get_row_at(idx)
-                if str(row[1]) == "NOR":
-                    nor_row_idx = idx
-                elif str(row[1]) == "VER":
-                    ver_row_idx = idx
-
-            assert nor_row_idx is not None
-            assert ver_row_idx is not None
-
-            nor_drv_cell = table_widget.get_row_at(nor_row_idx)[1]
-            ver_drv_cell = table_widget.get_row_at(ver_row_idx)[1]
-
-            # Driver 1 has team_colour style, Driver 3 has fallback empty style
-            assert str(nor_drv_cell.style) == "#F47600"
-            assert ver_drv_cell.style == "" or str(ver_drv_cell.style) == ""
-
-            # Press v -> cycle to lead fight
-            await pilot.press("v")
-            await pilot.pause()
-
-            # Suffix appended to status line
-            assert str(status_widget.content) == "Live · data to 20:32:29 UTC · view: lead fight"
-            assert table_widget.row_count == 5
-
-            # Cycle back to all (v, v, v)
-            await pilot.press("v")  # lead -> podium
-            await pilot.pause()
-            await pilot.press("v")  # podium -> points
-            await pilot.pause()
-            await pilot.press("v")  # points -> all
-            await pilot.pause()
-
-            # Status is restored to the exact pre-existing string without suffix
-            assert str(status_widget.content) == "Live · data to 20:32:29 UTC"
-            assert table_widget.row_count == 22
+            await _check_the_view_suffix(pilot, status_widget, table_widget)
     finally:
         for _ in range(10):
             gate.release()

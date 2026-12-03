@@ -106,6 +106,22 @@ async def test_corrupt_location_error(injected, excerpt_dir, tmp_path):
         assert len(errors) == 1
 
 
+async def _check_the_finished_tower_only_replay(pilot, app, gate, status_widget, map_widget):
+    """Finish the replay and check that the map stays hidden and no error shows."""
+    for _ in range(5):
+        gate.release()
+
+    await app.workers.wait_for_complete()
+    await app.screen.workers.wait_for_complete()
+    await pilot.pause()
+
+    assert str(status_widget.content) == "Replay finished · 20:32:30 UTC"
+    assert map_widget.display is False
+
+    errors = [n.message for n in notifications(app) if n.severity == "error"]
+    assert len(errors) == 0
+
+
 @pytest.mark.asyncio
 async def test_empty_location_tower_only(injected, excerpt_dir, tmp_path):
     """AC-10(c) empty [] location.json -> tower-only."""
@@ -157,21 +173,62 @@ async def test_empty_location_tower_only(injected, excerpt_dir, tmp_path):
             assert map_widget.display is False
             assert table_widget.region.width == 80
 
-            for _ in range(5):
-                gate.release()
-
-            await app.workers.wait_for_complete()
-            await app.screen.workers.wait_for_complete()
-            await pilot.pause()
-
-            assert str(status_widget.content) == "Replay finished · 20:32:30 UTC"
-            assert map_widget.display is False
-
-            errors = [n.message for n in notifications(app) if n.severity == "error"]
-            assert len(errors) == 0
+            await _check_the_finished_tower_only_replay(pilot, app, gate, status_widget, map_widget)
     finally:
         for _ in range(10):
             gate.release()
+
+
+_STYLES_T0 = [
+    "#00D7B6",
+    "#00D7B6",
+    "#4781D7",
+    "#ED1131",
+    "#ED1131",
+    "#4781D7",
+    "#00A1E8",
+    "#6C98FF",
+    "#00A1E8",
+    "#9C9FA2",
+    "#F47600",
+    "#1868DB",
+    "#229971",
+    "#9C9FA2",
+    "#F50537",
+    "#F50537",
+    "#909090",
+    "#F47600",
+    "#229971",
+    "#909090",
+    "#1868DB",
+    "#6C98FF",
+]
+
+
+_STYLES_END = [
+    "#00D7B6",
+    "#00D7B6",
+    "#4781D7",
+    "#ED1131",
+    "#ED1131",
+    "#4781D7",
+    "#00A1E8",
+    "#6C98FF",
+    "#00A1E8",
+    "#9C9FA2",
+    "#1868DB",
+    "#229971",
+    "#9C9FA2",
+    "#F47600",
+    "#F50537",
+    "#F50537",
+    "#F47600",
+    "#909090",
+    "#229971",
+    "#909090",
+    "#1868DB",
+    "#6C98FF",
+]
 
 
 @pytest.mark.asyncio
@@ -215,30 +272,7 @@ async def test_tower_colours_stepped(injected, excerpt_dir):
             assert str(row21_drv.style) == "#6C98FF"
 
             # Check all 22 styles at tick 0
-            expected_styles_t0 = [
-                "#00D7B6",
-                "#00D7B6",
-                "#4781D7",
-                "#ED1131",
-                "#ED1131",
-                "#4781D7",
-                "#00A1E8",
-                "#6C98FF",
-                "#00A1E8",
-                "#9C9FA2",
-                "#F47600",
-                "#1868DB",
-                "#229971",
-                "#9C9FA2",
-                "#F50537",
-                "#F50537",
-                "#909090",
-                "#F47600",
-                "#229971",
-                "#909090",
-                "#1868DB",
-                "#6C98FF",
-            ]
+            expected_styles_t0 = _STYLES_T0
             actual_styles_t0 = [str(table_widget.get_row_at(i)[1].style) for i in range(22)]
             assert actual_styles_t0 == expected_styles_t0
 
@@ -251,30 +285,7 @@ async def test_tower_colours_stepped(injected, excerpt_dir):
             await pilot.pause()
 
             # Check all 22 styles at end state
-            expected_styles_end = [
-                "#00D7B6",
-                "#00D7B6",
-                "#4781D7",
-                "#ED1131",
-                "#ED1131",
-                "#4781D7",
-                "#00A1E8",
-                "#6C98FF",
-                "#00A1E8",
-                "#9C9FA2",
-                "#1868DB",
-                "#229971",
-                "#9C9FA2",
-                "#F47600",
-                "#F50537",
-                "#F50537",
-                "#F47600",
-                "#909090",
-                "#229971",
-                "#909090",
-                "#1868DB",
-                "#6C98FF",
-            ]
+            expected_styles_end = _STYLES_END
             actual_styles_end = [str(table_widget.get_row_at(i)[1].style) for i in range(22)]
             assert actual_styles_end == expected_styles_end
     finally:

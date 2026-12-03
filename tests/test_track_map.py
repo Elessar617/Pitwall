@@ -171,25 +171,30 @@ def test_overlay_markers_pinned(excerpt_dir):
                     assert lines[r][c] == outline[r][c]
 
 
-def test_overlay_edges(excerpt_dir):
-    # AC-6: empty markers verbatim, multi-driver same-cell/different-cell/sort-order edges
-    from pitwall.openf1.location import load_location
+class _TracePoint:
+    """A point that logs each read of its x and y into `log`."""
+
+    def __init__(self, log, driver_number, x, y):
+        self._log = log
+        self.driver_number = driver_number
+        self._x = x
+        self._y = y
+
+    @property
+    def x(self):
+        self._log.append(f"x_{self.driver_number}")
+        return self._x
+
+    @property
+    def y(self):
+        self._log.append(f"y_{self.driver_number}")
+        return self._y
+
+
+def _check_markers_in_different_cells(outline, proj):
+    """Check that two points in different cells give two markers."""
     from pitwall.openf1.models import LocationPoint
-    from pitwall.screens.track_map import (
-        MARKER_GLYPH,
-        build_outline,
-        build_projection,
-        dot_for,
-        overlay_markers,
-    )
-
-    points = load_location(excerpt_dir)
-    proj = build_projection(points)
-    outline = build_outline(points, proj)
-
-    # Empty markers verbatim
-    res_empty = overlay_markers(outline, {}, proj)
-    assert res_empty == "\n".join(outline)
+    from pitwall.screens.track_map import MARKER_GLYPH, dot_for, overlay_markers
 
     # different-cell edge
     # Let's create two synthetic points that map to different cells
@@ -208,6 +213,12 @@ def test_overlay_edges(excerpt_dir):
     assert lines_diff[cell1[1]][cell1[0]] == MARKER_GLYPH
     assert lines_diff[cell2[1]][cell2[0]] == MARKER_GLYPH
 
+
+def _check_markers_in_the_same_cell(outline, proj):
+    """Check that two points in one cell give one marker."""
+    from pitwall.openf1.models import LocationPoint
+    from pitwall.screens.track_map import MARKER_GLYPH, dot_for, overlay_markers
+
     # same-cell edge
     # Let's create two synthetic points that map to the same cell
     p3 = LocationPoint(date=datetime(2026, 5, 24, 20, 30, 0, tzinfo=UTC), driver_number=3, x=3231.0, y=1807.0)
@@ -225,29 +236,34 @@ def test_overlay_edges(excerpt_dir):
     marker_count = sum(line.count(MARKER_GLYPH) for line in lines_same)
     assert marker_count == 1
 
+
+def test_overlay_edges(excerpt_dir):
+    # AC-6: empty markers verbatim, multi-driver same-cell/different-cell/sort-order edges
+    from pitwall.openf1.location import load_location
+    from pitwall.screens.track_map import (
+        build_outline,
+        build_projection,
+        overlay_markers,
+    )
+
+    points = load_location(excerpt_dir)
+    proj = build_projection(points)
+    outline = build_outline(points, proj)
+
+    # Empty markers verbatim
+    res_empty = overlay_markers(outline, {}, proj)
+    assert res_empty == "\n".join(outline)
+
+    _check_markers_in_different_cells(outline, proj)
+
+    _check_markers_in_the_same_cell(outline, proj)
+
     # sort-order edge
     # To test sort order, we check that keys are processed in sorted driver_number order.
     # We trace property accesses on the points.
     log = []
-
-    class TracePoint:
-        def __init__(self, driver_number, x, y):
-            self.driver_number = driver_number
-            self._x = x
-            self._y = y
-
-        @property
-        def x(self):
-            log.append(f"x_{self.driver_number}")
-            return self._x
-
-        @property
-        def y(self):
-            log.append(f"y_{self.driver_number}")
-            return self._y
-
-    tp_low = TracePoint(10, -2449.0, -2273.0)
-    tp_high = TracePoint(20, 3899.0, 16761.0)
+    tp_low = _TracePoint(log, 10, -2449.0, -2273.0)
+    tp_high = _TracePoint(log, 20, 3899.0, 16761.0)
 
     # Pass dict with unsorted order of keys
     overlay_markers(outline, {20: tp_high, 10: tp_low}, proj)

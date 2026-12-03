@@ -75,6 +75,35 @@ def test_end_state_rows_full_table(excerpt_dir):
     assert rows == expected_rows
 
 
+class DummyPayload:
+    def __init__(self, **kwargs):
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+
+def _check_equal_positions_order(drivers):
+    """Check that drivers with equal positions sort by driver number."""
+    from pitwall.openf1.replay import ReplayEvent
+
+    # 4. two drivers with equal position order by driver_number.
+    ev_equal = [
+        ReplayEvent(
+            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=1, position=2)
+        ),
+        ReplayEvent(
+            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=2, position=2)
+        ),
+        ReplayEvent(
+            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=3, position=1)
+        ),
+    ]
+    state4 = fold_events(ev_equal)
+    rows4 = build_tower_rows(state4, drivers, [])
+    assert rows4[0][1] == "RIC"
+    assert rows4[1][1] == "NOR"
+    assert rows4[2][1] == "SAR"
+
+
 def test_pure_helpers_edges():
     """Unit edges on synthetic events."""
     # A driver with no position sorts after all positioned drivers by driver_number;
@@ -89,11 +118,6 @@ def test_pure_helpers_edges():
         SessionDriver(driver_number=2, name_acronym="SAR", full_name="Logan Sargeant", team_name="Williams"),
         SessionDriver(driver_number=3, name_acronym="RIC", full_name="Daniel Ricciardo", team_name="RB"),
     ]
-
-    class DummyPayload:
-        def __init__(self, **kwargs):
-            for k, v in kwargs.items():
-                setattr(self, k, v)
 
     # 1. the fold returns new state objects (input state unmutated).
     state0 = fold_events([])
@@ -123,23 +147,61 @@ def test_pure_helpers_edges():
     assert rows3[1][1] == "SAR"
     assert rows3[2][1] == "RIC"
 
-    # 4. two drivers with equal position order by driver_number.
-    ev_equal = [
-        ReplayEvent(
-            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=1, position=2)
-        ),
-        ReplayEvent(
-            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=2, position=2)
-        ),
-        ReplayEvent(
-            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=3, position=1)
-        ),
-    ]
-    state4 = fold_events(ev_equal)
-    rows4 = build_tower_rows(state4, drivers, [])
-    assert rows4[0][1] == "RIC"
-    assert rows4[1][1] == "NOR"
-    assert rows4[2][1] == "SAR"
+    _check_equal_positions_order(drivers)
+
+
+async def _check_the_tick_0_table(pilot, gate, status_widget, table_widget):
+    """Release tick 0 and check the table columns and its first and last rows."""
+    # 2. Release tick 0 (catch-up tick)
+    gate.release()
+
+    # Poll until worker reaches second sleep (gate.history has 2 items)
+    for _ in range(100):
+        if len(gate.history) >= 2:
+            break
+        await pilot.pause()
+    else:
+        raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
+
+    assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
+    assert table_widget.display is True
+    assert table_widget.row_count == 22
+
+    # Check column labels (AC-9)
+    labels = [str(col.label) for col in table_widget.columns.values()]
+    assert labels == ["Pos", "Drv", "Int", "Gap", "Last", "Tyre"]
+
+    # Check row 0 and row 21
+    row0 = [str(c) for c in table_widget.get_row_at(0)]
+    row21 = [str(c) for c in table_widget.get_row_at(21)]
+    assert row0 == ["1", "RUS", "—", "—", "—", "S"]
+    assert row21 == ["22", "LIN", "—", "—", "—", "M"]
+
+
+_FINAL_ROWS = [
+    ("1", "RUS", "—", "—", "1:16.545", "S"),
+    ("2", "ANT", "+0.506", "+0.506", "1:16.531", "S"),
+    ("3", "VER", "+5.048", "+5.491", "1:16.088", "S"),
+    ("4", "HAM", "+0.826", "+6.317", "1:16.068", "S"),
+    ("5", "LEC", "+6.480", "+12.792", "1:16.553", "S"),
+    ("6", "HAD", "+0.645", "+13.437", "1:16.499", "S"),
+    ("7", "COL", "—", "+32.599", "1:17.292", "M"),
+    ("8", "LAW", "+4.920", "+37.318", "1:17.801", "M"),
+    ("9", "GAS", "+8.545", "+45.310", "1:17.569", "M"),
+    ("10", "BEA", "+1.860", "+47.152", "1:18.120", "S"),
+    ("11", "SAI", "+12.608", "+59.528", "1:17.544", "M"),
+    ("12", "ALO", "+2.315", "+61.828", "1:20.409", "S"),
+    ("13", "OCO", "+0.409", "+62.237", "1:38.391", "M"),
+    ("14", "NOR", "+2.521", "+64.706", "1:23.114", "M"),
+    ("15", "HUL", "+0.364", "+65.070", "1:19.039", "S"),
+    ("16", "BOR", "+5.412", "+70.038", "1:17.752", "S"),
+    ("17", "PIA", "+13.730", "+1 LAP", "1:17.308", "M"),
+    ("18", "PER", "+12.148", "+1 LAP", "1:24.198", "M"),
+    ("19", "STR", "+7.365", "+1 LAP", "1:22.036", "S"),
+    ("20", "BOT", "+28.684", "+1 LAP", "1:19.225", "M"),
+    ("21", "ALB", "—", "—", "—", "S"),
+    ("22", "LIN", "—", "—", "—", "M"),
+]
 
 
 @pytest.mark.asyncio
@@ -177,30 +239,7 @@ async def test_replay_states_stepped(injected, excerpt_dir):
             table_widget = app.screen.query_one("#live-table", DataTable)
             assert table_widget.display is False
 
-            # 2. Release tick 0 (catch-up tick)
-            gate.release()
-
-            # Poll until worker reaches second sleep (gate.history has 2 items)
-            for _ in range(100):
-                if len(gate.history) >= 2:
-                    break
-                await pilot.pause()
-            else:
-                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
-
-            assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
-            assert table_widget.display is True
-            assert table_widget.row_count == 22
-
-            # Check column labels (AC-9)
-            labels = [str(col.label) for col in table_widget.columns.values()]
-            assert labels == ["Pos", "Drv", "Int", "Gap", "Last", "Tyre"]
-
-            # Check row 0 and row 21
-            row0 = [str(c) for c in table_widget.get_row_at(0)]
-            row21 = [str(c) for c in table_widget.get_row_at(21)]
-            assert row0 == ["1", "RUS", "—", "—", "—", "S"]
-            assert row21 == ["22", "LIN", "—", "—", "—", "M"]
+            await _check_the_tick_0_table(pilot, gate, status_widget, table_widget)
 
             # 3. Release the remaining 5 sleeps to finish the replay
             for _ in range(5):
@@ -215,30 +254,7 @@ async def test_replay_states_stepped(injected, excerpt_dir):
             assert str(status_widget.content) == "Replay finished · 20:32:30 UTC"
 
             # Assert full-table equality with AC-7 expected rows
-            expected_rows = [
-                ("1", "RUS", "—", "—", "1:16.545", "S"),
-                ("2", "ANT", "+0.506", "+0.506", "1:16.531", "S"),
-                ("3", "VER", "+5.048", "+5.491", "1:16.088", "S"),
-                ("4", "HAM", "+0.826", "+6.317", "1:16.068", "S"),
-                ("5", "LEC", "+6.480", "+12.792", "1:16.553", "S"),
-                ("6", "HAD", "+0.645", "+13.437", "1:16.499", "S"),
-                ("7", "COL", "—", "+32.599", "1:17.292", "M"),
-                ("8", "LAW", "+4.920", "+37.318", "1:17.801", "M"),
-                ("9", "GAS", "+8.545", "+45.310", "1:17.569", "M"),
-                ("10", "BEA", "+1.860", "+47.152", "1:18.120", "S"),
-                ("11", "SAI", "+12.608", "+59.528", "1:17.544", "M"),
-                ("12", "ALO", "+2.315", "+61.828", "1:20.409", "S"),
-                ("13", "OCO", "+0.409", "+62.237", "1:38.391", "M"),
-                ("14", "NOR", "+2.521", "+64.706", "1:23.114", "M"),
-                ("15", "HUL", "+0.364", "+65.070", "1:19.039", "S"),
-                ("16", "BOR", "+5.412", "+70.038", "1:17.752", "S"),
-                ("17", "PIA", "+13.730", "+1 LAP", "1:17.308", "M"),
-                ("18", "PER", "+12.148", "+1 LAP", "1:24.198", "M"),
-                ("19", "STR", "+7.365", "+1 LAP", "1:22.036", "S"),
-                ("20", "BOT", "+28.684", "+1 LAP", "1:19.225", "M"),
-                ("21", "ALB", "—", "—", "—", "S"),
-                ("22", "LIN", "—", "—", "—", "M"),
-            ]
+            expected_rows = _FINAL_ROWS
             actual_rows = [[str(c) for c in table_widget.get_row_at(i)] for i in range(22)]
             assert actual_rows == [list(r) for r in expected_rows]
     finally:
@@ -347,6 +363,95 @@ async def test_no_events_state(injected, excerpt_dir, tmp_path):
         assert map_widget.display is False
 
 
+async def _activate_the_live_screen(pilot, app, requests):
+    """Check the season load, then open the live screen with the l key."""
+    # Season load requests == 3
+    assert len(requests) == 3
+
+    # Footer Live label
+    assert any(b.key == "l" and b.description == "Live" for b in app.BINDINGS)
+
+    # Activates LiveTimingScreen
+    await pilot.press("l")
+    await pilot.pause()
+    live_screen = app.screen
+    assert live_screen.__class__.__name__ == "LiveTimingScreen"
+
+    # Re-press no-op
+    await pilot.press("l")
+    await pilot.pause()
+    assert app.screen is live_screen
+    return live_screen
+
+
+async def _wait_for_tick_0(pilot, gate, live_screen):
+    """Wait for the first and second sleep and check the status text."""
+    status_widget: Any = live_screen.query_one("#live-status", Static)
+    assert str(status_widget.content) == "Loading replay…"
+
+    # Wait until worker reaches first sleep
+    for _ in range(100):
+        if len(gate.history) >= 1:
+            break
+        await pilot.pause()
+    else:
+        raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
+
+    # Release tick 0
+    gate.release()
+
+    # Wait until worker reaches second sleep
+    for _ in range(100):
+        if len(gate.history) >= 2:
+            break
+        await pilot.pause()
+    else:
+        raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
+
+    assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
+    return status_widget
+
+
+async def _check_that_wandering_keeps_the_state(pilot, app, requests, live_screen, status_widget):
+    """Leave and come back to the live screen and check the chassis."""
+    # Wander s -> l preserves state
+    await pilot.press("s")
+    await pilot.pause()
+    assert app.screen.__class__.__name__ == "ScheduleScreen"
+
+    await pilot.press("l")
+    await pilot.pause()
+    assert app.screen is live_screen
+    assert str(status_widget.content) == "Loading replay…"
+
+    # Subtitle still season 2026 · data as of 14:30 UTC
+    assert app.sub_title == "season 2026 · data as of 14:30 UTC"
+
+    # Jolpica requests still 3
+    assert len(requests) == 3
+
+
+async def _check_the_screen_rotation_and_quit(pilot, app):
+    """Cycle through the other screens, return to live and press q mid-replay."""
+    # Rotation intact (n, r, p, s)
+    for key, name in [
+        ("n", "StandingsScreen"),
+        ("r", "ResultsScreen"),
+        ("p", "ProfilesScreen"),
+        ("s", "ScheduleScreen"),
+    ]:
+        await pilot.press(key)
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == name
+
+    # Switch back to live
+    await pilot.press("l")
+    await pilot.pause()
+
+    # Press q mid-replay (with sleep gate closed/waiting)
+    await pilot.press("q")
+
+
 @pytest.mark.asyncio
 async def test_chassis_isolation_and_quit(injected, excerpt_dir):
     """AC-12 nav, subtitle, Jolpica recorder requests, q mid-replay clean exit."""
@@ -363,80 +468,13 @@ async def test_chassis_isolation_and_quit(injected, excerpt_dir):
             await app.workers.wait_for_complete()
             await pilot.pause()
 
-            # Season load requests == 3
-            assert len(requests) == 3
+            live_screen = await _activate_the_live_screen(pilot, app, requests)
 
-            # Footer Live label
-            assert any(b.key == "l" and b.description == "Live" for b in app.BINDINGS)
+            status_widget = await _wait_for_tick_0(pilot, gate, live_screen)
 
-            # Activates LiveTimingScreen
-            await pilot.press("l")
-            await pilot.pause()
-            live_screen = app.screen
-            assert live_screen.__class__.__name__ == "LiveTimingScreen"
+            await _check_that_wandering_keeps_the_state(pilot, app, requests, live_screen, status_widget)
 
-            # Re-press no-op
-            await pilot.press("l")
-            await pilot.pause()
-            assert app.screen is live_screen
-
-            status_widget: Any = live_screen.query_one("#live-status", Static)
-            assert str(status_widget.content) == "Loading replay…"
-
-            # Wait until worker reaches first sleep
-            for _ in range(100):
-                if len(gate.history) >= 1:
-                    break
-                await pilot.pause()
-            else:
-                raise AssertionError("Worker did not reach first sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
-
-            # Release tick 0
-            gate.release()
-
-            # Wait until worker reaches second sleep
-            for _ in range(100):
-                if len(gate.history) >= 2:
-                    break
-                await pilot.pause()
-            else:
-                raise AssertionError("Worker did not reach second sleep gate")  # noqa: TRY003 - the message names the sleep gate the worker missed
-
-            assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
-
-            # Wander s -> l preserves state
-            await pilot.press("s")
-            await pilot.pause()
-            assert app.screen.__class__.__name__ == "ScheduleScreen"
-
-            await pilot.press("l")
-            await pilot.pause()
-            assert app.screen is live_screen
-            assert str(status_widget.content) == "Loading replay…"
-
-            # Subtitle still season 2026 · data as of 14:30 UTC
-            assert app.sub_title == "season 2026 · data as of 14:30 UTC"
-
-            # Jolpica requests still 3
-            assert len(requests) == 3
-
-            # Rotation intact (n, r, p, s)
-            for key, name in [
-                ("n", "StandingsScreen"),
-                ("r", "ResultsScreen"),
-                ("p", "ProfilesScreen"),
-                ("s", "ScheduleScreen"),
-            ]:
-                await pilot.press(key)
-                await pilot.pause()
-                assert app.screen.__class__.__name__ == name
-
-            # Switch back to live
-            await pilot.press("l")
-            await pilot.pause()
-
-            # Press q mid-replay (with sleep gate closed/waiting)
-            await pilot.press("q")
+            await _check_the_screen_rotation_and_quit(pilot, app)
     finally:
         for _ in range(10):
             gate.release()

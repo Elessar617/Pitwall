@@ -1,3 +1,5 @@
+import datetime
+
 from pitwall.cache.db import (
     select_constructor_standings,
     select_constructors,
@@ -12,20 +14,11 @@ from pitwall.cache.db import (
     upsert_race_results,
     upsert_races,
 )
+from pitwall.models import Circuit, Constructor, ConstructorStanding, Driver, DriverStanding, Race, RaceResult
 
 
-def test_shrunken_scope_refresh_replaces_entire_scope(db_conn) -> None:
-    """Verify that whole-scope refreshes remove rows absent from the latest payload, while leaving other scopes untouched."""
-    # Invariant: Refreshing a scope (e.g. drivers, constructors, race results, standings)
-    # must replace all entries for that specific scope in the database with the new payload,
-    # ensuring no stale records remain, while preserving entries in other scopes (e.g. other seasons/rounds).
-    import datetime
-
-    from pitwall.models import Circuit, Constructor, ConstructorStanding, Driver, DriverStanding, Race, RaceResult
-
-    conn = db_conn
-
-    # Setup drivers and constructors globally
+def _seed_people(conn):
+    """Seed three drivers and three constructors."""
     alpha = Driver(
         driver_id="alpha",
         permanent_number=1,
@@ -62,8 +55,11 @@ def test_shrunken_scope_refresh_replaces_entire_scope(db_conn) -> None:
     team_b = Constructor(constructor_id="team_b", url="http://b.com", name="Team B", nationality="French")
     team_c = Constructor(constructor_id="team_c", url="http://c.com", name="Team C", nationality="German")
     upsert_constructors(conn, [team_a, team_b, team_c])
+    return alpha, beta, gamma, team_a, team_b, team_c
 
-    # We need races in database to associate results/standings referential integrity
+
+def _seed_races(conn):
+    """Seed two races of 2026, so that results and standings have a race to refer to."""
     circuit = Circuit(
         circuit_id="melbourne",
         url="http://m.com",
@@ -103,7 +99,9 @@ def test_shrunken_scope_refresh_replaces_entire_scope(db_conn) -> None:
     )
     upsert_races(conn, [race_2026_1, race_2026_2])
 
-    # 1. DRIVERS SCOPE
+
+def _check_drivers_scope_refresh(conn, alpha, beta, gamma):
+    """Refresh the drivers of one season and check the other season stays."""
     upsert_drivers(conn, [gamma], season=2025)
     upsert_drivers(conn, [alpha, beta], season=2026)
     assert sorted([d.driver_id for d in select_drivers(conn, season=2026)]) == ["alpha", "beta"]
@@ -111,7 +109,9 @@ def test_shrunken_scope_refresh_replaces_entire_scope(db_conn) -> None:
     assert [d.driver_id for d in select_drivers(conn, season=2026)] == ["alpha"]
     assert [d.driver_id for d in select_drivers(conn, season=2025)] == ["gamma"]
 
-    # 2. CONSTRUCTORS SCOPE
+
+def _check_constructors_scope_refresh(conn, team_a, team_b, team_c):
+    """Refresh the constructors of one season and check the other season stays."""
     upsert_constructors(conn, [team_c], season=2025)
     upsert_constructors(conn, [team_a, team_b], season=2026)
     assert sorted([c.constructor_id for c in select_constructors(conn, season=2026)]) == ["team_a", "team_b"]
@@ -119,7 +119,9 @@ def test_shrunken_scope_refresh_replaces_entire_scope(db_conn) -> None:
     assert [c.constructor_id for c in select_constructors(conn, season=2026)] == ["team_a"]
     assert [c.constructor_id for c in select_constructors(conn, season=2025)] == ["team_c"]
 
-    # 3. RACE RESULTS SCOPE
+
+def _check_race_results_scope_refresh(conn, alpha, beta, gamma, team_a, team_b, team_c):
+    """Refresh the results of one round and check the other round stays."""
     res_alpha = RaceResult(
         number=1,
         position=1,
@@ -170,7 +172,9 @@ def test_shrunken_scope_refresh_replaces_entire_scope(db_conn) -> None:
     assert [r.driver.driver_id for r in select_race_results(conn, season=2026, round=1)] == ["alpha"]
     assert [r.driver.driver_id for r in select_race_results(conn, season=2026, round=2)] == ["gamma"]
 
-    # 4. DRIVER STANDINGS SCOPE
+
+def _check_driver_standings_scope_refresh(conn, alpha, beta, gamma, team_a, team_b, team_c):
+    """Refresh the driver standings of one season and check the other season stays."""
     ds_alpha = DriverStanding(position=1, position_text="1", points=25.0, wins=1, driver=alpha, constructors=[team_a])
     ds_beta = DriverStanding(position=2, position_text="2", points=18.0, wins=0, driver=beta, constructors=[team_b])
     ds_gamma = DriverStanding(position=3, position_text="3", points=15.0, wins=0, driver=gamma, constructors=[team_c])
@@ -182,7 +186,9 @@ def test_shrunken_scope_refresh_replaces_entire_scope(db_conn) -> None:
     assert [s.driver.driver_id for s in select_driver_standings(conn, season=2026)] == ["alpha"]
     assert [s.driver.driver_id for s in select_driver_standings(conn, season=2025)] == ["gamma"]
 
-    # 5. CONSTRUCTOR STANDINGS SCOPE
+
+def _check_constructor_standings_scope_refresh(conn, team_a, team_b, team_c):
+    """Refresh the constructor standings of one season and check the other season stays."""
     cs_team_a = ConstructorStanding(position=1, position_text="1", points=25.0, wins=1, constructor=team_a)
     cs_team_b = ConstructorStanding(position=2, position_text="2", points=18.0, wins=0, constructor=team_b)
     cs_team_c = ConstructorStanding(position=3, position_text="3", points=15.0, wins=0, constructor=team_c)
@@ -196,6 +202,35 @@ def test_shrunken_scope_refresh_replaces_entire_scope(db_conn) -> None:
     upsert_constructor_standings(conn, season=2026, standings=[cs_team_a])
     assert [s.constructor.constructor_id for s in select_constructor_standings(conn, season=2026)] == ["team_a"]
     assert [s.constructor.constructor_id for s in select_constructor_standings(conn, season=2025)] == ["team_c"]
+
+
+def test_shrunken_scope_refresh_replaces_entire_scope(db_conn) -> None:
+    """Verify that whole-scope refreshes remove rows absent from the latest payload, while leaving other scopes untouched."""
+    # Invariant: Refreshing a scope (e.g. drivers, constructors, race results, standings)
+    # must replace all entries for that specific scope in the database with the new payload,
+    # ensuring no stale records remain, while preserving entries in other scopes (e.g. other seasons/rounds).
+    conn = db_conn
+
+    # Setup drivers and constructors globally
+    alpha, beta, gamma, team_a, team_b, team_c = _seed_people(conn)
+
+    # We need races in database to associate results/standings referential integrity
+    _seed_races(conn)
+
+    # 1. DRIVERS SCOPE
+    _check_drivers_scope_refresh(conn, alpha, beta, gamma)
+
+    # 2. CONSTRUCTORS SCOPE
+    _check_constructors_scope_refresh(conn, team_a, team_b, team_c)
+
+    # 3. RACE RESULTS SCOPE
+    _check_race_results_scope_refresh(conn, alpha, beta, gamma, team_a, team_b, team_c)
+
+    # 4. DRIVER STANDINGS SCOPE
+    _check_driver_standings_scope_refresh(conn, alpha, beta, gamma, team_a, team_b, team_c)
+
+    # 5. CONSTRUCTOR STANDINGS SCOPE
+    _check_constructor_standings_scope_refresh(conn, team_a, team_b, team_c)
 
 
 def test_upsert_races_replace_semantics(db_conn) -> None:

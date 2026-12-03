@@ -286,6 +286,9 @@ def test_parse_race_and_circuit_failures(jolpica_payload) -> None:
     with pytest.raises(DataParseError, match="Missing required Circuit Location field"):
         parse_races(payload)
 
+
+def test_parse_race_coercion_failures(jolpica_payload) -> None:
+    """Reject bad float, int and datetime values and a session with no time, and read a time with no zone as UTC."""
     # Float coercion failure
     payload = copy.deepcopy(jolpica_payload("races"))
     payload["MRData"]["RaceTable"]["Races"][0]["Circuit"]["Location"]["lat"] = "invalid_float"
@@ -427,6 +430,9 @@ def test_parse_results_failures(jolpica_payload) -> None:
     with pytest.raises(DataParseError, match="Expected dictionary with 'time' for FastestLap Time"):
         parse_results(payload)
 
+
+def test_parse_results_container_failures(jolpica_payload) -> None:
+    """Verify race results parsing rejects a race or a results list of the wrong type."""
     # parse_results race not dict / missing Results
     payload = copy.deepcopy(jolpica_payload("results"))
     payload["MRData"]["RaceTable"]["Races"][0] = "not a dict"

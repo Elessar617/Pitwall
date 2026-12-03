@@ -32,6 +32,28 @@ async def test_session_window_bounds() -> None:
     assert session_window(session, end + timedelta(seconds=3601)) == "ended"
 
 
+_BACKFILL_URLS = [
+    "https://api.openf1.org/v1/drivers?session_key=11291",
+    "https://api.openf1.org/v1/stints?session_key=11291",
+    "https://api.openf1.org/v1/position?session_key=11291",
+    "https://api.openf1.org/v1/intervals?session_key=11291",
+    "https://api.openf1.org/v1/laps?session_key=11291",
+    "https://api.openf1.org/v1/pit?session_key=11291",
+    "https://api.openf1.org/v1/race_control?session_key=11291",
+    "https://api.openf1.org/v1/location?session_key=11291&date%3E2026-05-24T20:28:00",
+]
+
+
+def _check_fold_equivalence(excerpt_dir, tick0):
+    """Check that the backfill tick folds to the same state as the replay."""
+    # Fold equivalence
+    replay_session = load_session(excerpt_dir)
+    replay_events = merge_events(replay_session)
+    expected_fold = fold_events(replay_events)
+    actual_fold = fold_events(list(tick0.events))
+    assert actual_fold == expected_fold
+
+
 @pytest.mark.asyncio
 async def test_backfill_tick(excerpt_dir: Path) -> None:
     """AC-4: Backfill tick (tick 0) serves full excerpt, sorts events, matches fold equivalence."""
@@ -67,16 +89,7 @@ async def test_backfill_tick(excerpt_dir: Path) -> None:
         assert sleep_gate.sleeps == [10.0]
 
         # Assert the eight request URLs in exact order
-        expected_urls = [
-            "https://api.openf1.org/v1/drivers?session_key=11291",
-            "https://api.openf1.org/v1/stints?session_key=11291",
-            "https://api.openf1.org/v1/position?session_key=11291",
-            "https://api.openf1.org/v1/intervals?session_key=11291",
-            "https://api.openf1.org/v1/laps?session_key=11291",
-            "https://api.openf1.org/v1/pit?session_key=11291",
-            "https://api.openf1.org/v1/race_control?session_key=11291",
-            "https://api.openf1.org/v1/location?session_key=11291&date%3E2026-05-24T20:28:00",
-        ]
+        expected_urls = _BACKFILL_URLS
         actual_urls = [str(r.url) for r in recorded_requests]
         assert actual_urls == expected_urls
 
@@ -84,12 +97,7 @@ async def test_backfill_tick(excerpt_dir: Path) -> None:
         assert len(source.drivers) == 22
         assert len(source.stints) == 56
 
-        # Fold equivalence
-        replay_session = load_session(excerpt_dir)
-        replay_events = merge_events(replay_session)
-        expected_fold = fold_events(replay_events)
-        actual_fold = fold_events(list(tick0.events))
-        assert actual_fold == expected_fold
+        _check_fold_equivalence(excerpt_dir, tick0)
 
         # Verify playhead, data head, index, and event types
         expected_data_head = datetime(2026, 5, 24, 20, 32, 29, 886000, tzinfo=UTC)
@@ -164,109 +172,80 @@ async def test_steady_state_cursors(excerpt_dir: Path) -> None:
         assert tick1.playhead == tick0.playhead
 
 
-@pytest.mark.asyncio
-async def test_deduplication_and_lap_policy() -> None:
-    """AC-5: Verify same-second deduplication and lap started->completed policy."""
-    poll_count = 0
+_SESSION_RECORD = {
+    "session_key": 11291,
+    "meeting_key": 1285,
+    "session_name": "Race",
+    "session_type": "Race",
+    "date_start": "2026-05-24T19:00:00+00:00",
+    "date_end": "2026-05-24T21:00:00+00:00",
+    "circuit_short_name": "Montreal",
+}
 
-    # We construct a sequence of server responses
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal poll_count
+
+def _race_control_record(message):
+    return {
+        "date": "2026-05-24T20:30:45+00:00",
+        "message": message,
+        "category": None,
+        "flag": None,
+        "scope": None,
+        "lap_number": None,
+        "driver_number": None,
+    }
+
+
+def _lap_record(lap_duration):
+    return {
+        "driver_number": 1,
+        "lap_number": 5,
+        "date_start": "2026-05-24T20:30:00+00:00",
+        "lap_duration": lap_duration,
+    }
+
+
+class _PollingHandler:
+    """A mock server whose answers depend on `poll_count`: 0 is the backfill, 1 is the next poll."""
+
+    def __init__(self) -> None:
+        self.poll_count = 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
 
         if "sessions" in url:
-            return httpx.Response(
-                200,
-                json=[
-                    {
-                        "session_key": 11291,
-                        "meeting_key": 1285,
-                        "session_name": "Race",
-                        "session_type": "Race",
-                        "date_start": "2026-05-24T19:00:00+00:00",
-                        "date_end": "2026-05-24T21:00:00+00:00",
-                        "circuit_short_name": "Montreal",
-                    }
-                ],
-            )
+            return httpx.Response(200, json=[_SESSION_RECORD])
 
         if "drivers" in url or "stints" in url:
             return httpx.Response(200, json=[])
 
-        if poll_count == 0:
+        if self.poll_count == 0:
             # Backfill (poll 0)
             if "race_control" in url:
-                return httpx.Response(
-                    200,
-                    json=[
-                        {
-                            "date": "2026-05-24T20:30:45+00:00",
-                            "message": "First Message",
-                            "category": None,
-                            "flag": None,
-                            "scope": None,
-                            "lap_number": None,
-                            "driver_number": None,
-                        }
-                    ],
-                )
+                return httpx.Response(200, json=[_race_control_record("First Message")])
             if "laps" in url:
-                return httpx.Response(
-                    200,
-                    json=[
-                        {
-                            "driver_number": 1,
-                            "lap_number": 5,
-                            "date_start": "2026-05-24T20:30:00+00:00",
-                            "lap_duration": None,
-                        }
-                    ],
-                )
+                return httpx.Response(200, json=[_lap_record(None)])
             return httpx.Response(200, json=[])
 
-        elif poll_count == 1:
+        elif self.poll_count == 1:
             # Steady state poll 1 (tick 1)
             if "race_control" in url:
                 # Returns the already seen message (deduped) and a new message with the same timestamp
                 return httpx.Response(
-                    200,
-                    json=[
-                        {
-                            "date": "2026-05-24T20:30:45+00:00",
-                            "message": "First Message",
-                            "category": None,
-                            "flag": None,
-                            "scope": None,
-                            "lap_number": None,
-                            "driver_number": None,
-                        },
-                        {
-                            "date": "2026-05-24T20:30:45+00:00",
-                            "message": "Second Message",
-                            "category": None,
-                            "flag": None,
-                            "scope": None,
-                            "lap_number": None,
-                            "driver_number": None,
-                        },
-                    ],
+                    200, json=[_race_control_record("First Message"), _race_control_record("Second Message")]
                 )
             if "laps" in url:
                 # Re-serves the lap with lap_duration filled in
-                return httpx.Response(
-                    200,
-                    json=[
-                        {
-                            "driver_number": 1,
-                            "lap_number": 5,
-                            "date_start": "2026-05-24T20:30:00+00:00",
-                            "lap_duration": 76.5,
-                        }
-                    ],
-                )
+                return httpx.Response(200, json=[_lap_record(76.5)])
             return httpx.Response(200, json=[])
 
         return httpx.Response(404, json=[])
+
+
+@pytest.mark.asyncio
+async def test_deduplication_and_lap_policy() -> None:
+    """AC-5: Verify same-second deduplication and lap started->completed policy."""
+    handler = _PollingHandler()
 
     transport = wrap_transport(handler)
     clock_time = datetime(2026, 5, 24, 20, 33, 0, tzinfo=UTC)
@@ -298,7 +277,7 @@ async def test_deduplication_and_lap_policy() -> None:
         assert rc_events[0].payload.message == "First Message"
 
         # Advance poll count for steady state
-        poll_count = 1
+        handler.poll_count = 1
 
         # Tick 1
         tick1 = await anext(iterator)

@@ -12,6 +12,24 @@ from pitwall.config import AppConfig
 from pitwall.screens.profiles import ProfilesScreen
 
 
+def _check_the_loading_rosters(app, screen):
+    """Check the roster page while the data is loading."""
+    assert screen.query_one("#profiles-status", Static).display is False
+    assert screen.query_one("#profiles-drivers-title", Static).display is True
+    assert screen.query_one("#profiles-constructors-title", Static).display is True
+
+    drivers_status = screen.query_one("#profiles-drivers-status", Static)
+    assert drivers_status.display is True
+    assert str(drivers_status.content) == "Loading drivers…"
+
+    constructors_status = screen.query_one("#profiles-constructors-status", Static)
+    assert constructors_status.display is True
+    assert str(constructors_status.content) == "Loading constructors…"
+
+    assert screen.query_one("#profiles-drivers-table", DataTable).display is False
+    assert screen.query_one("#profiles-constructors-table", DataTable).display is False
+
+
 async def test_roster_loading_state_and_chassis_isolation(db_conn, jolpica_payload):
     from conftest import FIXED_NOW, _season_payloads, wrap_transport
 
@@ -45,20 +63,7 @@ async def test_roster_loading_state_and_chassis_isolation(db_conn, jolpica_paylo
             screen = app.screen
             assert isinstance(screen, ProfilesScreen)
 
-            assert screen.query_one("#profiles-status", Static).display is False
-            assert screen.query_one("#profiles-drivers-title", Static).display is True
-            assert screen.query_one("#profiles-constructors-title", Static).display is True
-
-            drivers_status = screen.query_one("#profiles-drivers-status", Static)
-            assert drivers_status.display is True
-            assert str(drivers_status.content) == "Loading drivers…"
-
-            constructors_status = screen.query_one("#profiles-constructors-status", Static)
-            assert constructors_status.display is True
-            assert str(constructors_status.content) == "Loading constructors…"
-
-            assert screen.query_one("#profiles-drivers-table", DataTable).display is False
-            assert screen.query_one("#profiles-constructors-table", DataTable).display is False
+            _check_the_loading_rosters(app, screen)
 
             assert app.sub_title == "season 2026 · data as of 14:30 UTC"
 
@@ -217,9 +222,8 @@ async def test_empty_rosters(make_fixture_transport, db_conn):
         await client.aclose()
 
 
-async def test_stale_rosters_notify_once(db_conn, jolpica_payload, make_failing_transport):
-    from conftest import FIXED_NOW
-
+def _seed_stale_rosters(db_conn, jolpica_payload):
+    """Seed the cache with rosters that are older than the stale limit."""
     from pitwall.cache.db import (
         set_refresh_log,
         upsert_constructor_standings,
@@ -258,6 +262,40 @@ async def test_stale_rosters_notify_once(db_conn, jolpica_payload, make_failing_
     upsert_constructors(db_conn, constructors, season=2026)
     set_refresh_log(db_conn, "constructors:2026", old_fetched, record_count=len(constructors))
 
+
+def _check_the_stale_rosters_notices(app):
+    """Check the first stale-roster page and its two notices."""
+    screen = app.screen
+    drivers_table = screen.query_one("#profiles-drivers-table", DataTable)
+    constructors_table = screen.query_one("#profiles-constructors-table", DataTable)
+
+    assert drivers_table.row_count == 23
+    assert constructors_table.row_count == 11
+
+    assert screen.query_one("#profiles-drivers-status", Static).display is False
+    assert screen.query_one("#profiles-constructors-status", Static).display is False
+
+    assert app.sub_title == "season 2026 · data as of 08:00 UTC · stale"
+
+    warning_drivers_msgs = [
+        n
+        for n in notifications(app)
+        if n.severity == "warning" and "Serving stale cached drivers (as of 08:00 UTC)." in n.message
+    ]
+    warning_constructors_msgs = [
+        n
+        for n in notifications(app)
+        if n.severity == "warning" and "Serving stale cached constructors (as of 08:00 UTC)." in n.message
+    ]
+    assert len(warning_drivers_msgs) == 1
+    assert len(warning_constructors_msgs) == 1
+
+
+async def test_stale_rosters_notify_once(db_conn, jolpica_payload, make_failing_transport):
+    from conftest import FIXED_NOW
+
+    _seed_stale_rosters(db_conn, jolpica_payload)
+
     requests = []
     transport = make_failing_transport(requests)
     client = JolpicaClient(transport=transport)
@@ -273,30 +311,7 @@ async def test_stale_rosters_notify_once(db_conn, jolpica_payload, make_failing_
             await app.workers.wait_for_complete()
             await pilot.pause()
 
-            screen = app.screen
-            drivers_table = screen.query_one("#profiles-drivers-table", DataTable)
-            constructors_table = screen.query_one("#profiles-constructors-table", DataTable)
-
-            assert drivers_table.row_count == 23
-            assert constructors_table.row_count == 11
-
-            assert screen.query_one("#profiles-drivers-status", Static).display is False
-            assert screen.query_one("#profiles-constructors-status", Static).display is False
-
-            assert app.sub_title == "season 2026 · data as of 08:00 UTC · stale"
-
-            warning_drivers_msgs = [
-                n
-                for n in notifications(app)
-                if n.severity == "warning" and "Serving stale cached drivers (as of 08:00 UTC)." in n.message
-            ]
-            warning_constructors_msgs = [
-                n
-                for n in notifications(app)
-                if n.severity == "warning" and "Serving stale cached constructors (as of 08:00 UTC)." in n.message
-            ]
-            assert len(warning_drivers_msgs) == 1
-            assert len(warning_constructors_msgs) == 1
+            _check_the_stale_rosters_notices(app)
 
             await pilot.press("s")
             await pilot.pause()

@@ -12,6 +12,43 @@ from pitwall.screens.schedule import ScheduleScreen
 from pitwall.screens.standings import StandingsScreen
 
 
+def _check_the_driver_cells(drivers_table):
+    """Check the literal cells of the drivers table."""
+    # literal cell checks:
+    # row 0 = 23, Alexander Albon, ALB, Thai, 1996-03-23
+    assert [str(c) for c in drivers_table.get_row_at(0)] == ["23", "Alexander Albon", "ALB", "Thai", "1996-03-23"]
+    # row 1 = 14, Fernando Alonso, ALO, Spanish, 1981-07-29
+    assert [str(c) for c in drivers_table.get_row_at(1)] == [
+        "14",
+        "Fernando Alonso",
+        "ALO",
+        "Spanish",
+        "1981-07-29",
+    ]
+    # row 7 = —, Jak Crawford, —, —, —
+    assert [str(c) for c in drivers_table.get_row_at(7)] == [EM_DASH, "Jak Crawford", EM_DASH, EM_DASH, EM_DASH]
+    # row 11 = 27, Nico Hülkenberg, HUL, German, 1987-08-19
+    assert [str(c) for c in drivers_table.get_row_at(11)] == [
+        "27",
+        "Nico Hülkenberg",
+        "HUL",
+        "German",
+        "1987-08-19",
+    ]
+    # row 17 = 81, Oscar Piastri, PIA, Australian, 2001-04-06
+    assert [str(c) for c in drivers_table.get_row_at(17)] == [
+        "81",
+        "Oscar Piastri",
+        "PIA",
+        "Australian",
+        "2001-04-06",
+    ]
+    # row 18 = 11, Sergio Pérez, PER, Mexican, 1990-01-26
+    assert [str(c) for c in drivers_table.get_row_at(18)] == ["11", "Sergio Pérez", "PER", "Mexican", "1990-01-26"]
+    # row 22 = 3, Max Verstappen, VER, Dutch, 1997-09-30
+    assert [str(c) for c in drivers_table.get_row_at(22)] == ["3", "Max Verstappen", "VER", "Dutch", "1997-09-30"]
+
+
 async def test_loaded_drivers_section(injected_store):
     _conn, _client, store, _requests = injected_store
     app = PitwallApp(config=AppConfig(season=2026), store=store)
@@ -43,39 +80,7 @@ async def test_loaded_drivers_section(injected_store):
         assert labels == ["No", "Driver", "Code", "Nationality", "Born"]
         assert drivers_table.row_count == 23
 
-        # literal cell checks:
-        # row 0 = 23, Alexander Albon, ALB, Thai, 1996-03-23
-        assert [str(c) for c in drivers_table.get_row_at(0)] == ["23", "Alexander Albon", "ALB", "Thai", "1996-03-23"]
-        # row 1 = 14, Fernando Alonso, ALO, Spanish, 1981-07-29
-        assert [str(c) for c in drivers_table.get_row_at(1)] == [
-            "14",
-            "Fernando Alonso",
-            "ALO",
-            "Spanish",
-            "1981-07-29",
-        ]
-        # row 7 = —, Jak Crawford, —, —, —
-        assert [str(c) for c in drivers_table.get_row_at(7)] == [EM_DASH, "Jak Crawford", EM_DASH, EM_DASH, EM_DASH]
-        # row 11 = 27, Nico Hülkenberg, HUL, German, 1987-08-19
-        assert [str(c) for c in drivers_table.get_row_at(11)] == [
-            "27",
-            "Nico Hülkenberg",
-            "HUL",
-            "German",
-            "1987-08-19",
-        ]
-        # row 17 = 81, Oscar Piastri, PIA, Australian, 2001-04-06
-        assert [str(c) for c in drivers_table.get_row_at(17)] == [
-            "81",
-            "Oscar Piastri",
-            "PIA",
-            "Australian",
-            "2001-04-06",
-        ]
-        # row 18 = 11, Sergio Pérez, PER, Mexican, 1990-01-26
-        assert [str(c) for c in drivers_table.get_row_at(18)] == ["11", "Sergio Pérez", "PER", "Mexican", "1990-01-26"]
-        # row 22 = 3, Max Verstappen, VER, Dutch, 1997-09-30
-        assert [str(c) for c in drivers_table.get_row_at(22)] == ["3", "Max Verstappen", "VER", "Dutch", "1997-09-30"]
+        _check_the_driver_cells(drivers_table)
 
 
 async def test_loaded_constructors_section(injected_store):

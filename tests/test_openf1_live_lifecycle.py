@@ -72,6 +72,51 @@ async def test_live_chassis_isolation(injected_store, excerpt_dir):
             gate.release()
 
 
+class _CloseTracker:
+    """Wrap `transport.aclose` so a test can see that the transport closed."""
+
+    def __init__(self, transport):
+        self.closed = False
+        self._original_aclose = transport.aclose
+        transport.aclose = self.aclose
+
+    async def aclose(self):
+        self.closed = True
+        await self._original_aclose()
+
+
+def _track_new_clients(monkeypatch):
+    """Record each OpenF1Client that the code under test creates."""
+    from pitwall.openf1 import OpenF1Client
+
+    clients = []
+    original_init = OpenF1Client.__init__
+
+    def new_init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        clients.append(self)
+
+    monkeypatch.setattr(OpenF1Client, "__init__", new_init)
+    return clients
+
+
+async def _check_wandering_away_closes_the_client(pilot, tracker, clients):
+    """Leave the live screen and check that the worker closes the transport and the client."""
+    # Wander away by pressing 's' (Schedule Screen)
+    await pilot.press("s")
+    await pilot.pause()
+
+    # Let the event loop run for cancellation to process
+    for _ in range(10):
+        await pilot.pause()
+
+    # The live worker must cancel and close client/transport
+    transport_closed = tracker.closed
+    assert transport_closed is True
+    assert len(clients) > 0
+    assert all(c.client.is_closed for c in clients)
+
+
 @pytest.mark.asyncio
 async def test_live_wander_away_cancels(injected_store, excerpt_dir, monkeypatch):
     """Adversary C1: screen switch cancels live worker and closes client."""
@@ -82,26 +127,8 @@ async def test_live_wander_away_cancels(injected_store, excerpt_dir, monkeypatch
     handler = build_live_handler(excerpt_dir, recorded_requests)
     transport = wrap_transport(handler)
 
-    transport_closed = False
-    original_aclose = transport.aclose
-
-    async def tracking_aclose():
-        nonlocal transport_closed
-        transport_closed = True
-        await original_aclose()
-
-    transport.aclose = tracking_aclose
-
-    clients = []
-    from pitwall.openf1 import OpenF1Client
-
-    original_init = OpenF1Client.__init__
-
-    def new_init(self, *args, **kwargs):
-        original_init(self, *args, **kwargs)
-        clients.append(self)
-
-    monkeypatch.setattr(OpenF1Client, "__init__", new_init)
+    tracker = _CloseTracker(transport)
+    clients = _track_new_clients(monkeypatch)
 
     test_clock = datetime(2026, 5, 24, 20, 33, 0, tzinfo=UTC)
 
@@ -139,25 +166,68 @@ async def test_live_wander_away_cancels(injected_store, excerpt_dir, monkeypatch
             else:
                 raise AssertionError("Worker did not reach second sleep")  # noqa: TRY003 - the message names the sleep gate the worker missed
 
-            # Wander away by pressing 's' (Schedule Screen)
-            await pilot.press("s")
-            await pilot.pause()
-
-            # Let the event loop run for cancellation to process
-            for _ in range(10):
-                await pilot.pause()
-
-            # The live worker must cancel and close client/transport
-            assert transport_closed is True
-            assert len(clients) > 0
-            assert all(c.client.is_closed for c in clients)
+            await _check_wandering_away_closes_the_client(pilot, tracker, clients)
     finally:
         for _ in range(10):
             gate.release()
 
 
+def _lap_record(lap_number, date_start, lap_duration):
+    return {
+        "session_key": 11291,
+        "meeting_key": 1285,
+        "driver_number": 1,
+        "lap_number": lap_number,
+        "date_start": date_start,
+        "lap_duration": lap_duration,
+    }
+
+
+class _LapEdgeHandler:
+    """A mock server that answers the lap stream by the date cursor of the request."""
+
+    def __init__(self, urls_requested):
+        self.urls_requested = urls_requested
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        self.urls_requested.append(url_str)
+
+        # Default responses for other endpoints
+        for name in ("sessions", "drivers", "stints", "position", "intervals", "pit", "race_control", "location"):
+            if name in url_str:
+                return httpx.Response(200, json=[])
+
+        # Laps stream handling
+        if "laps" in url_str:
+            if "date%3E" in url_str:
+                # Operator lives percent-encoded in the param NAME with the
+                # value inline (no '='): extract by prefix from the raw query.
+                date_gt_str = url_str.split("date%3E", 1)[1].split("&", 1)[0]
+                if date_gt_str:
+                    laps = []
+                    # Lap 10: date_start exactly cursor-240s.
+                    # Since query is strict date > date_gt_str, it is excluded if date_gt_str >= "2026-05-24T20:30:00"
+                    if date_gt_str < "2026-05-24T20:30:00":
+                        laps.append(_lap_record(10, "2026-05-24T20:30:00+00:00", 76.5))
+                    if date_gt_str < "2026-05-24T20:34:00":
+                        laps.append(_lap_record(11, "2026-05-24T20:34:00+00:00", None))
+                    return httpx.Response(200, json=laps)
+            else:
+                # Tick 0 query: no date filter.
+                return httpx.Response(
+                    200,
+                    json=[
+                        _lap_record(10, "2026-05-24T20:30:00+00:00", None),
+                        _lap_record(11, "2026-05-24T20:34:00+00:00", None),
+                    ],
+                )
+
+        return httpx.Response(404, json=[])
+
+
 @pytest.mark.asyncio
-async def test_live_lap_cursor_edge_backfill():  # noqa: C901 - scenario-handler breadth is intentional
+async def test_live_lap_cursor_edge_backfill():
     """Adversary C3: Lap completion at the exact lap-cursor window edge (date_start == cursor-240s) is not lost."""
     from pitwall.openf1 import OpenF1Client
     from pitwall.openf1.live import LiveSource
@@ -173,86 +243,7 @@ async def test_live_lap_cursor_edge_backfill():  # noqa: C901 - scenario-handler
 
     urls_requested = []
 
-    async def transport_handler(request: httpx.Request) -> httpx.Response:  # noqa: C901 - mock API surface
-        url_str = str(request.url)
-        urls_requested.append(url_str)
-
-        # Default responses for other endpoints
-        if "sessions" in url_str:
-            return httpx.Response(200, json=[])
-        if "drivers" in url_str:
-            return httpx.Response(200, json=[])
-        if "stints" in url_str:
-            return httpx.Response(200, json=[])
-        if "position" in url_str:
-            return httpx.Response(200, json=[])
-        if "intervals" in url_str:
-            return httpx.Response(200, json=[])
-        if "pit" in url_str:
-            return httpx.Response(200, json=[])
-        if "race_control" in url_str:
-            return httpx.Response(200, json=[])
-        if "location" in url_str:
-            return httpx.Response(200, json=[])
-
-        # Laps stream handling
-        if "laps" in url_str:
-            if "date%3E" in url_str:
-                # Operator lives percent-encoded in the param NAME with the
-                # value inline (no '='): extract by prefix from the raw query.
-                date_gt_str = url_str.split("date%3E", 1)[1].split("&", 1)[0]
-                if date_gt_str:
-                    laps = []
-                    # Lap 10: date_start exactly cursor-240s.
-                    # Since query is strict date > date_gt_str, it is excluded if date_gt_str >= "2026-05-24T20:30:00"
-                    if date_gt_str < "2026-05-24T20:30:00":
-                        laps.append(
-                            {
-                                "session_key": 11291,
-                                "meeting_key": 1285,
-                                "driver_number": 1,
-                                "lap_number": 10,
-                                "date_start": "2026-05-24T20:30:00+00:00",
-                                "lap_duration": 76.5,
-                            }
-                        )
-                    if date_gt_str < "2026-05-24T20:34:00":
-                        laps.append(
-                            {
-                                "session_key": 11291,
-                                "meeting_key": 1285,
-                                "driver_number": 1,
-                                "lap_number": 11,
-                                "date_start": "2026-05-24T20:34:00+00:00",
-                                "lap_duration": None,
-                            }
-                        )
-                    return httpx.Response(200, json=laps)
-            else:
-                # Tick 0 query: no date filter.
-                return httpx.Response(
-                    200,
-                    json=[
-                        {
-                            "session_key": 11291,
-                            "meeting_key": 1285,
-                            "driver_number": 1,
-                            "lap_number": 10,
-                            "date_start": "2026-05-24T20:30:00+00:00",
-                            "lap_duration": None,
-                        },
-                        {
-                            "session_key": 11291,
-                            "meeting_key": 1285,
-                            "driver_number": 1,
-                            "lap_number": 11,
-                            "date_start": "2026-05-24T20:34:00+00:00",
-                            "lap_duration": None,
-                        },
-                    ],
-                )
-
-        return httpx.Response(404, json=[])
+    transport_handler = _LapEdgeHandler(urls_requested)
 
     transport = wrap_transport(transport_handler)
     clock_time = datetime(2026, 5, 24, 20, 35, 0, tzinfo=UTC)
@@ -279,16 +270,8 @@ async def test_live_lap_cursor_edge_backfill():  # noqa: C901 - scenario-handler
         assert lap_completed_events_tick1[0].payload.lap_number == 10
 
 
-@pytest.mark.asyncio
-async def test_live_backfill_benchmark():  # noqa: C901 - scenario-handler breadth is intentional
-    """AC-14: One LiveSource backfill tick over 25,000 synthetic records completes < 2.0 s."""
-    import time
-
-    from pitwall.openf1 import OpenF1Client
-    from pitwall.openf1.live import LiveSource
-    from pitwall.openf1.models import Session
-
-    # 25,000 synthetic records:
+def _benchmark_records():
+    """Build 25,000 synthetic records, keyed by the URL part that selects them."""
     position_data = [
         {"date": "2026-05-24T20:30:00+00:00", "driver_number": i % 20 + 1, "position": i % 20 + 1} for i in range(5000)
     ]
@@ -333,6 +316,19 @@ async def test_live_backfill_benchmark():  # noqa: C901 - scenario-handler bread
         + len(rc_data)
     )
     assert total_records == 25000
+    return {
+        "stints": stint_data,
+        "position": position_data,
+        "intervals": interval_data,
+        "laps": lap_data,
+        "pit": pit_data,
+        "race_control": rc_data,
+        "location": location_data,
+    }
+
+
+def _make_benchmark_handler(records):
+    """Serve the benchmark records, and 20 drivers for the drivers URL."""
 
     async def handler(request: httpx.Request) -> httpx.Response:
         url_str = str(request.url)
@@ -344,21 +340,24 @@ async def test_live_backfill_benchmark():  # noqa: C901 - scenario-handler bread
                     for i in range(1, 21)
                 ],
             )
-        if "stints" in url_str:
-            return httpx.Response(200, json=stint_data)
-        if "position" in url_str:
-            return httpx.Response(200, json=position_data)
-        if "intervals" in url_str:
-            return httpx.Response(200, json=interval_data)
-        if "laps" in url_str:
-            return httpx.Response(200, json=lap_data)
-        if "pit" in url_str:
-            return httpx.Response(200, json=pit_data)
-        if "race_control" in url_str:
-            return httpx.Response(200, json=rc_data)
-        if "location" in url_str:
-            return httpx.Response(200, json=location_data)
+        for key, data in records.items():
+            if key in url_str:
+                return httpx.Response(200, json=data)
         return httpx.Response(404, json=[])
+
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_live_backfill_benchmark():
+    """AC-14: One LiveSource backfill tick over 25,000 synthetic records completes < 2.0 s."""
+    import time
+
+    from pitwall.openf1 import OpenF1Client
+    from pitwall.openf1.live import LiveSource
+    from pitwall.openf1.models import Session
+
+    handler = _make_benchmark_handler(_benchmark_records())
 
     transport = wrap_transport(handler)
 

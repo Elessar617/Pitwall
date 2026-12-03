@@ -4,68 +4,36 @@ from pitwall.models import Constructor, Driver, parse_constructors, parse_driver
 from pitwall.screens.cells import EM_DASH
 from pitwall.screens.profiles import build_constructor_rows, build_driver_rows
 
+# (driver_id, permanent_number, code, given_name, family_name, date_of_birth, nationality)
+_SORTING_DRIVER_ROWS = [
+    ("alonso", 14, "ALO", "Fernando", "Alonso", datetime.date(1981, 7, 29), "Spanish"),
+    ("albon", 23, "ALB", "Alexander", "Albon", datetime.date(1996, 3, 23), "Thai"),
+    ("hamilton", 44, "HAM", "Lewis", "Hamilton", datetime.date(1985, 1, 7), "British"),
+    ("hulkenberg", 27, "HUL", "Nico", "Hülkenberg", datetime.date(1987, 8, 19), "German"),
+    ("piastri", 81, "PIA", "Oscar", "Piastri", datetime.date(2001, 4, 6), "Australian"),
+    ("perez", 11, "PER", "Sergio", "Pérez", datetime.date(1990, 1, 26), "Mexican"),
+]
+
+
+def _sorting_drivers():
+    """Six drivers in a known order: d1 to d6."""
+    return tuple(
+        Driver(
+            driver_id=driver_id,
+            permanent_number=number,
+            code=code,
+            url="http://...",
+            given_name=given,
+            family_name=family,
+            date_of_birth=born,
+            nationality=nationality,
+        )
+        for driver_id, number, code, given, family, born, nationality in _SORTING_DRIVER_ROWS
+    )
+
 
 def test_build_driver_rows_sorting():
-    d1 = Driver(
-        driver_id="alonso",
-        permanent_number=14,
-        code="ALO",
-        url="http://...",
-        given_name="Fernando",
-        family_name="Alonso",
-        date_of_birth=datetime.date(1981, 7, 29),
-        nationality="Spanish",
-    )
-    d2 = Driver(
-        driver_id="albon",
-        permanent_number=23,
-        code="ALB",
-        url="http://...",
-        given_name="Alexander",
-        family_name="Albon",
-        date_of_birth=datetime.date(1996, 3, 23),
-        nationality="Thai",
-    )
-    d3 = Driver(
-        driver_id="hamilton",
-        permanent_number=44,
-        code="HAM",
-        url="http://...",
-        given_name="Lewis",
-        family_name="Hamilton",
-        date_of_birth=datetime.date(1985, 1, 7),
-        nationality="British",
-    )
-    d4 = Driver(
-        driver_id="hulkenberg",
-        permanent_number=27,
-        code="HUL",
-        url="http://...",
-        given_name="Nico",
-        family_name="Hülkenberg",
-        date_of_birth=datetime.date(1987, 8, 19),
-        nationality="German",
-    )
-    d5 = Driver(
-        driver_id="piastri",
-        permanent_number=81,
-        code="PIA",
-        url="http://...",
-        given_name="Oscar",
-        family_name="Piastri",
-        date_of_birth=datetime.date(2001, 4, 6),
-        nationality="Australian",
-    )
-    d6 = Driver(
-        driver_id="perez",
-        permanent_number=11,
-        code="PER",
-        url="http://...",
-        given_name="Sergio",
-        family_name="Pérez",
-        date_of_birth=datetime.date(1990, 1, 26),
-        nationality="Mexican",
-    )
+    d1, d2, d3, d4, d5, d6 = _sorting_drivers()
     # Shuffled input
     drivers = [d6, d4, d1, d5, d3, d2]
     rows = build_driver_rows(drivers)

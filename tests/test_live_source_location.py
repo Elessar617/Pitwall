@@ -111,19 +111,33 @@ async def test_location_out_of_order_tolerance() -> None:
         assert loc[1].x == 15.0  # Replaced because date >= held date
 
 
+def _location_records(count):
+    """`count` location records, one per second, for driver 1."""
+    return [
+        {"date": f"2026-05-24T20:30:0{i}.000000+00:00", "driver_number": 1, "x": float(i), "y": float(i)}
+        for i in range(count)
+    ]
+
+
+class _LocationServer:
+    """A mock server that answers the location stream with `points_to_serve`, which a test can change."""
+
+    def __init__(self):
+        self.recorded_requests = []
+        self.points_to_serve = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.recorded_requests.append(request)
+        if "location" in str(request.url):
+            return httpx.Response(200, json=self.points_to_serve)
+        return httpx.Response(200, json=[])
+
+
 @pytest.mark.asyncio
 async def test_location_buffer_cap_readiness() -> None:
     """AC-7: Verify location_buffer_cap readiness on count alone and not-ready paths."""
-    recorded_requests = []
-    points_to_serve = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        recorded_requests.append(request)
-        if "location" in str(request.url):
-            return httpx.Response(200, json=points_to_serve)
-        return httpx.Response(200, json=[])
-
-    transport = wrap_transport(handler)
+    server = _LocationServer()
+    transport = wrap_transport(server)
     clock_time = datetime(2026, 5, 24, 20, 33, 0, tzinfo=UTC)
     clock = lambda: clock_time
     sleep_gate = MockSleepGate()
@@ -144,10 +158,7 @@ async def test_location_buffer_cap_readiness() -> None:
         iterator = source_cap.ticks()
 
         # Serve 10 points with small span (e.g. 5 seconds span)
-        points_to_serve = [
-            {"date": f"2026-05-24T20:30:0{i}.000000+00:00", "driver_number": 1, "x": float(i), "y": float(i)}
-            for i in range(10)
-        ]
+        server.points_to_serve = _location_records(10)
         await anext(iterator)
 
         # Should be ready because count (10) >= location_buffer_cap (10)
@@ -166,15 +177,12 @@ async def test_location_buffer_cap_readiness() -> None:
         iterator = source_not_ready.ticks()
 
         # Serve 5 points with 5 seconds span (span 5 < 150, count 5 < 500)
-        points_to_serve = [
-            {"date": f"2026-05-24T20:30:0{i}.000000+00:00", "driver_number": 1, "x": float(i), "y": float(i)}
-            for i in range(5)
-        ]
+        server.points_to_serve = _location_records(5)
         await anext(iterator)
         assert source_not_ready.outline_ready is False
 
         # Test Case C: Not ready when location 404s (empty list)
-        points_to_serve = []
+        server.points_to_serve = []
         await anext(iterator)
         assert source_not_ready.outline_ready is False
 
