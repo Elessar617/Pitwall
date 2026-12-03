@@ -2,8 +2,10 @@
 
 import httpx
 import pytest
+from conftest import wrap_transport
 from pacing_fakes import SECRET_PASSWORD, FakeClock, Recorder
 
+from pitwall.api.jolpica import JolpicaClient
 from pitwall.errors import DataParseError
 from pitwall.openf1.auth import OpenF1Credentials
 from pitwall.openf1.client import OpenF1Client
@@ -77,3 +79,18 @@ async def test_a_data_answer_that_is_not_readable_json_is_not_retried_without_cr
     assert str(info.value) == "Non-JSON response body from sessions"
     assert [r.method for r in rec.requests] == ["GET"]
     assert "authorization" not in rec.requests[0].headers
+
+
+async def _jolpica_error_text(content: bytes) -> str:
+    transport = wrap_transport(lambda request: httpx.Response(200, content=content))
+    async with JolpicaClient(transport=transport) as client:
+        with pytest.raises(DataParseError) as info:
+            await client.get_races(season=2026)
+    return str(info.value)
+
+
+@pytest.mark.parametrize("body", [DEEP, BAD_UTF8], ids=["deep", "bad_utf8"])
+async def test_a_jolpica_body_that_is_not_readable_json_gives_the_text_of_a_body_that_is_not_json(body):
+    expected = await _jolpica_error_text(b"Not JSON content")
+
+    assert await _jolpica_error_text(body) == expected

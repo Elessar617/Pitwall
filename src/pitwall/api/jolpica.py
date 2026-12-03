@@ -107,7 +107,7 @@ class JolpicaClient:
         # Failure Mode: Invalid or non-JSON payload body raises DataParseError.
         try:
             payload = response.json()
-        except (ValueError, TypeError) as e:
+        except (ValueError, TypeError, RecursionError) as e:
             raise DataParseError.invalid_json() from e
 
         return payload
