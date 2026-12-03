@@ -24,6 +24,8 @@ PASSWORD = "pw-SECRET-1"  # noqa: S105 - made-up test value
 TOKEN = "tok-SECRET-2"  # noqa: S105 - made-up test value
 SECOND_TOKEN = "tok-SECRET-3"  # noqa: S105 - made-up test value
 LEAK = "LEAKME\nx"
+# A module constant: a local of a test would show up in the render. The pad nests 200000 levels deep.
+DEEP_TOKEN_BODY = ('{"access_token": "' + TOKEN + '", "pad": ' + "[" * 200000).encode()
 CREDS = OpenF1Credentials(username=USERNAME, password=PASSWORD)
 BAD_CREDS = OpenF1Credentials(username=USERNAME, password=PASSWORD + "\udcff")
 SECRETS = ("user-SECRET-0", "pw-SECRET-1", "tok-SECRET-2", "tok-SECRET-3", "LEAKME")
@@ -39,6 +41,10 @@ def _token_two() -> httpx.Response:
 
 def _token_leak() -> httpx.Response:
     return httpx.Response(200, json={"access_token": LEAK})
+
+
+def _token_deep() -> httpx.Response:
+    return httpx.Response(200, content=DEEP_TOKEN_BODY)
 
 
 def _unauthorized() -> httpx.Response:
@@ -125,7 +131,13 @@ async def case_g() -> None:
         await client.get_sessions("latest")
 
 
-CASES = [case_a, case_b, case_c, case_d, case_e, case_f, case_g]
+async def case_h() -> None:
+    clock = FakeClock()
+    async with _client([_token_deep], [], clock) as client:
+        await client.get_sessions("latest")
+
+
+CASES = [case_a, case_b, case_c, case_d, case_e, case_f, case_g, case_h]
 
 
 async def render_crash(scenario) -> str:
@@ -162,3 +174,20 @@ async def test_without_the_guard_the_crash_output_shows_the_password(monkeypatch
     text = await render_crash(case_a_plain)
 
     assert PASSWORD in text
+
+
+async def test_the_crash_output_of_a_deep_token_answer_holds_no_run_of_brackets():
+    text = await render_crash(case_h)
+
+    assert "[" * 8 not in text
+
+
+async def test_without_the_catch_the_crash_output_shows_the_token_of_a_deep_answer(monkeypatch):
+    def no_catch(response):
+        response.json()
+
+    monkeypatch.setattr(client_module, "_parse_token_answer", no_catch)
+
+    text = await render_crash(case_h)
+
+    assert TOKEN in text

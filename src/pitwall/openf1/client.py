@@ -87,12 +87,12 @@ def _parse_token_answer(response: httpx.Response) -> tuple[str, int] | None:
     """Return (token, lifetime) for a usable 200 answer, else None.
 
     A token is usable when it is a str of visible ASCII (U+0021 to U+007E) only.
-    The function raises nothing, so a caller frame never holds a refused token
-    when it raises the login error.
+    The function raises nothing, also for a body nested past the recursion limit,
+    so a caller frame never holds a refused token when it raises the login error.
     """
     try:
         body = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     token = body.get("access_token") if isinstance(body, dict) else None
     if not isinstance(token, str) or not _TOKEN_CHARS.fullmatch(token):
