@@ -2,6 +2,7 @@ import asyncio
 
 import httpx
 import pytest
+from conftest import wrap_transport
 from pacing_fakes import SECRET_PASSWORD, FakeClock, Recorder, data_or_token, token_answer
 
 from pitwall.openf1.auth import OpenF1Credentials
@@ -150,7 +151,7 @@ async def test_two_calls_on_one_client_never_overlap_in_the_transport():
         return httpx.Response(200, json=[])
 
     clock = FakeClock()
-    client = OpenF1Client(transport=httpx.MockTransport(handler), sleep=clock.sleep, pacer=RequestPacer(clock=clock))
+    client = OpenF1Client(transport=wrap_transport(handler), sleep=clock.sleep, pacer=RequestPacer(clock=clock))
     async with client:
         await asyncio.gather(client.get_laps(1), client.get_pit(1))
 
@@ -183,7 +184,7 @@ async def test_a_cancel_inside_the_transport_records_the_end_and_frees_the_lock(
             await asyncio.Event().wait()
         return httpx.Response(200, json=[])
 
-    client = OpenF1Client(transport=httpx.MockTransport(handler), sleep=clock.sleep, pacer=pacer)
+    client = OpenF1Client(transport=wrap_transport(handler), sleep=clock.sleep, pacer=pacer)
     async with client:
         task = asyncio.ensure_future(client.get_laps(1))
         for _ in range(5):

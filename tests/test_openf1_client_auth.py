@@ -4,6 +4,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+from conftest import wrap_transport
 from pacing_fakes import (
     CONNECTION_REFUSED,
     NO_ROUTE,
@@ -325,7 +326,7 @@ async def test_two_requests_refused_with_one_old_token_renew_it_once():
         return httpx.Response(200 if auth != "Bearer T1" else 401, json=[])
 
     client = OpenF1Client(
-        transport=httpx.MockTransport(handler),
+        transport=wrap_transport(handler),
         sleep=clock.sleep,
         credentials=CREDS,
         pacer=RequestPacer(clock=clock),
