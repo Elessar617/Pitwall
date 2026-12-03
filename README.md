@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="www/assets/logo.svg" alt="Pitwall — the real Suzuka Circuit telemetry trace" width="200">
+  <img src="https://raw.githubusercontent.com/Elessar617/Pitwall/main/www/assets/logo.svg" alt="Pitwall — the real Suzuka Circuit telemetry trace" width="200">
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@
 map, a full season tracker, and a strategy mini-game you play against a
 recorded race.
 
-![Pitwall's live timing screen: a 22-driver timing tower with team-coloured driver codes beside a large bordered braille track map of Circuit Gilles Villeneuve, every car a team-coloured marker, captioned with the circuit and session time](www/assets/demo.svg)
+![Pitwall's live timing screen: a 22-driver timing tower with team-coloured driver codes beside a large bordered braille track map of Circuit Gilles Villeneuve, every car a team-coloured marker, captioned with the circuit and session time](https://raw.githubusercontent.com/Elessar617/Pitwall/main/www/assets/demo.svg)
 
 ## Features
 
@@ -35,7 +35,7 @@ recorded race.
 - **Strategy mini-game** — commit a tyre + pit plan before lights out, answer
   pit-window prompts mid-race, get scored against what the driver actually did.
   The game plays on a recorded replay. Play during a live session is on the
-  [roadmap](ROADMAP.md).
+  [roadmap](https://github.com/Elessar617/Pitwall/blob/main/ROADMAP.md).
 
 ## Run it
 
@@ -119,7 +119,7 @@ ends — see the [dev log](https://elessar617.github.io/Pitwall/dev-log/).
 
 ## Roadmap
 
-Shipped all three pillars (v0.1.0–v0.3.0). See [ROADMAP.md](ROADMAP.md) for what's next, what's deferred, and what's explicitly out of scope.
+Shipped all three pillars (v0.1.0–v0.3.0). See [ROADMAP.md](https://github.com/Elessar617/Pitwall/blob/main/ROADMAP.md) for what's next, what's deferred, and what's explicitly out of scope.
 
 ## Disclaimer
 
