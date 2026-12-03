@@ -36,11 +36,16 @@ keys:
 """
 
 
+# A path cannot hold a NUL character. The help text marks each space of the cache path with it, so the wrap keeps the path whole.
+PATH_SPACE_MARK = "\0"
+
+
 class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
-    """Wrap option help at spaces only, so a long path stays in one piece."""
+    """Wrap option help at spaces only. A long path and a path with spaces stay in one piece."""
 
     def _split_lines(self, text: str, width: int) -> list[str]:
-        return textwrap.wrap(" ".join(text.split()), width, break_long_words=False, break_on_hyphens=False)
+        lines = textwrap.wrap(" ".join(text.split()), width, break_long_words=False, break_on_hyphens=False)
+        return [line.replace(PATH_SPACE_MARK, " ") for line in lines]
 
 
 def _add_mode_options(parser: argparse.ArgumentParser) -> None:
@@ -82,7 +87,7 @@ def _expand_home_mark(path: str) -> str:
 
 def _add_cache_option(parser: argparse.ArgumentParser) -> None:
     # argparse expands each percent sign in help text, so a percent sign in the path is doubled.
-    shown_path = default_db_path().replace("%", "%%")
+    shown_path = default_db_path().replace("%", "%%").replace(" ", PATH_SPACE_MARK)
     parser.add_argument(
         "--db-path",
         metavar="PATH",

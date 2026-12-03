@@ -151,3 +151,24 @@ def test_db_path_keeps_each_path_that_does_not_start_with_a_home_mark(tmp_path, 
     monkeypatch.setenv("HOME", str(tmp_path))
 
     assert parse_args(["--db-path", path]).db_path == path
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "/home/someone/.cache/folder with one space in its name/pitwall",
+        "/home/someone/.cache/folder with  two spaces in its name/pitwall",
+    ],
+    ids=["one_space", "two_spaces"],
+)
+def test_help_at_80_columns_holds_a_default_cache_path_with_spaces_in_one_piece(folder, monkeypatch, capsys):
+    monkeypatch.setattr("pitwall.cache.db.user_cache_dir", lambda *args, **kwargs: folder)
+    monkeypatch.setenv("COLUMNS", "80")
+    path = default_db_path()
+    assert len(path) >= 60
+
+    with pytest.raises(SystemExit):
+        parse_args(["--help"])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert any(path in line for line in lines)
