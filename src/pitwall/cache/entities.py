@@ -394,6 +394,20 @@ def upsert_driver_standings(conn: sqlite3.Connection, season: int, standings: li
             )
 
 
+def _constructor_ids(raw: str) -> list[str]:
+    """Decode the constructor_ids column. A value that is not a JSON list of text is a DataError.
+
+    The raise is outside the except block, so the error has no cause and no context. Both would keep the value.
+    """
+    try:
+        decoded = json.loads(raw)
+    except (ValueError, TypeError, RecursionError):
+        decoded = None
+    if isinstance(decoded, list) and all(isinstance(item, str) for item in decoded):
+        return decoded
+    raise sqlite3.DataError("driver_standings.constructor_ids is not a JSON list of text")  # noqa: TRY003 - the message names the broken column
+
+
 def select_driver_standings(conn: sqlite3.Connection, season: int) -> list[DriverStanding]:
     """Retrieve driver standings for the season, ordered by position."""
     rows = _fetchall(
@@ -412,7 +426,7 @@ def select_driver_standings(conn: sqlite3.Connection, season: int) -> list[Drive
     standings = []
     for r in rows:
         driver = _driver_from_row(r, offset=5)
-        c_ids = json.loads(r[4])
+        c_ids = _constructor_ids(r[4])
         constructors = []
         for c_id in c_ids:
             c = get_constructor(conn, c_id)
