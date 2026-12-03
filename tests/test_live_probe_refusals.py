@@ -464,3 +464,40 @@ def test_exit_code_stays_70_for_a_probe_error_in_a_refused_run_with_the_wrong_te
 def test_analyze_runs_the_refusal_text_check_right_after_the_access_check():
     ids = [check.check_id for check in analyze(healthy_ledger(), FREE_LIMITS, T0, SESSION_END).checks]
     assert ids.index("refusal_text") == ids.index("access") + 1
+
+
+def test_refusal_text_fails_when_a_later_good_request_follows_the_refusal():
+    records = [http(1, status=401), http(2, "/v1/sessions"), sample(3, UNREACHABLE)]
+    assert verdict_of(records) == "fail"
+
+
+def test_refusal_text_fails_when_a_later_404_follows_the_refusal():
+    records = [http(1, status=403), http(2, status=404), sample(3, UNREACHABLE)]
+    assert verdict_of(records) == "fail"
+
+
+def test_refusal_text_fails_when_a_renewed_401_chain_follows_a_403():
+    records = [http(1, "/v1/pit", status=403), *renewed_401(2), sample(6, UNREACHABLE)]
+    check = check_refusal_text(records)
+    assert check.verdict == "fail"
+    assert "HTTP 403" in check.evidence
+
+
+def test_refusal_text_passes_when_a_500_follows_the_refusal():
+    records = [http(1, status=401), http(2, status=500), sample(3, UNREACHABLE)]
+    assert verdict_of(records) == "pass"
+
+
+def test_refusal_text_passes_when_a_429_follows_the_refusal():
+    records = [http(1, status=401), http(2, status=429), sample(3, UNREACHABLE)]
+    assert verdict_of(records) == "pass"
+
+
+def test_refusal_text_passes_when_a_transport_error_is_the_last_failure_before_a_renewed_chain():
+    records = [
+        http(1, status=403),
+        http(2, status=None, elapsed_ms=None, error="ConnectError"),
+        *renewed_401(3),
+        sample(7, UNREACHABLE),
+    ]
+    assert verdict_of(records) == "pass"

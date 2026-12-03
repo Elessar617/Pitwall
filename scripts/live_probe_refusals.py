@@ -101,12 +101,23 @@ def split_denials(records: Sequence[Record]) -> tuple[list[Record], list[Record]
     return refusals, renewed
 
 
-def run_ends(requests: Sequence[Record]) -> dict[str, list[tuple[datetime, Record]]]:
-    """Per phase, the requests as (end time, request) in order of end time."""
-    ends: dict[str, list[tuple[datetime, Record]]] = {}
+def failures_by_phase(
+    requests: Sequence[Record], renewed: Sequence[Record]
+) -> dict[object, tuple[list[datetime], list[Record]]]:
+    """Per phase, the end times and the failed requests, both in order of end time.
+
+    A request failed when its status is not 200 and not 404 and it is not a renewed 401.
+    A request ends at its send time plus its elapsed time, or at its send time with no answer.
+    """
+    renewed_ids = {id(r) for r in renewed}
+    ended: dict[object, list[tuple[datetime, Record]]] = {}
     for r in requests:
+        if r.get("status") in (200, 404) or id(r) in renewed_ids:
+            continue
         end = _when(r) + timedelta(milliseconds=r.get("elapsed_ms") or 0)
-        ends.setdefault(r["phase"], []).append((end, r))
-    for pairs in ends.values():
+        ended.setdefault(r.get("phase"), []).append((end, r))
+    result: dict[object, tuple[list[datetime], list[Record]]] = {}
+    for phase, pairs in ended.items():
         pairs.sort(key=lambda pair: pair[0])
-    return ends
+        result[phase] = ([end for end, _ in pairs], [r for _, r in pairs])
+    return result

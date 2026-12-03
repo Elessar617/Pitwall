@@ -44,8 +44,8 @@ from itertools import pairwise
 from typing import Any, Literal
 
 from live_probe_refusals import DENIED_STATUSES as DENIED_STATUSES
+from live_probe_refusals import failures_by_phase, split_denials
 from live_probe_refusals import is_token_path as is_token_path
-from live_probe_refusals import run_ends, split_denials
 
 from pitwall.openf1.auth import PASSWORD_ENV, USERNAME_ENV
 
@@ -325,16 +325,17 @@ def check_access(records: Sequence[Record]) -> Check:
 def check_refusal_text(records: Sequence[Record]) -> Check:
     """A run that OpenF1 refused never shows the connection-failure text for the refusal."""
     title = "A refusal does not show as a connection failure"
+    refusals, renewed = split_denials(records)
     app = {id(r) for r in _app_requests(records)}
-    refused = {id(r) for r in split_denials(records)[0] if id(r) in app}
+    refused = {id(r) for r in refusals if id(r) in app}
     if not refused:
         return Check("refusal_text", title, "not_observed", "OpenF1 refused no request of the app")
-    ends = run_ends(_run_requests(records))
+    failures = failures_by_phase(_run_requests(records), renewed)
     wrong: list[tuple[Record, Record]] = []
     for smp in sorted(_samples(records), key=_when):
-        pairs = ends.get(f"run-{smp.get('run')}", [])
-        seen = bisect_right([e for e, _ in pairs], _when(smp))
-        last = pairs[seen - 1][1] if seen else None
+        times, failed = failures.get(f"run-{smp.get('run')}", ([], []))
+        seen = bisect_right(times, _when(smp))
+        last = failed[seen - 1] if seen else None
         if classify_status(smp["status"]) == "unreachable" and last is not None and id(last) in refused:
             wrong.append((smp, last))
     if not wrong:
