@@ -46,8 +46,10 @@ MAX_RETRIES = 3
 RETRY_AFTER_MAX_S = 30.0
 TOKEN_RENEW_MARGIN_S = 300.0
 DEFAULT_TOKEN_LIFETIME_S = 3600
+# A server value above one day is not a plausible lifetime. It gets the default.
+MAX_TOKEN_LIFETIME_S = 86400
 _RETRY_AFTER_PATTERN = re.compile(r"\d+(\.\d+)?")
-_INTEGER_PATTERN = re.compile(r"\d+")
+_LIFETIME_DIGITS = re.compile(r"[0-9]{1,6}")
 
 
 def build_query(params: dict[str, Any], filters: list[tuple[str, str, Any]] | None = None) -> str:
@@ -65,14 +67,18 @@ def build_query(params: dict[str, Any], filters: list[tuple[str, str, Any]] | No
 
 
 def _token_lifetime(raw: Any) -> int:
-    """Seconds the token lives. A missing, non-integer or non-positive value means one hour."""
+    """Seconds the token lives. Only an integer from 1 to 86400 counts. Any other value means one hour.
+
+    A numeric string counts when it holds 1 to 6 ASCII digits. A bool, a float and
+    any other type give the default. The function never raises.
+    """
+    value = 0
     if isinstance(raw, int) and not isinstance(raw, bool):
-        lifetime = raw
-    elif isinstance(raw, str) and _INTEGER_PATTERN.fullmatch(raw.strip()):
-        lifetime = int(raw.strip())
-    else:
-        return DEFAULT_TOKEN_LIFETIME_S
-    return lifetime if lifetime > 0 else DEFAULT_TOKEN_LIFETIME_S
+        value = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        value = int(text) if _LIFETIME_DIGITS.fullmatch(text) else 0
+    return value if 1 <= value <= MAX_TOKEN_LIFETIME_S else DEFAULT_TOKEN_LIFETIME_S
 
 
 def _retry_wait(response: httpx.Response, attempt: int) -> float:

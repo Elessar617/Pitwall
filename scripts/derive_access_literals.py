@@ -20,6 +20,7 @@ from live_probe_checks import classify_status
 
 from pitwall.openf1 import OpenF1AccessDeniedError, OpenF1Client, OpenF1Credentials, OpenF1LoginError
 from pitwall.openf1.auth import CredentialsError, credentials_from_env
+from pitwall.openf1.client import DEFAULT_TOKEN_LIFETIME_S, MAX_TOKEN_LIFETIME_S, _token_lifetime
 from pitwall.openf1.live import LiveSource
 from pitwall.openf1.models import Session
 from pitwall.openf1.pacer import RequestPacer
@@ -284,11 +285,43 @@ def derive_sizes() -> None:
     )
 
 
+# EXPECTED lifetimes: typed from the AC-32 table of the SPEC (raw value, expected seconds).
+EXPECTED_LIFETIMES: list[tuple[object, int]] = [
+    (3600, 3600), ("3600", 3600), (" 3600 ", 3600), (1, 1), (86400, 86400), ("86400", 86400),
+    (86401, 3600), ("86401", 3600), (0, 3600), (-1, 3600), ("0", 3600), ("-5", 3600), ("1e3", 3600),
+    ("abc", 3600), ("", 3600), ("1234567", 3600), ("\uff19\uff19", 3600), (3600.5, 3600),
+    (float("inf"), 3600), (float("nan"), 3600), (True, 3600), (None, 3600), ([1], 3600), ({"a": 1}, 3600),
+    ("9" * 5000, 3600), (10**399, 3600),
+]  # fmt: skip
+
+
+def _lifetime_or_error(raw: object) -> object:
+    try:
+        return _token_lifetime(raw)
+    except Exception as exc:  # a raise is a mismatch to report, not a crash of the script
+        return f"raised {type(exc).__name__}"
+
+
+def derive_lifetimes() -> None:
+    print("7a. token lifetime range (expected vs the lifetime the client computes)")
+    compare("MAX_TOKEN_LIFETIME_S", 86400, MAX_TOKEN_LIFETIME_S)
+    compare("DEFAULT_TOKEN_LIFETIME_S", 3600, DEFAULT_TOKEN_LIFETIME_S)
+    for raw, expected in EXPECTED_LIFETIMES:
+        label = repr(raw) if len(repr(raw)) < 40 else f"{repr(raw)[:30]}... ({len(repr(raw))} chars)"
+        compare(f"expires_in {label}", expected, _lifetime_or_error(raw))
+
+
+def derive_cycle2() -> None:
+    print("7. cycle 2 literals")
+    derive_lifetimes()
+
+
 def main() -> int:
     derive_strings()
     derive_checklist()
     derive_budget()
     derive_sizes()
+    derive_cycle2()
     failed = results.count(False)
     print(f"{len(results)} comparisons, {failed} mismatched")
     print("MATCH VERDICT: SUCCESS" if failed == 0 else "MATCH VERDICT: FAILED")
