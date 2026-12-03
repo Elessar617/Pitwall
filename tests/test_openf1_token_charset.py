@@ -92,7 +92,7 @@ async def test_a_refused_renewal_keeps_the_old_token():
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
-            return answers.pop(0)
+            return answers.pop(0) if answers else token_answer("tok-unplanned")
         return httpx.Response(200, json=[])
 
     rec = Recorder(handler, clock)
@@ -107,3 +107,32 @@ async def test_a_refused_renewal_keeps_the_old_token():
 
     assert [r.method for r in rec.requests] == ["POST", "GET", "POST", "GET"]
     assert rec.gets[-1].headers["authorization"] == "Bearer tok-first"
+
+
+async def test_mutation_m1_makes_the_refused_renewal_test_fail_on_an_assertion(monkeypatch):
+    original = OpenF1Client._fetch_token
+
+    async def forget_first(self, *args, **kwargs):
+        self._token = None
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(OpenF1Client, "_fetch_token", forget_first)
+
+    with pytest.raises(AssertionError):
+        await test_a_refused_renewal_keeps_the_old_token()
+
+
+async def test_mutation_m2_makes_the_refused_renewal_test_fail_on_an_assertion(monkeypatch):
+    original = OpenF1Client._fetch_token
+
+    async def replace_on_refusal(self, *args, **kwargs):
+        try:
+            return await original(self, *args, **kwargs)
+        except OpenF1LoginError:
+            self._token = "replaced"  # noqa: S105 - a test marker, not a credential
+            raise
+
+    monkeypatch.setattr(OpenF1Client, "_fetch_token", replace_on_refusal)
+
+    with pytest.raises(AssertionError):
+        await test_a_refused_renewal_keeps_the_old_token()
