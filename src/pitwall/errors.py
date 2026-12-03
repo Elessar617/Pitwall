@@ -1,5 +1,16 @@
 from typing import Any
 
+# Bound: a network value in an error text has at most this many characters. The longest real value has 173.
+MAX_VALUE_CHARS = 200
+_CUT_MARK = "..."
+
+
+def _clip_value(text: str) -> str:
+    """Return the text, or its first 197 characters and three dots when it has more than MAX_VALUE_CHARS."""
+    if len(text) <= MAX_VALUE_CHARS:
+        return text
+    return text[: MAX_VALUE_CHARS - len(_CUT_MARK)] + _CUT_MARK
+
 
 class JolpicaError(Exception):
     """Base exception for all Jolpica-related errors."""
@@ -58,7 +69,7 @@ class DataParseError(JolpicaError):
 
     @classmethod
     def present_but_falsey_session(cls, key: str, val: Any) -> "DataParseError":
-        return cls(f"Present-but-falsey session block for '{key}': {val}")
+        return cls(f"Present-but-falsey session block for '{key}': {_clip_value(str(val))}")
 
     @classmethod
     def expected_dict_for_session(cls, key: str, got_type: str) -> "DataParseError":
@@ -66,13 +77,13 @@ class DataParseError(JolpicaError):
 
     @classmethod
     def malformed_dob(cls, dob_str: str) -> "DataParseError":
-        return cls(f"Malformed dateOfBirth: '{dob_str}'")
+        return cls(f"Malformed dateOfBirth: '{_clip_value(dob_str)}'")
 
     @classmethod
     def malformed_coercion(cls, type_name: str, field: str, val: Any) -> "DataParseError":
         if type_name == "datetime":
-            return cls(f"Malformed datetime for field '{field}': {val}")
-        return cls(f"Malformed {type_name} value for field '{field}': {val}")
+            return cls(f"Malformed datetime for field '{field}': {_clip_value(str(val))}")
+        return cls(f"Malformed {type_name} value for field '{field}': {_clip_value(str(val))}")
 
     @classmethod
     def invalid_json(cls) -> "DataParseError":
@@ -84,7 +95,9 @@ class DataParseError(JolpicaError):
 
     @classmethod
     def pagination_overflow(cls, total: int, records_count: int) -> "DataParseError":
-        return cls(f"Pagination overflow: MRData total ({total}) exceeds returned records ({records_count})")
+        return cls(
+            f"Pagination overflow: MRData total ({_clip_value(str(total))}) exceeds returned records ({records_count})"
+        )
 
     @classmethod
     def expected_dict_with_time(cls, entity: str) -> "DataParseError":
@@ -128,4 +141,4 @@ class DataParseError(JolpicaError):
 
     @classmethod
     def invalid_required_string(cls, field: str, val: Any) -> "DataParseError":
-        return cls(f"Field '{field}' must be a non-empty string, got {val!r}")
+        return cls(f"Field '{field}' must be a non-empty string, got {_clip_value(repr(val))}")

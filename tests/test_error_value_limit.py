@@ -1,0 +1,139 @@
+"""A network value in a parse error text is cut to 200 characters."""
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from pitwall import errors
+from pitwall.errors import DataParseError
+from pitwall.models import coerce_float, coerce_int, coerce_position, coerce_required_string, parse_drivers
+from pitwall.openf1.errors import OpenF1DataError
+from pitwall.openf1.models import parse_drivers as parse_openf1_drivers
+from pitwall.openf1.models import parse_sessions
+
+DEEP_LEVELS = 9000
+# Measured: the longest value that a coerce path echoes from a real answer has 173 characters.
+LONGEST_REAL_VALUE = 173
+MAX_TEXT = 300
+
+
+def deep_list() -> Any:
+    return json.loads("[" * DEEP_LEVELS + "]" * DEEP_LEVELS)
+
+
+# Each builder gets the value, and gives the text and the fixed words around the value.
+BUILDERS: dict[str, tuple[Callable[[Any], DataParseError], str, str]] = {
+    "coercion": (
+        lambda v: DataParseError.malformed_coercion("integer", "n", v),
+        "Malformed integer value for field 'n': ",
+        "",
+    ),
+    "datetime": (
+        lambda v: DataParseError.malformed_coercion("datetime", "d", v),
+        "Malformed datetime for field 'd': ",
+        "",
+    ),
+    "falsey_session": (
+        lambda v: DataParseError.present_but_falsey_session("q", v),
+        "Present-but-falsey session block for 'q': ",
+        "",
+    ),
+    "required_string": (
+        lambda v: DataParseError.invalid_required_string("f", v),
+        "Field 'f' must be a non-empty string, got ",
+        "",
+    ),
+    "dob": (lambda v: DataParseError.malformed_dob(v), "Malformed dateOfBirth: '", "'"),
+}
+
+
+def shown(builder: str, value: str) -> str:
+    """The value as the builder writes it before any cut."""
+    return repr(value) if builder == "required_string" else value
+
+
+def test_value_limit_is_200_characters() -> None:
+    assert errors.MAX_VALUE_CHARS == 200
+    assert errors.MAX_VALUE_CHARS >= LONGEST_REAL_VALUE
+
+
+@pytest.mark.parametrize("builder", sorted(BUILDERS))
+def test_a_value_of_200_characters_stays_byte_for_byte(builder: str) -> None:
+    make, head, tail = BUILDERS[builder]
+    value = "v" * 200 if builder != "required_string" else "v" * 198  # repr adds two quotes
+    text = str(make(value))
+
+    assert text == head + shown(builder, value) + tail
+    assert len(shown(builder, value)) == 200
+
+
+@pytest.mark.parametrize("builder", sorted(BUILDERS))
+def test_a_value_of_201_characters_is_cut_to_197_and_three_dots(builder: str) -> None:
+    make, head, tail = BUILDERS[builder]
+    value = "v" * 201 if builder != "required_string" else "v" * 199
+    text = str(make(value))
+
+    assert text == head + shown(builder, value)[:197] + "..." + tail
+
+
+@pytest.mark.parametrize("builder", ["coercion", "datetime", "falsey_session", "required_string"])
+def test_a_value_nested_9000_levels_gives_a_text_of_at_most_300_characters(builder: str) -> None:
+    make = BUILDERS[builder][0]
+
+    assert len(str(make(deep_list()))) <= MAX_TEXT
+
+
+def test_a_date_of_birth_of_100000_characters_gives_a_text_of_at_most_300_characters() -> None:
+    assert len(str(DataParseError.malformed_dob("9" * 100000))) <= MAX_TEXT
+
+
+def parse_bad_session_key() -> None:
+    row = {"session_key": deep_list(), "meeting_key": 1, "session_name": "S", "date_start": "x", "date_end": "y"}
+    parse_sessions([row])
+
+
+def parse_bad_session_name() -> None:
+    row = {"session_key": 1, "meeting_key": 1, "session_name": deep_list(), "date_start": "x", "date_end": "y"}
+    parse_sessions([row])
+
+
+def parse_bad_driver_name() -> None:
+    row = {"driver_number": 1, "name_acronym": deep_list(), "full_name": "n", "team_name": "t"}
+    parse_openf1_drivers([row])
+
+
+CALLERS: dict[str, Callable[[], object]] = {
+    "coerce_int": lambda: coerce_int(deep_list(), "n"),
+    "coerce_float": lambda: coerce_float(deep_list(), "n"),
+    "coerce_position": lambda: coerce_position(deep_list()),
+    "coerce_required_string": lambda: coerce_required_string(deep_list(), "n"),
+    "openf1_session_key": parse_bad_session_key,
+    "openf1_session_name": parse_bad_session_name,
+    "openf1_driver": parse_bad_driver_name,
+}
+
+
+@pytest.mark.parametrize("caller", sorted(CALLERS))
+def test_each_caller_gives_a_short_text_for_a_deep_value(caller: str) -> None:
+    with pytest.raises((DataParseError, OpenF1DataError)) as raised:
+        CALLERS[caller]()
+
+    assert len(str(raised.value)) <= MAX_TEXT
+
+
+def test_a_long_date_of_birth_gives_a_short_text() -> None:
+    driver = {"driverId": "x", "givenName": "A", "familyName": "B", "dateOfBirth": "9" * 100000}
+    payload = {"MRData": {"DriverTable": {"Drivers": [driver]}}}
+
+    with pytest.raises(DataParseError) as raised:
+        parse_drivers(payload)
+
+    assert len(str(raised.value)) <= MAX_TEXT
+
+
+def test_a_pagination_total_of_300_digits_is_cut_in_the_text() -> None:
+    text = str(DataParseError.pagination_overflow(10**300, 5))
+
+    assert text == "Pagination overflow: MRData total (" + ("1" + "0" * 300)[:197] + "...) exceeds returned records (5)"
