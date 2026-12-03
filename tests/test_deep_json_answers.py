@@ -4,9 +4,10 @@ import httpx
 import pytest
 from pacing_fakes import SECRET_PASSWORD, FakeClock, Recorder
 
+from pitwall.errors import DataParseError
 from pitwall.openf1.auth import OpenF1Credentials
 from pitwall.openf1.client import OpenF1Client
-from pitwall.openf1.errors import OpenF1LoginError
+from pitwall.openf1.errors import OpenF1DataError, OpenF1Error, OpenF1LoginError
 from pitwall.openf1.pacer import RequestPacer
 
 # 200000 levels is far past the recursion limit of CPython, so json fails before it reaches the end.
@@ -35,3 +36,44 @@ async def test_a_token_answer_that_is_not_readable_json_is_a_failed_login(body):
     assert not info.value.rejected
     assert (info.value.__cause__, info.value.__context__) == (None, None)
     assert [r.method for r in rec.requests] == ["POST"]
+
+
+def _token_or_body(body: bytes):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"access_token": "tok-first", "expires_in": 3600})
+        return httpx.Response(200, content=body)
+
+    return handler
+
+
+@pytest.mark.parametrize("body", list(BODIES.values()), ids=list(BODIES))
+@pytest.mark.parametrize(
+    ("method", "args", "endpoint"), [("get_sessions", ("latest",), "sessions"), ("get_drivers", (1,), "drivers")]
+)
+async def test_a_data_answer_that_is_not_readable_json_is_an_openf1_data_error(body, method, args, endpoint):
+    clock = FakeClock()
+    rec = Recorder(_token_or_body(body), clock)
+
+    async with _client(rec, clock) as client:
+        with pytest.raises(OpenF1DataError) as info:
+            await getattr(client, method)(*args)
+
+    assert str(info.value) == f"Non-JSON response body from {endpoint}"
+    assert isinstance(info.value, OpenF1Error)
+    assert isinstance(info.value, DataParseError)
+    assert [r.method for r in rec.requests] == ["POST", "GET"]
+
+
+@pytest.mark.parametrize("body", list(BODIES.values()), ids=list(BODIES))
+async def test_a_data_answer_that_is_not_readable_json_is_not_retried_without_credentials(body):
+    clock = FakeClock()
+    rec = Recorder(lambda request: httpx.Response(200, content=body), clock)
+
+    async with _client(rec, clock, creds=None) as client:
+        with pytest.raises(OpenF1DataError) as info:
+            await client.get_sessions("latest")
+
+    assert str(info.value) == "Non-JSON response body from sessions"
+    assert [r.method for r in rec.requests] == ["GET"]
+    assert "authorization" not in rec.requests[0].headers

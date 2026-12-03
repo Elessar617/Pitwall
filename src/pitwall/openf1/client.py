@@ -1,5 +1,4 @@
 import asyncio
-import json
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -235,7 +234,8 @@ class OpenF1Client:
         # Failure Modes: Raises OpenF1NetworkError for transport/network issues,
         # OpenF1AccessDeniedError for 401/403, OpenF1HttpError for other non-200/404/429 statuses,
         # OpenF1LoginError when the token request fails, and OpenF1RateLimitedError
-        # once the retry limit is exhausted.
+        # once the retry limit is exhausted. A 200 body that is not JSON, is not UTF-8,
+        # or nests past the recursion limit raises OpenF1DataError.
         query = build_query(params, filters)
         url = f"{self.base_url}/{endpoint}"
         if query:
@@ -257,7 +257,7 @@ class OpenF1Client:
                 raise OpenF1HttpError(status)
             try:
                 return response.json()
-            except json.JSONDecodeError as exc:
+            except (ValueError, RecursionError) as exc:
                 raise OpenF1DataError(f"Non-JSON response body from {endpoint}") from exc  # noqa: TRY003 - the message names the endpoint
         raise OpenF1RateLimitedError()
 
