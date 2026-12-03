@@ -6,6 +6,7 @@ render, and so would a field of a dataclass that a local holds.
 """
 
 import io
+from unittest import mock
 
 import httpx
 import pytest
@@ -28,6 +29,9 @@ LEAK = "LEAKME\nx"
 DEEP_TOKEN_BODY = ('{"access_token": "' + TOKEN + '", "pad": ' + "[" * 200000).encode()
 # A data answer of 200000 opening brackets: the JSON decoder fails with a RecursionError.
 DEEP_DATA_BODY = ("[" * 200000).encode()
+# A token answer with a usable token and 300 bytes of padding. The test patches the limit to 100 bytes.
+BIG_TOKEN_BODY = ('{"access_token": "' + TOKEN + '", "pad": "' + "x" * 300 + '"}').encode()
+SMALL_LIMIT = 100
 CREDS = OpenF1Credentials(username=USERNAME, password=PASSWORD)
 BAD_CREDS = OpenF1Credentials(username=USERNAME, password=PASSWORD + "\udcff")
 SECRETS = ("user-SECRET-0", "pw-SECRET-1", "tok-SECRET-2", "tok-SECRET-3", "LEAKME")
@@ -51,6 +55,10 @@ def _token_deep() -> httpx.Response:
 
 def _data_deep() -> httpx.Response:
     return httpx.Response(200, content=DEEP_DATA_BODY)
+
+
+def _token_big() -> httpx.Response:
+    return httpx.Response(200, content=BIG_TOKEN_BODY)
 
 
 def _unauthorized() -> httpx.Response:
@@ -149,7 +157,14 @@ async def case_i() -> None:
         await client.get_sessions("latest")
 
 
-CASES = [case_a, case_b, case_c, case_d, case_e, case_f, case_g, case_h, case_i]
+async def case_j() -> None:
+    clock = FakeClock()
+    with mock.patch.object(client_module, "MAX_BODY_BYTES", SMALL_LIMIT):
+        async with _client([_token_big], [], clock) as client:
+            await client.get_sessions("latest")
+
+
+CASES = [case_a, case_b, case_c, case_d, case_e, case_f, case_g, case_h, case_i, case_j]
 
 
 async def render_crash(scenario) -> str:

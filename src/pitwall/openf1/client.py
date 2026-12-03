@@ -7,6 +7,7 @@ from urllib.parse import quote
 import httpx
 
 from pitwall import __version__
+from pitwall.http_cap import read_capped
 from pitwall.openf1.auth import OpenF1Credentials
 from pitwall.openf1.errors import (
     OpenF1AccessDeniedError,
@@ -42,6 +43,8 @@ from pitwall.openf1.pacer import RequestPacer
 BASE_URL = "https://api.openf1.org/v1"
 TOKEN_URL = "https://api.openf1.org/token"  # noqa: S105 - the address of the token endpoint, not a secret
 MAX_RETRIES = 3
+# One answer, decoded, has at most this many bytes. The largest real answer has 3216688 bytes (a whole-session intervals answer).
+MAX_BODY_BYTES = 16_000_000
 # A server value above this cap would stall the live loop. The cap bounds one wait.
 RETRY_AFTER_MAX_S = 30.0
 TOKEN_RENEW_MARGIN_S = 300.0
@@ -99,6 +102,10 @@ def _parse_token_answer(response: httpx.Response) -> tuple[str, int] | None:
     return token, _token_lifetime(body.get("expires_in"))
 
 
+class _BodyTooLarge(Exception):
+    """An answer passed MAX_BODY_BYTES. It holds no data, so no frame and no text can show the body."""
+
+
 async def _contained(call: Callable[[], Awaitable[httpx.Response]]) -> httpx.Response:
     """Run one HTTP call. Map every error to an OpenF1Error with no cause and no context.
 
@@ -109,13 +116,18 @@ async def _contained(call: Callable[[], Awaitable[httpx.Response]]) -> httpx.Res
     """
     network: str | None = None
     unexpected = ""
+    too_large = False
     try:
         return await call()
+    except _BodyTooLarge:
+        too_large = True
     except httpx.RequestError as exc:
         network = str(exc)
     # Deliberate boundary: a typed error replaces any other failure of the HTTP library.
     except Exception as exc:
         unexpected = type(exc).__name__
+    if too_large:
+        raise OpenF1DataError(f"OpenF1 response body is over {MAX_BODY_BYTES} bytes")  # noqa: TRY003 - the message names the limit
     if network is not None:
         raise OpenF1NetworkError(network)
     raise OpenF1UnexpectedError(unexpected)
@@ -170,11 +182,19 @@ class OpenF1Client:
         # Built inside the HTTP call, so no frame of an escaping error holds the token.
         return {"Authorization": f"Bearer {self._token}"} if self._token else None
 
+    async def _send_capped(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        """Send one request and read at most MAX_BODY_BYTES of the decoded answer. Raise _BodyTooLarge past it."""
+        async with self.client.stream(method, url, **kwargs) as response:
+            capped, too_large = await read_capped(response, MAX_BODY_BYTES, response.request)
+        if too_large:
+            raise _BodyTooLarge
+        return capped
+
     async def _paced_post_token(self, credentials: OpenF1Credentials) -> httpx.Response:
         async with self.pacer.slot(self.sleep):
             return await _contained(
-                lambda: self.client.post(
-                    TOKEN_URL, data={"username": credentials.username, "password": credentials.password}
+                lambda: self._send_capped(
+                    "POST", TOKEN_URL, data={"username": credentials.username, "password": credentials.password}
                 )
             )
 
@@ -182,7 +202,7 @@ class OpenF1Client:
         """Send one GET in a slot. Also return the serial of the token it carried, read inside the slot."""
         async with self.pacer.slot(self.sleep):
             serial = self._token_serial
-            response = await _contained(lambda: self.client.get(url, headers=self._bearer_headers()))
+            response = await _contained(lambda: self._send_capped("GET", url, headers=self._bearer_headers()))
         return response, serial
 
     async def _fetch_token(self, credentials: OpenF1Credentials) -> None:
