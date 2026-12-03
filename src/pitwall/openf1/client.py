@@ -63,7 +63,7 @@ def build_query(params: dict[str, Any], filters: list[tuple[str, str, Any]] | No
         for field, op, val in filters:
             encoded_op = {">": "%3E", "<": "%3C"}.get(op)
             if encoded_op is None:
-                raise ValueError(f"Unsupported operator: {op}")  # noqa: TRY003
+                raise ValueError(f"Unsupported operator: {op}")  # noqa: TRY003 - the message names the bad operator
             parts.append(f"{field}{encoded_op}{quote(str(val), safe=':')}")
     return "&".join(parts)
 
@@ -258,7 +258,7 @@ class OpenF1Client:
             try:
                 return response.json()
             except json.JSONDecodeError as exc:
-                raise OpenF1DataError(f"Non-JSON response body from {endpoint}") from exc  # noqa: TRY003
+                raise OpenF1DataError(f"Non-JSON response body from {endpoint}") from exc  # noqa: TRY003 - the message names the endpoint
         raise OpenF1RateLimitedError()
 
     async def _get_stream(
