@@ -41,8 +41,8 @@ def credentials_from_env(environ: Mapping[str, str]) -> OpenF1Credentials | None
     """Read the login from the given mapping. An empty value counts as not set.
 
     Returns None when both variables are unset. Raises CredentialsError when
-    exactly one is set, and CredentialsEncodingError when a value is not UTF-8 text. The caller passes the mapping: this module never reads
-    the process environment.
+    exactly one is set, and CredentialsEncodingError when a value is not UTF-8 text.
+    The caller passes the mapping. This module never reads the process environment.
     """
     username = environ.get(USERNAME_ENV, "")
     password = environ.get(PASSWORD_ENV, "")
