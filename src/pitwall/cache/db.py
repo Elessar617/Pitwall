@@ -1,6 +1,7 @@
 import contextlib
 import datetime
 import functools
+import math
 import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -73,28 +74,63 @@ def from_db_date(val: str | None) -> datetime.date | None:
     return day
 
 
-def _fetchall(conn: sqlite3.Connection, sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
-    """Execute a read query and return all rows.
+def _is_int(value: Any) -> bool:
+    return type(value) is int
+
+
+def _is_real(value: Any) -> bool:
+    return type(value) is float and math.isfinite(value)
+
+
+def _is_text(value: Any) -> bool:
+    return type(value) is str
+
+
+# One letter for each column of a SELECT: i whole number, r finite float, t text. A capital letter also permits NULL.
+# SQLite keeps a value of any type in any column, so a damaged file can hold a type that the readers do not expect.
+_COLUMN_KINDS: dict[str, Callable[[Any], bool]] = {
+    "i": _is_int,
+    "r": _is_real,
+    "t": _is_text,
+    "I": lambda value: value is None or _is_int(value),
+    "R": lambda value: value is None or _is_real(value),
+    "T": lambda value: value is None or _is_text(value),
+}
+
+
+def _checked_row(row: Any, kinds: str) -> Any:
+    """Return the row when each column has its kind, else raise sqlite3.DataError with no value in the text.
+
+    A row and a kinds text of different length is a programming error: zip(strict=True) raises ValueError.
+    """
+    if all(_COLUMN_KINDS[kind](value) for value, kind in zip(row, kinds, strict=True)):
+        return row
+    raise sqlite3.DataError("a column of the cache has a value of the wrong type")  # noqa: TRY003 - the message names the broken column type
+
+
+def _fetchall(conn: sqlite3.Connection, sql: str, kinds: str, params: tuple[Any, ...] = ()) -> list[Any]:
+    """Execute a read query and return all rows, each checked against the kinds of its columns.
 
     Ownership: Cursor resource is explicitly closed in finally (PoT #7).
     """
     cursor = conn.cursor()
     try:
         cursor.execute(sql, params)
-        return cursor.fetchall()
+        return [_checked_row(row, kinds) for row in cursor.fetchall()]
     finally:
         cursor.close()
 
 
-def _fetchone(conn: sqlite3.Connection, sql: str, params: tuple[Any, ...] = ()) -> Any | None:
-    """Execute a read query and return the first row, or None when no row matches.
+def _fetchone(conn: sqlite3.Connection, sql: str, kinds: str, params: tuple[Any, ...] = ()) -> Any | None:
+    """Execute a read query and return the first row checked against its kinds, or None when no row matches.
 
     Ownership: Cursor resource is explicitly closed in finally (PoT #7).
     """
     cursor = conn.cursor()
     try:
         cursor.execute(sql, params)
-        return cursor.fetchone()
+        row = cursor.fetchone()
+        return None if row is None else _checked_row(row, kinds)
     finally:
         cursor.close()
 
@@ -328,6 +364,7 @@ def get_refresh_log_metadata(conn: sqlite3.Connection, scope: str) -> tuple[date
         """
         SELECT fetched_at, record_count FROM refresh_log WHERE scope = ?
         """,
+        "tI",
         (scope,),
     )
     if row is None:

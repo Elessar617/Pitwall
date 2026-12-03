@@ -33,6 +33,14 @@ from pitwall.models import (
     RaceResult,
 )
 
+# Kinds of the columns of each SELECT, in SELECT order. The letters are in pitwall.cache.db.
+_DRIVER_KINDS = "tITTttTT"
+_CONSTRUCTOR_KINDS = "tttt"
+_RACE_KINDS = "iitttttrrtttTTTTTT"
+_DRIVER_STANDING_KINDS = "itrit" + _DRIVER_KINDS
+_CONSTRUCTOR_STANDING_KINDS = "itri" + _CONSTRUCTOR_KINDS
+_RACE_RESULT_KINDS = "iItriitITIIT" + _DRIVER_KINDS + _CONSTRUCTOR_KINDS
+
 
 def _driver_from_row(r: Any, offset: int = 0) -> Driver:
     """Construct a Driver from 8 consecutive row columns starting at offset."""
@@ -131,6 +139,7 @@ def select_races(conn: sqlite3.Connection, season: int) -> list[Race]:
         WHERE season = ?
         ORDER BY round ASC
         """,
+        _RACE_KINDS,
         (season,),
     )
 
@@ -235,6 +244,7 @@ def select_drivers(conn: sqlite3.Connection, season: int | None = None) -> list[
             WHERE sd.season = ?
             ORDER BY d.driver_id ASC
             """,
+            _DRIVER_KINDS,
             (season,),
         )
     else:
@@ -245,6 +255,7 @@ def select_drivers(conn: sqlite3.Connection, season: int | None = None) -> list[
             FROM drivers
             ORDER BY driver_id ASC
             """,
+            _DRIVER_KINDS,
         )
     return [_driver_from_row(r) for r in rows]
 
@@ -258,6 +269,7 @@ def get_driver(conn: sqlite3.Connection, driver_id: str) -> Driver | None:
         FROM drivers
         WHERE driver_id = ?
         """,
+        _DRIVER_KINDS,
         (driver_id,),
     )
     if row is None:
@@ -330,6 +342,7 @@ def select_constructors(conn: sqlite3.Connection, season: int | None = None) -> 
             WHERE sc.season = ?
             ORDER BY c.constructor_id ASC
             """,
+            _CONSTRUCTOR_KINDS,
             (season,),
         )
     else:
@@ -340,6 +353,7 @@ def select_constructors(conn: sqlite3.Connection, season: int | None = None) -> 
             FROM constructors
             ORDER BY constructor_id ASC
             """,
+            _CONSTRUCTOR_KINDS,
         )
     return [_constructor_from_row(r) for r in rows]
 
@@ -353,6 +367,7 @@ def get_constructor(conn: sqlite3.Connection, constructor_id: str) -> Constructo
         FROM constructors
         WHERE constructor_id = ?
         """,
+        _CONSTRUCTOR_KINDS,
         (constructor_id,),
     )
     if row is None:
@@ -425,6 +440,7 @@ def select_driver_standings(conn: sqlite3.Connection, season: int) -> list[Drive
         WHERE ds.season = ?
         ORDER BY ds.position ASC
         """,
+        _DRIVER_STANDING_KINDS,
         (season,),
     )
 
@@ -496,6 +512,7 @@ def select_constructor_standings(conn: sqlite3.Connection, season: int) -> list[
         WHERE cs.season = ?
         ORDER BY cs.position ASC
         """,
+        _CONSTRUCTOR_STANDING_KINDS,
         (season,),
     )
     return [
@@ -577,6 +594,7 @@ def select_race_results(conn: sqlite3.Connection, season: int, round: int) -> li
         WHERE rr.season = ? AND rr.round = ?
         ORDER BY rr.result_order ASC
         """,
+        _RACE_RESULT_KINDS,
         (season, round),
     )
 

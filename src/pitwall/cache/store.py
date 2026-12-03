@@ -71,7 +71,7 @@ class SeasonStore:
         if round_num is not None:
             sql += " AND round = ?"
             params.append(round_num)
-        rows = _fetchall(self.db, sql, tuple(params))
+        rows = _fetchall(self.db, sql, "tTTTTTT", tuple(params))
 
         starts = []
         # Loop Bound: Constrained by number of race rows and session columns (PoT #2).
