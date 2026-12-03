@@ -12,6 +12,7 @@ import sqlite3
 from typing import Any
 
 from pitwall.cache.db import (
+    _data_error_for_unstorable,
     _fetchall,
     _fetchone,
     _required_datetime,
@@ -104,6 +105,7 @@ def _upsert_races_cursor(cursor: sqlite3.Cursor, races: list[Race], season: int 
         )
 
 
+@_data_error_for_unstorable
 def upsert_races(conn: sqlite3.Connection, races: list[Race], season: int | None = None) -> None:
     """Upsert a list of races into the races table.
 
@@ -210,6 +212,7 @@ def _upsert_drivers_cursor(cursor: sqlite3.Cursor, drivers: list[Driver], season
             )
 
 
+@_data_error_for_unstorable
 def upsert_drivers(conn: sqlite3.Connection, drivers: list[Driver], season: int | None = None) -> None:
     """Upsert driver profiles into the drivers table.
 
@@ -304,6 +307,7 @@ def _upsert_constructors_cursor(
             )
 
 
+@_data_error_for_unstorable
 def upsert_constructors(conn: sqlite3.Connection, constructors: list[Constructor], season: int | None = None) -> None:
     """Upsert constructor profiles into the constructors table.
 
@@ -356,6 +360,7 @@ def get_constructor(conn: sqlite3.Connection, constructor_id: str) -> Constructo
     return _constructor_from_row(row)
 
 
+@_data_error_for_unstorable
 def upsert_driver_standings(conn: sqlite3.Connection, season: int, standings: list[DriverStanding]) -> None:
     """Upsert driver standings and dependencies into the database.
 
@@ -446,6 +451,7 @@ def select_driver_standings(conn: sqlite3.Connection, season: int) -> list[Drive
     return standings
 
 
+@_data_error_for_unstorable
 def upsert_constructor_standings(conn: sqlite3.Connection, season: int, standings: list[ConstructorStanding]) -> None:
     """Upsert constructor standings and dependencies into the database.
 
@@ -504,6 +510,7 @@ def select_constructor_standings(conn: sqlite3.Connection, season: int) -> list[
     ]
 
 
+@_data_error_for_unstorable
 def upsert_race_results(conn: sqlite3.Connection, season: int, round: int, results: list[RaceResult]) -> None:  # noqa: A002 - round is the domain term for a race number
     """Upsert race results and dependencies into the database.
 

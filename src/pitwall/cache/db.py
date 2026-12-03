@@ -1,7 +1,8 @@
 import contextlib
 import datetime
+import functools
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -111,6 +112,25 @@ def _write_cursor(conn: sqlite3.Connection) -> Iterator[sqlite3.Cursor]:
             yield cursor
     finally:
         cursor.close()
+
+
+def _data_error_for_unstorable[**P, R](write: Callable[P, R]) -> Callable[P, R]:
+    """Turn the two errors of a value that SQLite cannot store into sqlite3.DataError.
+
+    The write has rolled back when its error reaches this wrapper. The raise is outside the except block of a plain
+    function, so the new error has no cause and no context. Both would keep the value, and a UnicodeEncodeError holds
+    the whole text. Another error passes unchanged.
+    """
+
+    @functools.wraps(write)
+    def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return write(*args, **kwargs)
+        except (OverflowError, UnicodeEncodeError):
+            failure = sqlite3.DataError("a value does not fit in the cache")
+        raise failure
+
+    return guarded
 
 
 def default_db_path() -> str:
