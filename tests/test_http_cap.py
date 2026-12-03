@@ -1,8 +1,12 @@
 """read_capped reads a streamed answer up to a byte limit and says whether the answer passed it."""
 
 import gzip
+import zlib
 
 import httpx
+import httpx._decoders
+import pytest
+
 from pitwall.http_cap import read_capped
 
 REQUEST = httpx.Request("GET", "https://example.test/answer")
@@ -100,3 +104,66 @@ async def test_read_capped_closes_the_stream_when_it_stops_early():
     await read_capped(response, 25, REQUEST)
 
     assert stream.closed >= 1
+
+
+TWO_GZIP = gzip.compress(gzip.compress(b"[]"))
+REFUSED_TEXT = "the answer has a content encoding that Pitwall does not read"
+REFUSED = {
+    "gzip_gzip": [("content-encoding", "gzip, gzip")],
+    "gzip_deflate": [("content-encoding", "gzip, deflate")],
+    "deflate_gzip": [("content-encoding", "deflate, gzip")],
+    "two_header_lines": [("content-encoding", "gzip"), ("content-encoding", "gzip")],
+    "upper_case": [("content-encoding", "GZIP, Gzip")],
+    "br": [("content-encoding", "br")],
+    "zstd": [("content-encoding", "zstd")],
+    "three_layers": [("content-encoding", "gzip, gzip, gzip")],
+}
+
+
+@pytest.mark.parametrize("case", REFUSED)
+async def test_a_content_encoding_without_a_growth_bound_is_refused_before_the_read(case):
+    stream = CountingStream([TWO_GZIP])
+    response = httpx.Response(200, headers=REFUSED[case], stream=stream)
+
+    with pytest.raises(httpx.DecodingError) as raised:
+        await read_capped(response, 1000, REQUEST)
+
+    assert str(raised.value) == REFUSED_TEXT
+    assert stream.pulled == 0
+    assert stream.closed >= 1
+
+
+BOUNDED = {
+    "none": ([], b"[]"),
+    "identity": ([("content-encoding", "identity")], b"[]"),
+    "gzip": ([("content-encoding", "gzip")], gzip.compress(b"[]")),
+    "deflate": ([("content-encoding", "deflate")], zlib.compress(b"[]")),
+    "gzip_identity": ([("content-encoding", "gzip, identity")], gzip.compress(b"[]")),
+    "unknown_value": ([("content-encoding", "x-unknown")], b"[]"),
+}
+
+
+@pytest.mark.parametrize("case", BOUNDED)
+async def test_a_bounded_content_encoding_is_read(case):
+    headers, body = BOUNDED[case]
+    response = httpx.Response(200, headers=headers, stream=CountingStream([body]))
+
+    capped, over = await read_capped(response, 1000, REQUEST)
+
+    assert (capped.content, over) == (b"[]", False)
+
+
+async def test_a_decode_error_in_the_body_closes_the_response():
+    stream = CountingStream([b"[]"])
+    response = httpx.Response(200, headers={"content-encoding": "gzip"}, stream=stream)
+
+    with pytest.raises(httpx.DecodingError):
+        await read_capped(response, 1000, REQUEST)
+
+    assert stream.closed >= 1
+
+
+def test_httpx_decodes_no_coding_that_the_rule_does_not_name():
+    named = {"gzip", "deflate", "br", "zstd", "identity"}
+
+    assert set(httpx._decoders.SUPPORTED_DECODERS) <= named

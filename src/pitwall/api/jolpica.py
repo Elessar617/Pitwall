@@ -57,6 +57,8 @@ class JolpicaClient:
 
         headers = {
             "User-Agent": f"pitwall/{__version__}",
+            # No br and no zstd: read_capped refuses them, because only one gzip or deflate layer has a growth bound.
+            "Accept-Encoding": "gzip, deflate",
         }
         self._client = httpx.AsyncClient(
             transport=transport,

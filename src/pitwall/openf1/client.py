@@ -163,7 +163,8 @@ class OpenF1Client:
         self._token_lock = asyncio.Lock()
         self.client = httpx.AsyncClient(
             transport=transport,
-            headers={"User-Agent": f"pitwall/{__version__}"},
+            # No br and no zstd: read_capped refuses them, because only one gzip or deflate layer has a growth bound.
+            headers={"User-Agent": f"pitwall/{__version__}", "Accept-Encoding": "gzip, deflate"},
             timeout=10.0,
         )
 

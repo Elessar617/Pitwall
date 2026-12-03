@@ -4,17 +4,18 @@ import gzip
 import json
 
 import httpx
+import httpx._client
 import pytest
 from conftest import wrap_transport
 from pacing_fakes import SECRET_PASSWORD, FakeClock, Recorder, token_answer
 
 from pitwall.api import jolpica
 from pitwall.api.jolpica import JolpicaClient
-from pitwall.errors import DataParseError
+from pitwall.errors import DataParseError, JolpicaNetworkError
 from pitwall.openf1 import client as client_module
 from pitwall.openf1.auth import OpenF1Credentials
 from pitwall.openf1.client import OpenF1Client
-from pitwall.openf1.errors import OpenF1DataError, OpenF1Error
+from pitwall.openf1.errors import OpenF1DataError, OpenF1Error, OpenF1NetworkError
 from pitwall.openf1.pacer import RequestPacer
 
 # Measured on the local capture: the whole-session intervals answer has 3216688 bytes, the largest one.
@@ -195,3 +196,70 @@ async def test_a_jolpica_answer_one_byte_over_the_limit_is_a_data_parse_error():
 
     assert str(info.value) == "Response body is over 1000000 bytes"
     assert len(requests) == 1
+
+
+TWO_GZIP = gzip.compress(gzip.compress(b"[]"))
+
+
+class CountingStream(httpx.AsyncByteStream):
+    def __init__(self) -> None:
+        self.pulled = 0
+
+    async def __aiter__(self):
+        self.pulled += 1
+        yield TWO_GZIP
+
+    async def aclose(self) -> None:
+        return None
+
+
+def stacked_handler(stream: CountingStream):
+    return lambda request: httpx.Response(200, headers={"content-encoding": "gzip, gzip"}, stream=stream)
+
+
+async def test_a_data_answer_with_two_gzip_layers_is_a_network_error():
+    stream, clock = CountingStream(), FakeClock()
+
+    async with make_client(Recorder(stacked_handler(stream), clock), clock, None) as client:
+        with pytest.raises(OpenF1NetworkError, match="does not read"):
+            await client.get_sessions("latest")
+
+    assert stream.pulled == 0
+
+
+async def test_a_token_answer_with_two_gzip_layers_is_a_network_error():
+    stream, clock = CountingStream(), FakeClock()
+    rec = Recorder(stacked_handler(stream), clock)
+
+    async with make_client(rec, clock, CREDS) as client:
+        with pytest.raises(OpenF1NetworkError, match="does not read"):
+            await client.get_sessions("latest")
+
+    assert stream.pulled == 0
+    assert [r.method for r in rec.requests] == ["POST"]
+
+
+async def test_a_jolpica_answer_with_two_gzip_layers_is_a_network_error():
+    stream = CountingStream()
+
+    async with JolpicaClient(transport=wrap_transport(stacked_handler(stream))) as client:
+        with pytest.raises(JolpicaNetworkError, match="does not read"):
+            await client.get_races(2026)
+
+    assert stream.pulled == 0
+
+
+async def test_each_client_asks_for_gzip_and_deflate_only(monkeypatch):
+    monkeypatch.setattr(httpx._client, "ACCEPT_ENCODING", "gzip, deflate, br, zstd")
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["accept-encoding"])
+        return httpx.Response(200, content=EMPTY_RACES if "races" in request.url.path else b"[]")
+
+    async with OpenF1Client(transport=wrap_transport(handler)) as openf1:
+        await openf1.get_sessions("latest")
+    async with JolpicaClient(transport=wrap_transport(handler)) as jolpica_client:
+        await jolpica_client.get_races(2026)
+
+    assert seen == ["gzip, deflate", "gzip, deflate"]

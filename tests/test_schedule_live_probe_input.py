@@ -1,6 +1,7 @@
 """A bad session row from OpenF1 gives the scheduler a short error."""
 
 import dataclasses
+import gzip
 import json
 from datetime import datetime
 from pathlib import Path
@@ -93,3 +94,13 @@ def test_every_returned_session_survives_session_job():
 
     assert len(jobs) == 3
     assert all(isinstance(job.fire_at, datetime) and job.fire_at.tzinfo is not None for job in jobs)
+
+
+def test_a_session_list_with_two_gzip_layers_is_a_fetch_error():
+    body = gzip.compress(gzip.compress(b"[]"))
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, headers={"content-encoding": "gzip, gzip"}, content=body)
+    )
+
+    with pytest.raises(slp.FetchError, match=r"^cannot reach OpenF1: the answer has a content encoding"):
+        slp.fetch_sessions(2026, transport)

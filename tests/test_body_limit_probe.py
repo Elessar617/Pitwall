@@ -128,3 +128,27 @@ async def test_the_recording_transport_counts_decoded_bytes(tmp_path, monkeypatc
 
     assert len(raw) < 1000
     assert json.loads(json.dumps(ledger.records[0]["detail"])) == "the response body is over 1000 bytes"
+
+
+class ClosingStream(httpx.AsyncByteStream):
+    def __init__(self) -> None:
+        self.closed = 0
+
+    async def __aiter__(self):
+        yield gzip.compress(gzip.compress(b"[]"))
+
+    async def aclose(self) -> None:
+        self.closed += 1
+
+
+async def test_the_recording_transport_records_a_stacked_content_encoding_and_closes_the_answer(tmp_path):
+    stream = ClosingStream()
+    transport, ledger = recorder(
+        lambda request: httpx.Response(200, headers={"content-encoding": "gzip, gzip"}, stream=stream), tmp_path
+    )
+
+    with pytest.raises(httpx.DecodingError):
+        await get(transport)
+
+    assert ledger.records[0]["error"] == "DecodingError"
+    assert stream.closed >= 1

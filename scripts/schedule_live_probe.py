@@ -64,6 +64,7 @@ import live_probe_keychain
 from live_probe_checks import DENIED_STATUSES
 
 from pitwall import __version__
+from pitwall.http_cap import require_bounded_coding
 from pitwall.openf1 import BASE_URL, OpenF1Error, Session, parse_sessions
 from pitwall.openf1.live import LIVE_OVERRUN_GRACE_S
 
@@ -305,6 +306,7 @@ def _get_sessions_body(year: int, transport: httpx.BaseTransport | None) -> tupl
         ):
             if response.status_code != 200:
                 return response.status_code, b""
+            require_bounded_coding(response, response.request)
             # Bound: the loop stops at the first chunk that takes the body past MAX_BODY_BYTES.
             for chunk in response.iter_bytes():
                 size += len(chunk)
