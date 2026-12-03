@@ -138,6 +138,26 @@ def test_rows_that_are_not_objects_are_a_gap(tmp_path):
     assert not (tmp_path / "1285_11291" / "laps.json").exists()
 
 
+# 200000 levels is far past the recursion limit of CPython. The lone surrogate is the nearest
+# body that fetch_rows can receive: real_fetch maps bytes that are not UTF-8 to status 0.
+UNREADABLE_BODIES = {"deep": "[" * 200000, "lone_surrogate": "\udcff["}
+
+
+def client_answering(body: str) -> cap.RateLimitedClient:
+    """A real client over a fake fetch that answers every request with 200 and `body`."""
+    return cap.RateLimitedClient(lambda url, timeout: (200, {}, body), lambda seconds: None, lambda: 0.0)
+
+
+@pytest.mark.parametrize("body", list(UNREADABLE_BODIES.values()), ids=list(UNREADABLE_BODIES))
+def test_a_body_that_is_not_readable_json_is_a_gap_with_the_non_json_cause(tmp_path, body):
+    world = FakeWorld(lambda url, _i: reply(200, body=body) if "/laps?" in url else None)
+
+    assert cap.fetch_rows(client_answering(body), URL) == (None, "non-JSON body")
+    assert run(world, tmp_path) == cap.EXIT_INCOMPLETE
+    gaps = read_manifest(tmp_path)["gaps"]
+    assert gaps == [{"kind": "stream", "name": "laps", "cause": "non-JSON body"}]
+
+
 def test_a_driver_row_without_a_whole_number_is_skipped(tmp_path):
     rows = [{"driver_number": 1}, {"driver_number": "x"}, {"driver_number": None}, {"name": "no number"}]
     world = FakeWorld(lambda url, _i: ok(rows) if "/drivers?" in url else None)

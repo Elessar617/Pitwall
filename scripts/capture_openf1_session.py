@@ -177,7 +177,7 @@ def fetch_rows(client: RateLimitedClient, url: str) -> tuple[list[dict] | None, 
         return None, f"HTTP {status}"
     try:
         data = json.loads(body)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return None, "non-JSON body"
     if not isinstance(data, list):
         return None, "JSON is not a list"
