@@ -40,6 +40,8 @@ from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
 from typing import Any, Literal
 
+from pitwall.openf1.auth import PASSWORD_ENV, USERNAME_ENV
+
 Record = dict[str, Any]
 Verdict = Literal["pass", "fail", "not_observed"]
 
@@ -110,6 +112,7 @@ class Summary:
 _CLOCK = r"\d{2}:\d{2}:\d{2}"
 _RETRY = r"(?: · retrying \(\d+\))?"
 _VIEW = r"(?: · view: .+)?"
+_LOGIN_HINT = rf"(?: Check {USERNAME_ENV} and {PASSWORD_ENV}\.)?"
 # One row per status string in ship/live-validation-checklist.md. A status that
 # matches no row fails the vocabulary check, so a new app status must be added
 # to the checklist and to this table in the same change.
@@ -126,9 +129,7 @@ STATUS_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("refused", re.compile(r"Live unavailable — OpenF1 refused access \(HTTP (?:401|403)\)\. .+")),
     (
         "login_failed",
-        re.compile(
-            r"Live unavailable — OpenF1 login failed \(HTTP \d{3}\)\.(?: Check OPENF1_USERNAME and OPENF1_PASSWORD\.)?"
-        ),
+        re.compile(rf"Live unavailable — OpenF1 login failed \(HTTP \d{{3}}\)\.{_LOGIN_HINT}"),
     ),
     ("stopped_refused", re.compile(r"Live stopped — OpenF1 (?:refused access|login failed) \(HTTP \d{3}\)\.")),
 )

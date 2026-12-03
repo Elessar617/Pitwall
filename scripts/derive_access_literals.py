@@ -381,6 +381,17 @@ def derive_encoding() -> None:
     )
 
 
+def derive_login_pattern() -> None:
+    print("7f. login_failed pattern (pinned text with the names typed here vs classify_status)")
+    hint = " Check OPENF1_USERNAME and OPENF1_PASSWORD."
+    for label, text, state in (
+        ("with the hint", f"Live unavailable \u2014 OpenF1 login failed (HTTP 401).{hint}", "login_failed"),
+        ("without the hint", "Live unavailable \u2014 OpenF1 login failed (HTTP 500).", "login_failed"),
+        ("with half the hint", "Live unavailable \u2014 OpenF1 login failed (HTTP 401). Check OPENF1_USERNAME.", None),
+    ):
+        compare(f"login_failed {label}", state, classify_status(text))
+
+
 def derive_cycle2() -> None:
     print("7. cycle 2 literals")
     derive_lifetimes()
@@ -388,6 +399,7 @@ def derive_cycle2() -> None:
     derive_unexpected()
     derive_credentials_repr()
     derive_encoding()
+    derive_login_pattern()
 
 
 def main() -> int:
