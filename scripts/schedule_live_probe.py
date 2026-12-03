@@ -330,7 +330,7 @@ def fetch_sessions(year: int, transport: httpx.BaseTransport | None = None) -> l
         if isinstance(rows, list):
             rows = [row for row in rows if not (isinstance(row, dict) and row.get("is_cancelled"))]
         sessions = parse_sessions(rows)
-    except (ValueError, OpenF1Error) as exc:
+    except (ValueError, RecursionError, OpenF1Error) as exc:
         raise FetchError(f"OpenF1 sent an unusable session list: {exc}") from exc  # noqa: TRY003 - names the cause
     return sessions
 
