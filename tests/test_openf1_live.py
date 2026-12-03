@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import notifications, wrap_transport
+from conftest import no_wait, notifications, wrap_transport
 from textual.widgets import DataTable, Static
 
 from pitwall.app import PitwallApp
@@ -172,7 +172,7 @@ async def test_live_happy_path_stepped(injected_store, excerpt_dir):
         now=lambda: test_clock,
     )
     # Inject the transport seam
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     try:
         async with app.run_test(size=(120, 40)) as pilot:
@@ -291,7 +291,7 @@ async def test_live_connecting_gated(injected_store, excerpt_dir):
         replay_sleep=gate.sleep,
         now=lambda: test_clock,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     try:
         async with app.run_test(size=(80, 24)) as pilot:
@@ -331,7 +331,7 @@ async def test_live_discovery_error(injected_store):
         config=AppConfig(season=2026, live=True),
         store=store,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     async with app.run_test() as pilot:
         await app.workers.wait_for_complete()
@@ -360,7 +360,7 @@ async def test_live_no_session(injected_store):
         config=AppConfig(season=2026, live=True),
         store=store,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     async with app.run_test() as pilot:
         await app.workers.wait_for_complete()
@@ -388,7 +388,7 @@ async def test_live_ended_session(injected_store, excerpt_dir):
         store=store,
         now=lambda: test_clock,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     async with app.run_test() as pilot:
         await app.workers.wait_for_complete()
@@ -416,7 +416,7 @@ async def test_live_upcoming(injected_store, excerpt_dir):
         store=store,
         now=lambda: test_clock,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     async with app.run_test() as pilot:
         await app.workers.wait_for_complete()
@@ -465,7 +465,7 @@ async def test_live_waiting_no_data(injected_store, excerpt_dir):
         replay_sleep=gate.sleep,
         now=lambda: test_clock,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     try:
         async with app.run_test() as pilot:
@@ -526,7 +526,7 @@ async def test_live_location_lag(injected_store, excerpt_dir):
         replay_sleep=gate.sleep,
         now=lambda: test_clock,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     try:
         async with app.run_test() as pilot:
@@ -586,7 +586,7 @@ async def test_live_retrying(injected_store, excerpt_dir):
         replay_sleep=gate.sleep,
         now=lambda: test_clock,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     try:
         async with app.run_test() as pilot:
@@ -642,7 +642,7 @@ async def test_live_ended_loop(injected_store, excerpt_dir):
         replay_sleep=gate.sleep,
         now=clock_step,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     try:
         async with app.run_test() as pilot:
@@ -698,7 +698,7 @@ async def test_live_chassis_isolation(injected_store, excerpt_dir):
         replay_sleep=gate.sleep,
         now=clock_step,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     try:
         async with app.run_test() as pilot:
@@ -776,7 +776,7 @@ async def test_live_wander_away_cancels(injected_store, excerpt_dir, monkeypatch
         replay_sleep=gate.sleep,
         now=lambda: test_clock,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     try:
         async with app.run_test(size=(80, 24)) as pilot:
@@ -922,7 +922,7 @@ async def test_live_lap_cursor_edge_backfill():  # noqa: C901 - scenario-handler
     transport = wrap_transport(transport_handler)
     clock_time = datetime(2026, 5, 24, 20, 35, 0, tzinfo=UTC)
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         source = LiveSource(
             client,
             session,
@@ -1037,7 +1037,7 @@ async def test_live_backfill_benchmark():  # noqa: C901 - scenario-handler bread
 
     clock_time = datetime(2026, 5, 24, 20, 35, 0, tzinfo=UTC)
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         source = LiveSource(
             client,
             session,
@@ -1187,7 +1187,7 @@ async def test_live_view_colours(injected_store, excerpt_dir):  # noqa: C901
         replay_sleep=gate.sleep,
         now=lambda: test_clock,
     )
-    app.openf1_transport = transport
+    app.openf1_transport, app.openf1_sleep = transport, no_wait
 
     try:
         async with app.run_test(size=(80, 24)) as pilot:

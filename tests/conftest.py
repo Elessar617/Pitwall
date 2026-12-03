@@ -142,3 +142,8 @@ def notifications(app):
     site to change.
     """
     return list(app._notifications)
+
+
+async def no_wait(seconds: float) -> None:
+    """An `openf1_sleep` that returns at once, so request pacing never waits on real time."""
+    return None

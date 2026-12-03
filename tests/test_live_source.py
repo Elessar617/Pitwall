@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import wrap_transport
+from conftest import no_wait, wrap_transport
 
 from pitwall.openf1.client import OpenF1Client
 
@@ -120,7 +120,7 @@ async def test_backfill_tick(excerpt_dir: Path) -> None:
 
     sleep_gate = MockSleepGate()
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
         source = LiveSource(
             client,
@@ -207,7 +207,7 @@ async def test_steady_state_cursors(excerpt_dir: Path) -> None:
     clock = lambda: clock_time
     sleep_gate = MockSleepGate()
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
         source = LiveSource(
             client,
@@ -349,7 +349,7 @@ async def test_deduplication_and_lap_policy() -> None:
     clock = lambda: clock_time
     sleep_gate = MockSleepGate()
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
         source = LiveSource(
             client,
@@ -410,7 +410,7 @@ async def test_stints_refresh(excerpt_dir: Path) -> None:
     clock = lambda: clock_time
     sleep_gate = MockSleepGate()
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
         source = LiveSource(
             client,
@@ -463,7 +463,7 @@ async def test_degradation_containment_and_cadence() -> None:
     clock = lambda: clock_time
     sleep_gate = MockSleepGate()
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
         source = LiveSource(
             client,
@@ -526,7 +526,7 @@ async def test_termination_and_small_loop_bound() -> None:
         clock_time += timedelta(seconds=15)
         return clock_time
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
         source = LiveSource(
             client,
@@ -550,7 +550,7 @@ async def test_termination_and_small_loop_bound() -> None:
     # Set clock to be static so it doesn't step beyond overrun window
     static_clock = lambda: datetime(2026, 5, 24, 21, 59, 45, tzinfo=UTC)
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
         source = LiveSource(
             client,
@@ -578,7 +578,7 @@ async def test_location_accumulation_and_outline_readiness(excerpt_dir: Path) ->
     clock = lambda: clock_time
     sleep_gate = MockSleepGate()
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
         source = LiveSource(
             client,
@@ -633,7 +633,7 @@ async def test_location_out_of_order_tolerance() -> None:
     clock = lambda: clock_time
     sleep_gate = MockSleepGate()
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
         source = LiveSource(
             client,
@@ -683,7 +683,7 @@ async def test_location_buffer_cap_readiness() -> None:
     clock = lambda: clock_time
     sleep_gate = MockSleepGate()
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         session = get_mock_session()
 
         # Test Case A: location_buffer_cap=10 readiness on count alone
@@ -709,7 +709,7 @@ async def test_location_buffer_cap_readiness() -> None:
         assert source_cap.outline_ready is True
         assert len(source_cap.take_outline_points()) == 10
 
-    async with OpenF1Client(transport=transport) as client:
+    async with OpenF1Client(transport=transport, sleep=no_wait) as client:
         # Test Case B: Not ready when both span and count thresholds are not met
         source_not_ready = LiveSource(
             client,
@@ -770,7 +770,7 @@ async def test_malformed_record_contained_per_stream(make_session_transport_fact
     async def fast_sleep(s: float) -> None:
         sleeps.append(s)
 
-    async with OpenF1Client(transport=wrap_transport(handler)) as client:
+    async with OpenF1Client(transport=wrap_transport(handler), sleep=no_wait) as client:
         source = LiveSource(client, session, sleep=fast_sleep, clock=lambda: clock_time)
         iterator = source.ticks().__aiter__()
         tick = await iterator.__anext__()
@@ -824,7 +824,7 @@ async def test_location_buffer_stops_after_outline_taken(db_conn, make_gated_tra
     async def fast_sleep(s: float) -> None:
         pass
 
-    async with OpenF1Client(transport=wrap_transport(handler)) as client:
+    async with OpenF1Client(transport=wrap_transport(handler), sleep=no_wait) as client:
         source = LiveSource(client, session, sleep=fast_sleep, clock=lambda: clock_now, location_buffer_cap=1200)
         iterator = source.ticks().__aiter__()
         await iterator.__anext__()

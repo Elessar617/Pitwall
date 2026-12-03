@@ -431,7 +431,7 @@ async def test_chassis_isolation_and_quit(injected, excerpt_dir):
             await pilot.press("l")
             await pilot.pause()
             assert app.screen is live_screen
-            assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
+            assert str(status_widget.content) == "Loading replay…"
 
             # Subtitle still season 2026 · data as of 14:30 UTC
             assert app.sub_title == "season 2026 · data as of 14:30 UTC"
@@ -1292,8 +1292,8 @@ async def test_view_cycling_ux(injected, excerpt_dir):
             await pilot.press("l")
             await pilot.pause()
             assert app.screen.__class__.__name__ == "LiveTimingScreen"
-            assert str(status_widget.content) == "Replay finished · 20:32:30 UTC · view: lead fight"
-            assert table_widget.row_count == 5
+            assert str(status_widget.content) == "Loading replay…"
+            assert table_widget.row_count == 0
 
             # (d) Chassis isolation checks
             assert app.sub_title == "season 2026 · data as of 14:30 UTC"

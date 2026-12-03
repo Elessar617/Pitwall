@@ -1,6 +1,5 @@
 # ruff: noqa: RUF001, RUF002
 import asyncio
-import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, ClassVar
@@ -27,7 +26,9 @@ from pitwall.openf1 import (
     load_session,
     merge_events,
 )
+from pitwall.openf1.errors import OpenF1AccessDeniedError, OpenF1LoginError
 from pitwall.openf1.live import session_window
+from pitwall.screens import live_status
 from pitwall.screens.base import PitwallScreen
 from pitwall.screens.live_views import (
     VIEWS,
@@ -56,6 +57,8 @@ from pitwall.screens.track_map import (
 )
 
 MAP_MIN_SPLIT_WIDTH = 100
+# The recorded replay carries no circuit field, so its caption uses this one name.
+REPLAY_CIRCUIT_LABEL = "Montreal"
 
 
 def format_speed(speed: float) -> str:
@@ -135,9 +138,14 @@ class LiveTimingScreen(PitwallScreen):
     }
     """
 
+    # Circuit name for the map caption. A live run replaces it with the name of its session (or None).
+    _circuit_label: str | None = REPLAY_CIRCUIT_LABEL
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.view_index = 0
+        # True from the start of a worker until the user leaves the screen.
+        self._worker_started = False
 
     def compose_body(self) -> ComposeResult:
         if self.app.config.live:
@@ -160,16 +168,40 @@ class LiveTimingScreen(PitwallScreen):
             yield map_widget
 
     def on_mount(self) -> None:
+        self._start_worker()
+
+    def on_screen_resume(self) -> None:
+        # Textual posts ScreenResume at the first show too. The flag keeps that to one start,
+        # even when the first worker has already ended by itself.
+        if self._worker_started or not (self.app.config.live or self.app.config.replay_dir):
+            return
+        self._reset_for_restart()
+        self._start_worker()
+
+    def _start_worker(self) -> None:
+        self._worker_started = True
         if self.app.config.live:
             self._live_worker()
         elif self.app.config.replay_dir:
             self._replay_worker()
+
+    def _reset_for_restart(self) -> None:
+        """Return the screen to its loading state before a new worker starts after a return."""
+        status = self.query_one("#live-status", Static)
+        table = self.query_one("#live-table", DataTable)
+        map_widget = self.query_one("#live-map", Static)
+        status.update("Connecting to live session…" if self.app.config.live else "Loading replay…")
+        table.display = False
+        map_widget.display = False
+        map_widget.border_title = ""
+        map_widget.border_subtitle = ""
 
     def on_screen_suspend(self) -> None:
         # NASA style comment:
         # Concurrency: Cancels all background live polling and replay workers
         # when the user switches away from the LiveTimingScreen.
         self.workers.cancel_group(self, "live-replay")
+        self._worker_started = False
 
     def on_unmount(self) -> None:
         # NASA style comment:
@@ -289,13 +321,11 @@ class LiveTimingScreen(PitwallScreen):
             title, subtitle = "", ""
             if map_widget.display:
                 title = "Track"
-                # NASA style comment:
-                # Invariant: caption playhead is extracted from the data-bearing status
-                # to prevent clock drift/desynchronization between the status and the map.
-                if hasattr(self, "_status_base"):
-                    time_match = re.search(r"\b\d{2}:\d{2}:\d{2}\b", self._status_base)
-                    if time_match:
-                        subtitle = f"Montreal · {time_match.group(0)} UTC"
+                # Invariant: the time comes from the data-bearing status, so status and map never drift apart.
+                # Text keeps a label from the network from being read as markup.
+                subtitle = rich.text.Text(
+                    live_status.map_caption(getattr(self, "_status_base", ""), self._circuit_label)
+                )
             map_widget.border_title = title
             map_widget.border_subtitle = subtitle
 
@@ -399,6 +429,7 @@ class LiveTimingScreen(PitwallScreen):
         status.update(rich.text.Text(f"Live: {session.session_name} — waiting for data…"))
         state = fold_events([])
         self._has_map = False
+        self._circuit_label = session.circuit_label
 
         # NASA style comment:
         # Concurrency: The loop runs asynchronously awaiting the next polled tick from LiveSource.
@@ -443,9 +474,15 @@ class LiveTimingScreen(PitwallScreen):
             # Ownership: Closes the OpenF1Client's underlying HTTP client session on exit.
             await client.close()
 
-        formatted_end = (source.data_head or session.date_start).strftime("%H:%M:%S")
-        self._status_base = f"Live ended · data to {formatted_end} UTC"
+        self._status_base = self._end_status(source, session)
         status.update(self._get_status_text(self._status_base))
+
+    def _end_status(self, source: LiveSource, session: Session) -> str:
+        """Status after the loop ends: a stop after a refusal, or the normal end of the session."""
+        if source.refusal is not None:
+            return live_status.stopped_status(source.refusal)
+        formatted_end = (source.data_head or session.date_start).strftime("%H:%M:%S")
+        return f"Live ended · data to {formatted_end} UTC"
 
     @work(exclusive=True, group="live-replay")
     async def _live_worker(self) -> None:
@@ -454,7 +491,12 @@ class LiveTimingScreen(PitwallScreen):
         map_widget = self.query_one("#live-map", Static)
         status.update("Connecting to live session…")
         try:
-            async with OpenF1Client(transport=self.app.openf1_transport) as client:
+            async with OpenF1Client(
+                transport=self.app.openf1_transport,
+                sleep=self.app.openf1_sleep,
+                credentials=self.app.openf1_credentials,
+                pacer=self.app.openf1_pacer,
+            ) as client:
                 sessions = await client.get_sessions("latest")
                 if not sessions:
                     self._show_unavailable("Live unavailable — no session found.", status, table, map_widget)
@@ -467,5 +509,8 @@ class LiveTimingScreen(PitwallScreen):
                     return
 
                 await self._run_live_loop(client, session, status, table, map_widget)
+        except (OpenF1LoginError, OpenF1AccessDeniedError) as exc:
+            text = live_status.discovery_status(exc, has_credentials=self.app.openf1_credentials is not None)
+            self._show_unavailable(text, status, table, map_widget, exc)
         except OpenF1Error as exc:
             self._show_unavailable("Live unavailable — could not reach OpenF1.", status, table, map_widget, exc)
