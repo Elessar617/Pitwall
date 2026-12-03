@@ -37,7 +37,7 @@ keys:
 
 
 # A path cannot hold a NUL character. The help text marks each space of the cache path with it, so the wrap keeps the path whole.
-PATH_SPACE_MARK = "\0"
+_PATH_SPACE_MARK = "\0"
 
 
 class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
@@ -45,7 +45,7 @@ class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
 
     def _split_lines(self, text: str, width: int) -> list[str]:
         lines = textwrap.wrap(" ".join(text.split()), width, break_long_words=False, break_on_hyphens=False)
-        return [line.replace(PATH_SPACE_MARK, " ") for line in lines]
+        return [line.replace(_PATH_SPACE_MARK, " ") for line in lines]
 
 
 def _add_mode_options(parser: argparse.ArgumentParser) -> None:
@@ -87,7 +87,7 @@ def _expand_home_mark(path: str) -> str:
 
 def _add_cache_option(parser: argparse.ArgumentParser) -> None:
     # argparse expands each percent sign in help text, so a percent sign in the path is doubled.
-    shown_path = default_db_path().replace("%", "%%").replace(" ", PATH_SPACE_MARK)
+    shown_path = _one_line(default_db_path()).replace("%", "%%").replace(" ", _PATH_SPACE_MARK)
     parser.add_argument(
         "--db-path",
         metavar="PATH",
@@ -183,7 +183,7 @@ def _cache_path(args: argparse.Namespace) -> str:
 
 
 def _one_line(text: str) -> str:
-    """Show a part of the error line as it is, or in repr form when it holds a character that is not printable.
+    """Show a part of the start error line or of the help as it is, or in repr form when it holds a character that is not printable.
 
     Invariant: the error line stays one line, and no control character reaches the terminal.
     """

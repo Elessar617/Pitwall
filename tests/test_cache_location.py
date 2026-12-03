@@ -137,6 +137,24 @@ def test_help_at_80_columns_holds_the_default_cache_path_in_one_piece(monkeypatc
     assert any(path in line for line in lines)
 
 
+UNPRINTABLE = {"tab": "\t", "no_break_space": "\u00a0", "escape": "\x1b", "line_break": "\n"}
+
+
+@pytest.mark.parametrize("char", list(UNPRINTABLE.values()), ids=list(UNPRINTABLE))
+def test_help_escapes_a_default_cache_path_that_is_not_printable(monkeypatch, capsys, char):
+    folder = f"/home/someone/.cache/a-long-folder{char}name-for-the-user-cache/pitwall"
+    monkeypatch.setattr("pitwall.cache.db.user_cache_dir", lambda *args, **kwargs: folder)
+    path = default_db_path()
+    assert not path.isprintable()
+
+    with pytest.raises(SystemExit):
+        parse_args(["--help"])
+
+    out = capsys.readouterr().out
+    assert any(repr(path) in line for line in out.split("\n"))
+    assert all(line.isprintable() for line in out.split("\n"))
+
+
 @pytest.mark.parametrize(
     ("argv", "name"),
     [(["--db-path=~/x.db"], "x.db"), (["--db-path", "~/x.db"], "x.db"), (["--db-path", "~"], "")],
