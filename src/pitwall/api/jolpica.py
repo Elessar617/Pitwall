@@ -89,8 +89,8 @@ class JolpicaClient:
             try:
                 async with self._client.stream("GET", url, params=params) as raw:
                     response, too_large = await read_capped(raw, MAX_BODY_BYTES, raw.request)
-            except httpx.TransportError as e:
-                # Failure Mode: httpx.TransportError -> JolpicaNetworkError with raise-from chaining.
+            except httpx.RequestError as e:
+                # Failure Mode: httpx.RequestError (a transport fault or a body that cannot be decoded) -> JolpicaNetworkError with raise-from chaining.
                 raise JolpicaNetworkError(e) from e
 
             # An answer over the limit wins over its status. The error holds the limit and no part of the body.
@@ -129,7 +129,7 @@ class JolpicaClient:
             mr_data = payload["MRData"]
             total_str = mr_data["total"]
             total = int(total_str)
-        except (KeyError, ValueError, TypeError) as e:
+        except (KeyError, ValueError, TypeError, OverflowError) as e:
             # Failure Mode: Malformed or missing total in the envelope raises DataParseError.
             raise DataParseError.malformed_total(e) from e
 
