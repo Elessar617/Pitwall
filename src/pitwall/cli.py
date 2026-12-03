@@ -70,12 +70,23 @@ def _add_mode_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _expand_home_mark(path: str) -> str:
+    """Expand a leading ~ or ~/ and keep each other path byte for byte.
+
+    A shell does not expand the mark in --db-path=~/x.db, so the program does it.
+    """
+    if path == "~" or path.startswith("~/"):
+        return os.path.expanduser(path)
+    return path
+
+
 def _add_cache_option(parser: argparse.ArgumentParser) -> None:
     # argparse expands each percent sign in help text, so a percent sign in the path is doubled.
     shown_path = default_db_path().replace("%", "%%")
     parser.add_argument(
         "--db-path",
         metavar="PATH",
+        type=_expand_home_mark,
         default=None,
         help=f"Cache database file (default: {shown_path}).",
     )

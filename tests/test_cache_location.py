@@ -135,3 +135,19 @@ def test_help_at_80_columns_holds_the_default_cache_path_in_one_piece(monkeypatc
 
     lines = capsys.readouterr().out.splitlines()
     assert any(path in line for line in lines)
+
+
+@pytest.mark.parametrize("argv", [["--db-path=~/x.db"], ["--db-path", "~/x.db"]], ids=["equals", "separate"])
+def test_db_path_expands_a_leading_home_mark(tmp_path, monkeypatch, argv):
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    args = parse_args(argv)
+
+    assert args.db_path == str(tmp_path / "x.db")
+
+
+@pytest.mark.parametrize("path", ["a/b.db", "/home/someone/x.db", "a/~/b.db", "x~.db", "~x.db"])
+def test_db_path_keeps_each_path_that_does_not_start_with_a_home_mark(tmp_path, monkeypatch, path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    assert parse_args(["--db-path", path]).db_path == path
