@@ -11,6 +11,7 @@ import schedule_live_probe as slp
 from test_schedule_live_probe import (
     FP1,
     FP1_LABEL,
+    NO_LOGIN_NOTE,
     RACE_LABEL,
     RUN_JOB,
     FakeLaunchctl,
@@ -41,9 +42,10 @@ def test_run_job_keeps_the_probe_exit_code_when_the_cleanup_fails(
 
     err = capsys.readouterr().err.splitlines()
     assert code == probe_code
-    assert len(err) == 1
-    assert FP1_LABEL in err[0]
-    assert "launchctl bootout" in err[0]
+    # The fake Mac holds no login, so the note about that comes first. The cleanup adds one line.
+    assert err[:-1] == [NO_LOGIN_NOTE]
+    assert FP1_LABEL in err[-1]
+    assert "launchctl bootout" in err[-1]
 
 
 def test_run_job_keeps_the_probe_exit_code_when_the_cleanup_cannot_delete_the_file(
@@ -59,9 +61,10 @@ def test_run_job_keeps_the_probe_exit_code_when_the_cleanup_cannot_delete_the_fi
 
     err = capsys.readouterr().err.splitlines()
     assert code == 4
-    assert len(err) == 1
-    assert FP1_LABEL in err[0]
-    assert "denied" in err[0]
+    # The fake Mac holds no login, so the note about that comes first. The cleanup adds one line.
+    assert err[:-1] == [NO_LOGIN_NOTE]
+    assert FP1_LABEL in err[-1]
+    assert "denied" in err[-1]
 
 
 def test_run_job_keeps_the_crash_of_the_probe_when_the_cleanup_fails_too(

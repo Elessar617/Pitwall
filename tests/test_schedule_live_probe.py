@@ -3,7 +3,7 @@
 import json
 import plistlib
 import subprocess
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,6 +22,10 @@ PREFIX = "dev.pitwall.live-probe"
 FP1_LABEL = f"{PREFIX}.11429"
 RACE_LABEL = f"{PREFIX}.11436"
 RUN_JOB = ("run-job", FP1_LABEL, "--not-after=2026-12-04T11:30:00+00:00", "--", "--run-now", "--tier=free")
+# What `run-job` writes to stderr on a Mac with no OpenF1 login. A World has no login unless a test gives it one.
+NO_LOGIN_NOTE = (
+    "schedule_live_probe: the environment and the Keychain hold no OpenF1 login. The probe runs without a login."
+)
 
 
 def session(key: int, name: str, start: datetime, hours: float = 1.0, meeting: int = 1302) -> Session:
@@ -108,6 +112,7 @@ class World:
         self.fetch_error: Exception | None = None
         self.fetched: list[int] = []
         self.probe_calls: list[list[str]] = []
+        self.probe_environs: list[dict[str, str]] = []
         self.probe_result: int | Exception = 0
         self.awake: list[str] = []
         self.naps: list[float] = []
@@ -135,8 +140,9 @@ class World:
             raise self.fetch_error
         return self.sessions.get(year, [])
 
-    def _probe(self, argv: Sequence[str]) -> int:
+    def _probe(self, argv: Sequence[str], *, environ: Mapping[str, str]) -> int:
         self.probe_calls.append(list(argv))
+        self.probe_environs.append(dict(environ))
         self.awake.append("probe")
         if isinstance(self.probe_result, Exception):
             raise self.probe_result

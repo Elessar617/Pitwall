@@ -17,6 +17,12 @@ and then removes its own job. launchd repeats a calendar job each year, so
 each job also carries an expiry. After the expiry the job removes itself and
 does not run the probe.
 
+`run-job` reads the OpenF1 login from the macOS Keychain and gives it to the
+probe in a mapping (see live_probe_keychain.py). The environment of the job
+never holds the login, so no child process gets it. A job that finds no login
+runs the probe without a login, and one line on stderr says so.
+check_openf1_login.py checks the stored login.
+
 launchd reads the start time as local wall-clock time. After a time-zone
 change, run `install` again.
 
@@ -44,16 +50,17 @@ import sys
 import tempfile
 import time
 import traceback
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from xml.parsers.expat import ExpatError
 
 import httpx
 import live_probe
+import live_probe_keychain
 from live_probe_checks import DENIED_STATUSES
 
 from pitwall import __version__
@@ -153,6 +160,12 @@ class Job:
     probe_args: tuple[str, ...]
 
 
+class ProbeMain(Protocol):
+    """The entry of the probe: its arguments, and the variables it reads its login from."""
+
+    def __call__(self, argv: Sequence[str], *, environ: Mapping[str, str]) -> int: ...
+
+
 @dataclass(frozen=True)
 class Env:
     """Each outside thing the scheduler touches, so a test can replace it."""
@@ -161,10 +174,13 @@ class Env:
     clock: Callable[[], datetime]
     launchctl: Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
     fetch: Callable[[int], list[Session]]
-    probe_main: Callable[[Sequence[str]], int]
+    probe_main: ProbeMain
     keep_awake: Callable[[], AbstractContextManager[None]]
     sleep: Callable[[float], None]
     tz: tzinfo | None = None
+    # The two defaults are for a test: a Keychain with no login, and no variables. real_env() gives the real ones.
+    read_login: live_probe_keychain.ReadLogin = dict
+    environ: Mapping[str, str] = field(default_factory=dict)
 
 
 def _ceil_minute(moment: datetime) -> datetime:
@@ -594,6 +610,33 @@ def cmd_uninstall(env: Env, args: argparse.Namespace) -> int:
     return EXIT_LAUNCHD if failed else EXIT_DONE
 
 
+def _probe_variables(env: Env) -> Mapping[str, str]:
+    """The variables for the probe: those of this process, plus the stored OpenF1 login.
+
+    The login goes to the probe in a mapping. The environment of this process
+    never holds it, so no child process (caffeinate, launchctl, git) gets it.
+
+    The probe result is worth more than the login, so a run without a login
+    goes on. One line on stderr gives the cause, because OpenF1 can refuse the run.
+    """
+    try:
+        variables = live_probe_keychain.probe_environ(env.environ, env.read_login)
+    except live_probe_keychain.KeychainError as exc:
+        print(
+            f"schedule_live_probe: cannot read the OpenF1 login from the Keychain: {exc}. "
+            "The probe runs without a login.",
+            file=sys.stderr,
+        )
+        return env.environ
+    if not live_probe_keychain.holds_login_value(variables):
+        print(
+            "schedule_live_probe: the environment and the Keychain hold no OpenF1 login. "
+            "The probe runs without a login.",
+            file=sys.stderr,
+        )
+    return variables
+
+
 def cmd_run_job(env: Env, args: argparse.Namespace) -> int:
     """What launchd starts: run the probe unless the job expired, then remove the job."""
     try:
@@ -602,7 +645,7 @@ def cmd_run_job(env: Env, args: argparse.Namespace) -> int:
             print(f"schedule_live_probe: {args.label} expired at {expiry}; the probe did not run", file=sys.stderr)
             return EXIT_NOTHING
         with env.keep_awake():
-            return env.probe_main(args.probe_args)
+            return env.probe_main(args.probe_args, environ=_probe_variables(env))
     finally:
         # Under launchd the bootout inside remove_job stops this process, so
         # the probe's report line must reach the log file first.
@@ -689,6 +732,8 @@ def real_env() -> Env:
         probe_main=live_probe.main,
         keep_awake=caffeinate,
         sleep=time.sleep,
+        read_login=live_probe_keychain.stored_login,
+        environ=os.environ,
     )
 
 
