@@ -19,7 +19,7 @@ USER = "user@example.test"
 STORED = "pw-SECRET-1"
 EMPTY = ""
 CANARY = "CANARY-9f3"
-ATTRIBUTES = b'keychain: "/Users/someone/Library/Keychains/login.keychain-db"\nclass: "genp"\n'
+ATTRIBUTES = b'keychain: "/home/someone/Library/Keychains/login.keychain-db"\nclass: "genp"\n'
 
 
 def security_form(value: str) -> bytes:
@@ -398,7 +398,7 @@ def test_stored_login_passes_a_failed_read_to_the_caller() -> None:
 # --- the variables for the probe ----------------------------------------------------------------
 
 LOGIN = {"OPENF1_USERNAME": USER, "OPENF1_PASSWORD": STORED}
-SHELL = {"HOME": "/Users/someone"}
+SHELL = {"HOME": "/home/someone"}
 
 
 def stored() -> dict[str, str]:

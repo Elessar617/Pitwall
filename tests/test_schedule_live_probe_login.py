@@ -14,7 +14,7 @@ import schedule_live_probe as slp
 from test_schedule_live_probe import FP1_LABEL, NO_LOGIN_NOTE, NOW, RUN_JOB, FakeLaunchctl, World
 
 LOGIN = {"OPENF1_USERNAME": "user@example.test", "OPENF1_PASSWORD": "pw-SECRET-1"}
-SHELL = {"HOME": "/Users/someone", "PATH": "/usr/bin:/bin"}
+SHELL = {"HOME": "/home/someone", "PATH": "/usr/bin:/bin"}
 
 
 class LoginWorld(World):
