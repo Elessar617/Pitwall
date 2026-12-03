@@ -51,11 +51,11 @@ from live_probe_checks import (
     Summary,
     analyze,
     classify_status,
-    render_markdown,
 )
 from live_probe_ledger import DETAIL_LIMIT as DETAIL_LIMIT
 from live_probe_ledger import MAX_RECORDS as MAX_RECORDS
 from live_probe_ledger import Ledger, Outage, RecordingTransport, clean_text, read_ledger
+from live_probe_report import render_markdown
 from textual.app import ScreenStackError
 from textual.css.query import NoMatches
 from textual.widgets import DataTable, Static

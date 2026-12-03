@@ -3,7 +3,8 @@
 from datetime import datetime, timedelta
 from typing import Any
 
-from live_probe_checks import FREE_LIMITS, analyze, render_markdown
+from live_probe_checks import FREE_LIMITS, analyze
+from live_probe_report import render_markdown
 from test_live_probe_checks import (
     BUILD,
     SESSION_END,

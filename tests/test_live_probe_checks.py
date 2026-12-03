@@ -23,9 +23,9 @@ from live_probe_checks import (
     classify_status,
     data_head,
     max_in_window,
-    render_markdown,
     retry_count,
 )
+from live_probe_report import render_markdown
 
 T0 = datetime(2026, 12, 4, 9, 30, tzinfo=UTC)
 SESSION_END = T0 + timedelta(hours=1)
