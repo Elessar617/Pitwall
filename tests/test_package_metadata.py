@@ -1,0 +1,78 @@
+"""The distribution is pitwall-f1 0.4.0 with two commands and complete metadata."""
+
+import tomllib
+from pathlib import Path
+
+import pytest
+
+import pitwall
+from pitwall.cli import main
+
+ROOT = Path(__file__).resolve().parents[1]
+PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+PROJECT = PYPROJECT["project"]
+VERSION = "0.4.0"
+CLASSIFIERS = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Games/Entertainment",
+    "Topic :: Terminals",
+]
+URLS = {
+    "Homepage": "https://elessar617.github.io/Pitwall/",
+    "Repository": "https://github.com/Elessar617/Pitwall",
+    "Issues": "https://github.com/Elessar617/Pitwall/issues",
+    "Changelog": "https://github.com/Elessar617/Pitwall/tree/main/ship/changelog",
+}
+KEYWORDS = ["f1", "formula1", "tui", "textual", "live-timing"]
+
+
+def test_distribution_name_is_pitwall_f1():
+    assert PROJECT["name"] == "pitwall-f1"
+
+
+def test_two_commands_run_the_same_function():
+    assert PROJECT["scripts"] == {"pitwall": "pitwall.cli:main", "pitwall-f1": "pitwall.cli:main"}
+
+
+def test_version_is_0_4_0_in_both_places():
+    assert PROJECT["version"] == VERSION
+    assert pitwall.__version__ == VERSION
+
+
+def test_version_command_prints_pitwall_0_4_0(capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--version"])
+
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out == f"pitwall {VERSION}\n"
+
+
+def test_metadata_has_readme_license_keywords_classifiers_and_urls():
+    assert PROJECT["readme"] == "README.md"
+    assert PROJECT["license"] == "MIT"
+    assert PROJECT["license-files"] == ["LICENSE"]
+    assert PROJECT["keywords"] == KEYWORDS
+    assert PROJECT["classifiers"] == CLASSIFIERS
+    assert PROJECT["urls"] == URLS
+
+
+def test_authors_hold_the_name_and_no_email():
+    assert PROJECT["authors"] == [{"name": "Pitwall contributors"}]
+
+
+def test_platformdirs_is_a_dependency():
+    assert "platformdirs>=4.10" in PROJECT["dependencies"]
+
+
+def test_no_license_classifier():
+    assert [name for name in PROJECT["classifiers"] if name.startswith("License ::")] == []
+
+
+def test_sdist_include_list_holds_no_scaffold_path():
+    sdist = PYPROJECT["tool"]["hatch"]["build"]["targets"]["sdist"]
+
+    assert sdist["include"] == ["/src", "/README.md", "/LICENSE", "/pyproject.toml"]
