@@ -315,7 +315,7 @@ async def test_run_error_detail_has_no_control_character_or_home_path_and_stays_
 
 
 def test_main_returns_the_internal_error_code_and_prints_the_traceback_for_a_crash(monkeypatch, capsys):
-    async def crash(args):
+    async def crash(args, credentials=None):
         raise RuntimeError("the probe broke")  # noqa: TRY003 - the error under test
 
     monkeypatch.setattr(live_probe, "_run", crash)
