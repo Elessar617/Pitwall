@@ -137,3 +137,26 @@ def test_a_pagination_total_of_300_digits_is_cut_in_the_text() -> None:
     text = str(DataParseError.pagination_overflow(10**300, 5))
 
     assert text == "Pagination overflow: MRData total (" + ("1" + "0" * 300)[:197] + "...) exceeds returned records (5)"
+
+
+NOT_TEXT_DOBS: dict[str, Any] = {
+    "int": 19900101,
+    "float": 1.5,
+    "bool": True,
+    "short_list": [1, 2],
+    "long_list": list(range(300)),
+    "deep_list": deep_list(),
+    "dict": {"a": 1},
+}
+
+
+@pytest.mark.parametrize("dob", list(NOT_TEXT_DOBS), ids=list(NOT_TEXT_DOBS))
+def test_a_date_of_birth_that_is_not_text_is_a_short_data_parse_error(dob: str) -> None:
+    driver = {"driverId": "x", "givenName": "A", "familyName": "B", "dateOfBirth": NOT_TEXT_DOBS[dob]}
+    payload = {"MRData": {"DriverTable": {"Drivers": [driver]}}}
+
+    with pytest.raises(DataParseError) as raised:
+        parse_drivers(payload)
+
+    assert str(raised.value).startswith("Malformed dateOfBirth: '")
+    assert len(str(raised.value)) <= MAX_TEXT

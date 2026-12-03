@@ -76,8 +76,8 @@ class DataParseError(JolpicaError):
         return cls(f"Expected dict for session block '{key}', got {got_type}")
 
     @classmethod
-    def malformed_dob(cls, dob_str: str) -> "DataParseError":
-        return cls(f"Malformed dateOfBirth: '{_clip_value(dob_str)}'")
+    def malformed_dob(cls, value: Any) -> "DataParseError":
+        return cls(f"Malformed dateOfBirth: '{_clip_value(str(value))}'")
 
     @classmethod
     def malformed_coercion(cls, type_name: str, field: str, val: Any) -> "DataParseError":
