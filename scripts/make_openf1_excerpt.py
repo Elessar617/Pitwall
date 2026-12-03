@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 DEFAULT_SOURCE = Path("data/fixtures/1285_11291")
-DEFAULT_DEST = Path("tests/fixtures/openf1/1285_11291_excerpt")
+DEFAULT_DEST = Path("src/pitwall/demo_data/1285_11291_excerpt")
 
 EXIT_OK = 0
 EXIT_SOURCE = 3

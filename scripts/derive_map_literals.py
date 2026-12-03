@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXCERPT_DIR = REPO_ROOT / "tests/fixtures/openf1/1285_11291_excerpt"
+EXCERPT_DIR = REPO_ROOT / "src/pitwall/demo_data/1285_11291_excerpt"
 
 # Invariant: Pinned SPEC AC-5/AC-6 expected outline grid.
 EXPECTED_OUTLINE = (

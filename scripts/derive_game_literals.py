@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXCERPT_DIR = REPO_ROOT / "tests/fixtures/openf1/1285_11291_excerpt"
+EXCERPT_DIR = REPO_ROOT / "src/pitwall/demo_data/1285_11291_excerpt"
 
 # D3 constants (mirrors of the spec, used by the derivation).
 COMPOUND_MATCH = 10

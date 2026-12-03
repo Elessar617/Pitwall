@@ -9,6 +9,7 @@ import pytest
 from pitwall.api.jolpica import JolpicaClient
 from pitwall.cache.db import connect, init_schema
 from pitwall.cache.store import SeasonStore
+from pitwall.demo import demo_dir
 
 
 @pytest.fixture
@@ -39,7 +40,7 @@ def db_conn(tmp_path):
 
 SEASON = 2026
 FIXED_NOW = datetime.datetime(2026, 6, 9, 14, 30, tzinfo=datetime.UTC)
-EXCERPT_DIR = Path(__file__).parent / "fixtures" / "openf1" / "1285_11291_excerpt"
+EXCERPT_DIR = demo_dir()
 
 
 @pytest.fixture

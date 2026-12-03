@@ -135,7 +135,7 @@ def test_parse_timestamp_gives_none_for_none_and_empty():
 def test_parser_defaults_are_the_two_paths_used_before():
     args = mod.build_parser().parse_args([])
     assert args.source == Path("data/fixtures/1285_11291")
-    assert args.dest == Path("tests/fixtures/openf1/1285_11291_excerpt")
+    assert args.dest == Path("src/pitwall/demo_data/1285_11291_excerpt")
 
 
 def test_help_names_both_folders_and_every_exit_code(capsys):
@@ -144,7 +144,7 @@ def test_help_names_both_folders_and_every_exit_code(capsys):
     out = " ".join(capsys.readouterr().out.split())
     assert info.value.code == 0
     assert "data/fixtures/1285_11291" in out
-    assert "tests/fixtures/openf1/1285_11291_excerpt" in out
+    assert "src/pitwall/demo_data/1285_11291_excerpt" in out
     for phrase in (
         "0 success",
         "1 internal error",
