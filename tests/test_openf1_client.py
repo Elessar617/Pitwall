@@ -9,6 +9,7 @@ from pitwall.openf1.errors import (
     OpenF1NetworkError,
     OpenF1RateLimitedError,
 )
+from pitwall.openf1.pacer import RequestPacer
 
 
 def test_build_query_literal():
@@ -83,7 +84,7 @@ async def test_429_retry_and_success() -> None:
 
 @pytest.mark.asyncio
 async def test_429_retry_exhaustion() -> None:
-    # AC-2c: four 429s raise OpenF1RateLimitedError after recorded sleeps [1.0, 2.0, 4.0]
+    # AC-2c: four 429s raise OpenF1RateLimitedError after recorded sleeps [1.0, 2.0, 4.0] and one pacing wait of 1.25
     request_count = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -97,12 +98,14 @@ async def test_429_retry_exhaustion() -> None:
         recorded_sleeps.append(seconds)
 
     transport = wrap_transport(handler)
-    async with OpenF1Client(transport=transport, sleep=fake_sleep) as client:
+    # The pacer clock is frozen, so the fourth request waits exactly 1.25 s through the same sleep.
+    pacer = RequestPacer(clock=lambda: 0.0)
+    async with OpenF1Client(transport=transport, sleep=fake_sleep, pacer=pacer) as client:
         with pytest.raises(OpenF1RateLimitedError):
             await client.get_laps(session_key=11291)
 
     assert request_count == 4
-    assert recorded_sleeps == [1.0, 2.0, 4.0]
+    assert recorded_sleeps == [1.0, 2.0, 4.0, 1.25]
 
 
 @pytest.mark.asyncio

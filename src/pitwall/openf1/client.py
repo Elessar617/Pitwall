@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
@@ -7,9 +8,12 @@ from urllib.parse import quote
 import httpx
 
 from pitwall import __version__
+from pitwall.openf1.auth import OpenF1Credentials
 from pitwall.openf1.errors import (
+    OpenF1AccessDeniedError,
     OpenF1DataError,
     OpenF1HttpError,
+    OpenF1LoginError,
     OpenF1NetworkError,
     OpenF1RateLimitedError,
 )
@@ -33,9 +37,17 @@ from pitwall.openf1.models import (
     parse_sessions,
     parse_stints,
 )
+from pitwall.openf1.pacer import RequestPacer
 
 BASE_URL = "https://api.openf1.org/v1"
+TOKEN_URL = "https://api.openf1.org/token"  # noqa: S105 - the address of the token endpoint, not a secret
 MAX_RETRIES = 3
+# A server value above this cap would stall the live loop. The cap bounds one wait.
+RETRY_AFTER_MAX_S = 30.0
+TOKEN_RENEW_MARGIN_S = 300.0
+DEFAULT_TOKEN_LIFETIME_S = 3600
+_RETRY_AFTER_PATTERN = re.compile(r"\d+(\.\d+)?")
+_INTEGER_PATTERN = re.compile(r"\d+")
 
 
 def build_query(params: dict[str, Any], filters: list[tuple[str, str, Any]] | None = None) -> str:
@@ -52,6 +64,25 @@ def build_query(params: dict[str, Any], filters: list[tuple[str, str, Any]] | No
     return "&".join(parts)
 
 
+def _token_lifetime(raw: Any) -> int:
+    """Seconds the token lives. A missing, non-integer or non-positive value means one hour."""
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        lifetime = raw
+    elif isinstance(raw, str) and _INTEGER_PATTERN.fullmatch(raw.strip()):
+        lifetime = int(raw.strip())
+    else:
+        return DEFAULT_TOKEN_LIFETIME_S
+    return lifetime if lifetime > 0 else DEFAULT_TOKEN_LIFETIME_S
+
+
+def _retry_wait(response: httpx.Response, attempt: int) -> float:
+    """Seconds to wait before a retry. Retry-After as a plain number wins, capped. Else 1, 2, 4."""
+    header = response.headers.get("Retry-After", "")
+    if _RETRY_AFTER_PATTERN.fullmatch(header):
+        return min(float(header), RETRY_AFTER_MAX_S)
+    return 2.0**attempt
+
+
 class OpenF1Client:
     """Async API client for OpenF1 API."""
 
@@ -59,9 +90,17 @@ class OpenF1Client:
         self,
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
+        credentials: OpenF1Credentials | None = None,
+        pacer: RequestPacer | None = None,
     ) -> None:
         self.base_url = BASE_URL
         self.sleep = sleep or asyncio.sleep
+        self.pacer = pacer or RequestPacer()
+        self._credentials = credentials
+        # The bearer token lives here only. It never reaches a log, an error text or a repr.
+        self._token: str | None = None
+        self._renew_at = 0.0
+        self._token_lock = asyncio.Lock()
         self.client = httpx.AsyncClient(
             transport=transport,
             headers={"User-Agent": f"pitwall/{__version__}"},
@@ -79,6 +118,67 @@ class OpenF1Client:
         """Close the underlying HTTP client."""
         await self.client.aclose()
 
+    async def _paced_post_token(self, credentials: OpenF1Credentials) -> httpx.Response:
+        async with self.pacer.slot(self.sleep):
+            try:
+                return await self.client.post(
+                    TOKEN_URL, data={"username": credentials.username, "password": credentials.password}
+                )
+            except httpx.RequestError as e:
+                raise OpenF1NetworkError(e) from e
+
+    async def _paced_get(self, url: str) -> tuple[httpx.Response, str | None]:
+        """Send one GET in a slot. Also return the token it carried, read inside the slot so it is the latest."""
+        async with self.pacer.slot(self.sleep):
+            token = self._token
+            headers = {"Authorization": f"Bearer {token}"} if token else None
+            try:
+                return await self.client.get(url, headers=headers), token
+            except httpx.RequestError as e:
+                raise OpenF1NetworkError(e) from e
+
+    async def _fetch_token(self, credentials: OpenF1Credentials) -> None:
+        # Failure Modes: any answer but a 200 with a usable access_token raises OpenF1LoginError
+        # with the status only. The answer body is never copied into an error.
+        response = await self._paced_post_token(credentials)
+        if response.status_code != 200:
+            raise OpenF1LoginError(response.status_code)
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise OpenF1LoginError(200) from exc
+        token = body.get("access_token") if isinstance(body, dict) else None
+        if not isinstance(token, str) or not token:
+            raise OpenF1LoginError(200)
+        lifetime = _token_lifetime(body.get("expires_in"))
+        self._token = token
+        self._renew_at = self.pacer.clock() + lifetime - min(TOKEN_RENEW_MARGIN_S, lifetime / 2)
+
+    async def _ensure_token(self, stale: str | None = None) -> None:
+        """Log in when there is no token, when it is due for renewal, or when `stale` was refused.
+
+        The lock makes concurrent callers share one login. A caller that waited finds
+        a token that differs from `stale` and does not log in again.
+        """
+        credentials = self._credentials
+        if credentials is None:
+            return
+        async with self._token_lock:
+            if stale is not None and self._token != stale:
+                return
+            if stale is None and self._token is not None and self.pacer.clock() < self._renew_at:
+                return
+            await self._fetch_token(credentials)
+
+    async def _send(self, url: str) -> httpx.Response:
+        """One logical request: login if due, send, and re-send once after a 401 with a new token."""
+        await self._ensure_token()
+        response, used = await self._paced_get(url)
+        if response.status_code == 401 and self._credentials is not None:
+            await self._ensure_token(stale=used)
+            response, _ = await self._paced_get(url)
+        return response
+
     async def _request(
         self,
         endpoint: str,
@@ -86,39 +186,34 @@ class OpenF1Client:
         filters: list[tuple[str, str, Any]] | None = None,
     ) -> list[Any]:
         # Loop Bound: Loop executes at most MAX_RETRIES + 1 (4) times.
-        # Invariants: backoff factor doubles on each 429 response.
+        # Invariants: backoff factor doubles on each 429 response without a usable Retry-After.
         # Failure Modes: Raises OpenF1NetworkError for transport/network issues,
-        # OpenF1HttpError for non-200/404/429 statuses, and OpenF1RateLimitedError
+        # OpenF1AccessDeniedError for 401/403, OpenF1HttpError for other non-200/404/429 statuses,
+        # OpenF1LoginError when the token request fails, and OpenF1RateLimitedError
         # once the retry limit is exhausted.
         query = build_query(params, filters)
         url = f"{self.base_url}/{endpoint}"
         if query:
             url = f"{url}?{query}"
 
-        backoff = 1.0
-
         for attempt in range(MAX_RETRIES + 1):
-            try:
-                response = await self.client.get(url)
-            except httpx.RequestError as e:
-                raise OpenF1NetworkError(e) from e
-
-            if response.status_code == 404:
+            response = await self._send(url)
+            status = response.status_code
+            if status == 404:
                 return []
-            elif response.status_code == 429:
-                if attempt < MAX_RETRIES:
-                    await self.sleep(backoff)
-                    backoff *= 2.0
-                    continue
-                else:
+            if status == 429:
+                if attempt >= MAX_RETRIES:
                     raise OpenF1RateLimitedError()
-            elif response.status_code != 200:
-                raise OpenF1HttpError(response.status_code)
-            else:
-                try:
-                    return response.json()
-                except json.JSONDecodeError as exc:
-                    raise OpenF1DataError(f"Non-JSON response body from {endpoint}") from exc  # noqa: TRY003
+                await self.sleep(_retry_wait(response, attempt))
+                continue
+            if status in (401, 403):
+                raise OpenF1AccessDeniedError(status)
+            if status != 200:
+                raise OpenF1HttpError(status)
+            try:
+                return response.json()
+            except json.JSONDecodeError as exc:
+                raise OpenF1DataError(f"Non-JSON response body from {endpoint}") from exc  # noqa: TRY003
         raise OpenF1RateLimitedError()
 
     async def _get_stream(
