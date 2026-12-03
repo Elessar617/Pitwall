@@ -158,7 +158,7 @@ The last line of `data/live-validation/logs/<job label>.out.log` gives the exit 
 | 1 | A check failed. |
 | 2 | Usage error. |
 | 3 | Not validated: no check failed, but the evidence is not sufficient. |
-| 4 | OpenF1 refused access (HTTP 401 or 403), and no live data arrived. The app had no unhandled error, and it did not show the refusal as a connection failure. |
+| 4 | OpenF1 refused access (HTTP 401 or 403), and no live data arrived. No run of the app had an unhandled error, and no run showed the refusal as a connection failure. |
 | 5 | OpenF1 was unreachable for the whole run. |
 | 70 | Internal error in the probe or the scheduler. The traceback is in the `.err.log` file. After an error during the session, the report shows the evidence to that point. |
 
