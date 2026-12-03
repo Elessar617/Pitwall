@@ -86,6 +86,8 @@ uv run python scripts/schedule_live_probe.py uninstall
 
 Each job starts 20 minutes before its session, holds the Mac awake, and removes itself after the run. `install` does not replace a job that is in the middle of a run.
 
+A job uses the Python program and the script of the checkout that ran `install`. To keep later edits away from a scheduled job, run `install` from a separate git worktree.
+
 A job runs only in these conditions:
 
 - The Mac is on, and the user is logged in. A locked screen is permitted.
@@ -115,7 +117,7 @@ The last line of `data/live-validation/logs/<job label>.out.log` gives the exit 
 | 3 | Not validated: no check failed, but the evidence is not sufficient. |
 | 4 | OpenF1 refused access (HTTP 401 or 403), and no live data arrived. |
 | 5 | OpenF1 was unreachable for the whole run. |
-| 70 | Internal error in the probe or the scheduler. The traceback is in the `.err.log` file. |
+| 70 | Internal error in the probe or the scheduler. The traceback is in the `.err.log` file. After an error during the session, the report shows the evidence to that point. |
 
 The probe injects one 45-second network outage 10 minutes after the session start. It restarts the app 25 minutes after the session start. These two drills replace steps 1 and 2 of the failure drill.
 
@@ -123,7 +125,7 @@ The report has one row for each check:
 
 | Check | What a pass shows | Item in this checklist |
 |---|---|---|
-| The app ran without an unhandled error | No run raised an error, and no run ended with a return code other than 0. | None |
+| The app ran without an unhandled error | No run raised an error, and no run ended with a return code other than 0. The probe had no timeout and no internal error. | None |
 | The ledger did not hit its record limit | The probe recorded each request and each sample. | None |
 | OpenF1 serves the app during the session | No request got HTTP 401 or 403. | Preconditions |
 | The app followed the expected session | Each `sessions` answer had the session key of the schedule. | Discovery |
@@ -137,7 +139,7 @@ The report has one row for each check:
 | Each retry status follows a failed request | No `retrying (N)` showed without a failed request. A 404 alone caused none. | HTTP 404 as empty |
 | Track map appeared | The map showed. `not_observed` is correct when location data is late. | Location lag |
 | Map caption names the session circuit | The caption had the circuit that OpenF1 gave for the session. | None |
-| Outage drill: retry shown, then recovery | In the outage the table stayed, a retry showed, and the status recovered in the same run. | Failure drill, steps 1 and 2 |
+| Outage drill: retry shown, then recovery | In the outage the table stayed, a retry showed, and the status recovered in the same run. `not_observed` is correct when the app did not run during the outage. | Failure drill, steps 1 and 2 |
 | Rejoin: the restarted app shows live data | The second run showed live data in 120 seconds or less. | None |
 
 Rebuild a report from a saved ledger:
@@ -156,6 +158,14 @@ After the session ends, capture the fixture data:
 ```bash
 python3 scripts/capture_openf1_session.py <meeting_key> <session_key>
 ```
+
+The script sends one request each 2.1 seconds, so the capture of a race takes approximately 10 minutes. The exit code gives the result:
+
+| Code | Meaning |
+|---|---|
+| 0 | Complete capture. The script prints the path of `manifest.json`. |
+| 2 | Usage error. |
+| 3 | Incomplete capture. `manifest.json` lists each gap, and the captured files stay on disk. |
 
 ## Findings record
 
