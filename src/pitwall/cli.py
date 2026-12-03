@@ -1,4 +1,7 @@
 import argparse
+import os
+import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,6 +18,7 @@ from pitwall.config import (
     AppConfig,
     default_season,
 )
+from pitwall.openf1.auth import CredentialsError, OpenF1Credentials, credentials_from_env
 
 REPLAY_DEMO_PATH = "tests/fixtures/openf1/1285_11291_excerpt"
 
@@ -97,7 +101,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def build_app(args: argparse.Namespace) -> "PitwallApp":
+def build_app(args: argparse.Namespace, credentials: OpenF1Credentials | None = None) -> "PitwallApp":
     """Construct and configure the PitwallApp instance.
 
     The app import is lazy so --version stays headless (SPEC-02 AC-1).
@@ -111,12 +115,23 @@ def build_app(args: argparse.Namespace) -> "PitwallApp":
         replay_speed=args.replay_speed,
         live=args.live,
     )
-    return PitwallApp(config=config)
+    return PitwallApp(config=config, openf1_credentials=credentials)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Run the command line interface."""
+def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None) -> int:
+    """Run the command line interface.
+
+    The login comes from the environment only, and only with --live. This is the one
+    place in the package that reads the process environment.
+    """
     args = parse_args(argv)
-    app = build_app(args)
+    credentials = None
+    if args.live:
+        try:
+            credentials = credentials_from_env(os.environ if environ is None else environ)
+        except CredentialsError as exc:
+            sys.stderr.write(f"pitwall: error: {exc}\n")
+            return 2
+    app = build_app(args, credentials)
     res = app.run()
     return 0 if res is None else int(res)
