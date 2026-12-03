@@ -134,7 +134,16 @@ graphify-out/
 # agy write-probe scratch
 probe*.txt
 
+# Local workflow scaffold seed; issue trees remain independently trackable.
+/.scratch/README.md
+
 # universal-standards:start
 !/CLAUDE.md
 !/AGENTS.md
 # universal-standards:end
+
+# Local scaffold test helper (blueprint machinery, local-only per the 2026-06-10 decision).
+tests/lib/
+
+# Live-probe run output (raw ledgers and reports stay local; findings go to ship/docs/).
+data/live-validation/
