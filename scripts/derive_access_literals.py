@@ -20,7 +20,7 @@ from live_probe_checks import classify_status
 
 from pitwall.openf1 import OpenF1AccessDeniedError, OpenF1Client, OpenF1Credentials, OpenF1LoginError
 from pitwall.openf1.auth import CredentialsError, credentials_from_env
-from pitwall.openf1.client import DEFAULT_TOKEN_LIFETIME_S, MAX_TOKEN_LIFETIME_S, _token_lifetime
+from pitwall.openf1.client import DEFAULT_TOKEN_LIFETIME_S, MAX_TOKEN_LIFETIME_S, _parse_token_answer, _token_lifetime
 from pitwall.openf1.live import LiveSource
 from pitwall.openf1.models import Session
 from pitwall.openf1.pacer import RequestPacer
@@ -311,9 +311,27 @@ def derive_lifetimes() -> None:
         compare(f"expires_in {label}", expected, _lifetime_or_error(raw))
 
 
+# EXPECTED token verdicts: typed from the AC-33 list of the SPEC (access_token value, usable).
+EXPECTED_TOKENS: list[tuple[object, bool]] = [
+    ("", False), ("tok-SECRET-2\nx", False), ("tok-SECRET-2\r\n", False), ("tok SECRET", False),
+    ("tok-SECRET-2\x00", False), ("tok-SECRET-2\x7f", False), ("t\u00f6k-SECRET-2", False),
+    ("tok-SECRET-2\t", False), (7, False), (None, False),
+    ("tok-SECRET-2", True), ("!", True), ("~", True), ("a.b-c_d~+/=", True),
+]  # fmt: skip
+
+
+def derive_tokens() -> None:
+    print("7b. usable access_token (expected vs the verdict of the real parser)")
+    for token, usable in EXPECTED_TOKENS:
+        parsed = _parse_token_answer(httpx.Response(200, json={"access_token": token}))
+        compare(f"access_token {token!r}", usable, parsed is not None)
+    compare("access_token missing", False, _parse_token_answer(httpx.Response(200, json={})) is not None)
+
+
 def derive_cycle2() -> None:
     print("7. cycle 2 literals")
     derive_lifetimes()
+    derive_tokens()
 
 
 def main() -> int:

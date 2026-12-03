@@ -50,6 +50,7 @@ DEFAULT_TOKEN_LIFETIME_S = 3600
 MAX_TOKEN_LIFETIME_S = 86400
 _RETRY_AFTER_PATTERN = re.compile(r"\d+(\.\d+)?")
 _LIFETIME_DIGITS = re.compile(r"[0-9]{1,6}")
+_TOKEN_CHARS = re.compile(r"[\x21-\x7e]+")
 
 
 def build_query(params: dict[str, Any], filters: list[tuple[str, str, Any]] | None = None) -> str:
@@ -79,6 +80,23 @@ def _token_lifetime(raw: Any) -> int:
         text = raw.strip()
         value = int(text) if _LIFETIME_DIGITS.fullmatch(text) else 0
     return value if 1 <= value <= MAX_TOKEN_LIFETIME_S else DEFAULT_TOKEN_LIFETIME_S
+
+
+def _parse_token_answer(response: httpx.Response) -> tuple[str, int] | None:
+    """Return (token, lifetime) for a usable 200 answer, else None.
+
+    A token is usable when it is a str of visible ASCII (U+0021 to U+007E) only.
+    The function raises nothing, so a caller frame never holds a refused token
+    when it raises the login error.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    token = body.get("access_token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not _TOKEN_CHARS.fullmatch(token):
+        return None
+    return token, _token_lifetime(body.get("expires_in"))
 
 
 def _retry_wait(response: httpx.Response, attempt: int) -> float:
@@ -149,15 +167,10 @@ class OpenF1Client:
         response = await self._paced_post_token(credentials)
         if response.status_code != 200:
             raise OpenF1LoginError(response.status_code)
-        try:
-            body = response.json()
-        except ValueError as exc:
-            raise OpenF1LoginError(200) from exc
-        token = body.get("access_token") if isinstance(body, dict) else None
-        if not isinstance(token, str) or not token:
+        parsed = _parse_token_answer(response)
+        if parsed is None:
             raise OpenF1LoginError(200)
-        lifetime = _token_lifetime(body.get("expires_in"))
-        self._token = token
+        self._token, lifetime = parsed
         self._renew_at = self.pacer.clock() + lifetime - min(TOKEN_RENEW_MARGIN_S, lifetime / 2)
 
     async def _ensure_token(self, stale: str | None = None) -> None:
