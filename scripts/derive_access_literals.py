@@ -18,7 +18,13 @@ from pathlib import Path
 import httpx
 from live_probe_checks import classify_status
 
-from pitwall.openf1 import OpenF1AccessDeniedError, OpenF1Client, OpenF1Credentials, OpenF1LoginError
+from pitwall.openf1 import (
+    OpenF1AccessDeniedError,
+    OpenF1Client,
+    OpenF1Credentials,
+    OpenF1Error,
+    OpenF1LoginError,
+)
 from pitwall.openf1.auth import CredentialsError, credentials_from_env
 from pitwall.openf1.client import DEFAULT_TOKEN_LIFETIME_S, MAX_TOKEN_LIFETIME_S, _parse_token_answer, _token_lifetime
 from pitwall.openf1.live import LiveSource
@@ -328,10 +334,36 @@ def derive_tokens() -> None:
     compare("access_token missing", False, _parse_token_answer(httpx.Response(200, json={})) is not None)
 
 
+EXPECTED_UNEXPECTED = "OpenF1 request failed unexpectedly (RuntimeError)"  # X-UNEXPECTED with RuntimeError
+
+
+def _raise_runtime_error(request: httpx.Request) -> httpx.Response:
+    raise RuntimeError  # the guard never shows a message
+
+
+async def _guard_text() -> str:
+    async with OpenF1Client(transport=httpx.MockTransport(_raise_runtime_error), sleep=_instant) as client:
+        try:
+            await client.get_sessions("latest")
+        except OpenF1Error as exc:
+            return str(exc)
+    return "no error"
+
+
+async def _instant(seconds: float) -> None:
+    return None
+
+
+def derive_unexpected() -> None:
+    print("7c. X-UNEXPECTED (expected vs the text of the client guard)")
+    compare("X-UNEXPECTED", EXPECTED_UNEXPECTED, asyncio.run(_guard_text()))
+
+
 def derive_cycle2() -> None:
     print("7. cycle 2 literals")
     derive_lifetimes()
     derive_tokens()
+    derive_unexpected()
 
 
 def main() -> int:

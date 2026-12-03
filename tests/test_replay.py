@@ -461,7 +461,9 @@ def test_spec_constants():
     openf1_dir = pathlib.Path("src/pitwall/openf1")
     for p in openf1_dir.glob("*.py"):
         src_code = p.read_text(encoding="utf-8")
-        assert "except Exception" not in src_code
+        # D11 of iteration 17: the request guard in client.py is the one deliberate broad catch.
+        allowed = 1 if p.name == "client.py" else 0
+        assert src_code.count("except Exception") == allowed
         if p.name == "replay.py":
             assert "noqa: S110" not in src_code
 

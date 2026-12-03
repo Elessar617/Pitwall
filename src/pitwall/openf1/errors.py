@@ -68,3 +68,14 @@ class OpenF1LoginError(OpenF1HttpError):
         200 body may pass on the next try.
         """
         return 400 <= self.status < 500 and self.status != 429
+
+
+class OpenF1UnexpectedError(OpenF1Error):
+    """A request failed in a way the client did not expect.
+
+    The text holds the class name of the first error only: never its message,
+    its arguments or its module. Those could hold a login or a token.
+    """
+
+    def __init__(self, class_name: str) -> None:
+        super().__init__(f"OpenF1 request failed unexpectedly ({class_name})")

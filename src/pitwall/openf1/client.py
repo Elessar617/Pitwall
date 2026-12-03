@@ -16,6 +16,7 @@ from pitwall.openf1.errors import (
     OpenF1LoginError,
     OpenF1NetworkError,
     OpenF1RateLimitedError,
+    OpenF1UnexpectedError,
 )
 from pitwall.openf1.models import (
     IntervalPoint,
@@ -99,6 +100,28 @@ def _parse_token_answer(response: httpx.Response) -> tuple[str, int] | None:
     return token, _token_lifetime(body.get("expires_in"))
 
 
+async def _contained(call: Callable[[], Awaitable[httpx.Response]]) -> httpx.Response:
+    """Run one HTTP call. Map every error to an OpenF1Error with no cause and no context.
+
+    A crash output prints each frame with its locals, and it prints each cause and context.
+    The frames of httpx hold the login form and the bearer header. So the new error is raised
+    after the except block has ended, and it uses no `from`. CancelledError and
+    KeyboardInterrupt are not Exception, so they pass.
+    """
+    network: str | None = None
+    unexpected = ""
+    try:
+        return await call()
+    except httpx.RequestError as exc:
+        network = str(exc)
+    # Deliberate boundary: a typed error replaces any other failure of the HTTP library.
+    except Exception as exc:
+        unexpected = type(exc).__name__
+    if network is not None:
+        raise OpenF1NetworkError(network)
+    raise OpenF1UnexpectedError(unexpected)
+
+
 def _retry_wait(response: httpx.Response, attempt: int) -> float:
     """Seconds to wait before a retry. Retry-After as a plain number wins, capped. Else 1, 2, 4."""
     header = response.headers.get("Retry-After", "")
@@ -123,6 +146,8 @@ class OpenF1Client:
         self._credentials = credentials
         # The bearer token lives here only. It never reaches a log, an error text or a repr.
         self._token: str | None = None
+        # Counts the tokens obtained. A caller compares serials, so no frame keeps an old token.
+        self._token_serial = 0
         self._renew_at = 0.0
         self._token_lock = asyncio.Lock()
         self.client = httpx.AsyncClient(
@@ -142,24 +167,24 @@ class OpenF1Client:
         """Close the underlying HTTP client."""
         await self.client.aclose()
 
+    def _bearer_headers(self) -> dict[str, str] | None:
+        # Built inside the HTTP call, so no frame of an escaping error holds the token.
+        return {"Authorization": f"Bearer {self._token}"} if self._token else None
+
     async def _paced_post_token(self, credentials: OpenF1Credentials) -> httpx.Response:
         async with self.pacer.slot(self.sleep):
-            try:
-                return await self.client.post(
+            return await _contained(
+                lambda: self.client.post(
                     TOKEN_URL, data={"username": credentials.username, "password": credentials.password}
                 )
-            except httpx.RequestError as e:
-                raise OpenF1NetworkError(e) from e
+            )
 
-    async def _paced_get(self, url: str) -> tuple[httpx.Response, str | None]:
-        """Send one GET in a slot. Also return the token it carried, read inside the slot so it is the latest."""
+    async def _paced_get(self, url: str) -> tuple[httpx.Response, int]:
+        """Send one GET in a slot. Also return the serial of the token it carried, read inside the slot."""
         async with self.pacer.slot(self.sleep):
-            token = self._token
-            headers = {"Authorization": f"Bearer {token}"} if token else None
-            try:
-                return await self.client.get(url, headers=headers), token
-            except httpx.RequestError as e:
-                raise OpenF1NetworkError(e) from e
+            serial = self._token_serial
+            response = await _contained(lambda: self.client.get(url, headers=self._bearer_headers()))
+        return response, serial
 
     async def _fetch_token(self, credentials: OpenF1Credentials) -> None:
         # Failure Modes: any answer but a 200 with a usable access_token raises OpenF1LoginError
@@ -171,19 +196,20 @@ class OpenF1Client:
         if parsed is None:
             raise OpenF1LoginError(200)
         self._token, lifetime = parsed
+        self._token_serial += 1
         self._renew_at = self.pacer.clock() + lifetime - min(TOKEN_RENEW_MARGIN_S, lifetime / 2)
 
-    async def _ensure_token(self, stale: str | None = None) -> None:
+    async def _ensure_token(self, stale: int | None = None) -> None:
         """Log in when there is no token, when it is due for renewal, or when `stale` was refused.
 
         The lock makes concurrent callers share one login. A caller that waited finds
-        a token that differs from `stale` and does not log in again.
+        a newer token than `stale` and does not log in again.
         """
         credentials = self._credentials
         if credentials is None:
             return
         async with self._token_lock:
-            if stale is not None and self._token != stale:
+            if stale is not None and self._token_serial != stale:
                 return
             if stale is None and self._token is not None and self.pacer.clock() < self._renew_at:
                 return
@@ -192,9 +218,9 @@ class OpenF1Client:
     async def _send(self, url: str) -> httpx.Response:
         """One logical request: login if due, send, and re-send once after a 401 with a new token."""
         await self._ensure_token()
-        response, used = await self._paced_get(url)
+        response, serial = await self._paced_get(url)
         if response.status_code == 401 and self._credentials is not None:
-            await self._ensure_token(stale=used)
+            await self._ensure_token(stale=serial)
             response, _ = await self._paced_get(url)
         return response
 

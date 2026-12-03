@@ -7,6 +7,7 @@ from pitwall.openf1.errors import (
     OpenF1LoginError,
     OpenF1NetworkError,
     OpenF1RateLimitedError,
+    OpenF1UnexpectedError,
     ReplayDataError,
 )
 from pitwall.openf1.live import LiveSource
@@ -62,6 +63,7 @@ __all__ = [
     "OpenF1LoginError",
     "OpenF1NetworkError",
     "OpenF1RateLimitedError",
+    "OpenF1UnexpectedError",
     "PitStop",
     "PositionUpdate",
     "RaceControlMessage",
