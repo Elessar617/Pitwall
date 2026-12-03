@@ -11,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 # Pairs of (folder below the repo root, glob pattern) for the function length test.
-FUNCTION_FOLDERS = (("src", "**/*.py"), ("scripts", "*.py"))
+FUNCTION_FOLDERS = (("src", "**/*.py"), ("scripts", "*.py"), ("tests", "*.py"))
 # Pairs of (folder below the repo root, glob pattern) for the file length test.
 FILE_FOLDERS = (("src", "**/*.py"), ("scripts", "*.py"), ("tests", "*.py"))
 MAX_FUNCTION_LINES = 60
