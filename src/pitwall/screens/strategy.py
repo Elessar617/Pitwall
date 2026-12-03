@@ -39,6 +39,10 @@ class StrategyScreen(PitwallScreen):
         self._pending: deque = deque()
         self._decisions: list[Decision] = []
         self._racing = False
+        # True while the set-up worker waits for load_session. A cancel leaves it true.
+        self._loading = False
+        # True when the user left during the set-up or a run. The next resume starts again.
+        self._abandoned = False
 
     def compose_body(self) -> ComposeResult:
         status = Static(NO_REPLAY_TEXT, id="game-status")
@@ -52,6 +56,7 @@ class StrategyScreen(PitwallScreen):
         if self.app.config.replay_dir is None:
             return
         self.query_one("#game-status", Static).update(LOADING_TEXT)
+        self._loading = True
         self._setup_worker()
 
     @work(exclusive=True, group="strategy-game")
@@ -64,21 +69,38 @@ class StrategyScreen(PitwallScreen):
                 return
             session = await asyncio.to_thread(load_session, Path(replay_dir))
         except (ReplayDataError, DataParseError, OSError):
+            # Not in a finally: a cancel must leave _loading true so that a return starts the load again.
+            self._loading = False
             status.update(LOAD_FAILED_TEXT)
             self.app.notify("Strategy replay data failed to load.", severity="error")
             return
+        self._loading = False
         events = tuple(merge_events(session))
         if not events:
             status.update(NO_EVENTS_TEXT)
             return
         self._session = session
         self._events = events
+        self._show_new_draft(session)
+
+    def _show_new_draft(self, session: ReplaySession) -> None:
         drivers = tuple(sorted((d.driver_number, d.name_acronym) for d in session.drivers))
         self._draft = new_draft(drivers)
-        status.update(COMMIT_TEXT)
+        self.query_one("#game-status", Static).update(COMMIT_TEXT)
         form = self.query_one("#game-form", Static)
         form.update(rich.text.Text(render_draft(self._draft)))
         form.display = True
+
+    def _reset_game(self, session: ReplaySession) -> None:
+        self._plan = None
+        self._acronym = ""
+        self._state = GAME_START
+        self._pending = deque()
+        self._decisions = []
+        self._racing = False
+        for name in ("plan", "prompt", "event", "score"):
+            self.query_one(f"#game-{name}", Static).display = False
+        self._show_new_draft(session)
 
     def on_key(self, event) -> None:
         if self._racing:
@@ -176,8 +198,20 @@ class StrategyScreen(PitwallScreen):
         self._racing = False
 
     def on_screen_suspend(self) -> None:
-        # Navigating away abandons the run (accepted v1, R7) — cancel the group.
+        # Navigating away abandons the set-up or the run: cancel the group and mark it for the next resume.
+        self._abandoned = self._loading or self._racing
         self.workers.cancel_group(self, "strategy-game")
+
+    def on_screen_resume(self) -> None:
+        # Textual also posts this event at the first show. Then _abandoned is false and nothing happens.
+        if not self._abandoned:
+            return
+        self._abandoned = False
+        if self._loading:
+            self._setup_worker()
+            return
+        if self._session is not None:
+            self._reset_game(self._session)
 
     def on_unmount(self) -> None:
         self.workers.cancel_group(self, "strategy-game")

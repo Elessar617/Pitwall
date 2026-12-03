@@ -300,7 +300,7 @@ async def test_wander_away_cancels_game(injected_store, excerpt_dir):
 
         await pilot.press("g")
         await pilot.pause()
-        assert str(w["status"].content) == "Game ×60 · NOR · 20:30:00 UTC"
+        assert str(w["status"].content) == COMMIT_PROMPT
     await client.aclose()
 
 
