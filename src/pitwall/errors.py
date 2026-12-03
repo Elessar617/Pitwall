@@ -90,6 +90,10 @@ class DataParseError(JolpicaError):
         return cls("Invalid JSON response body")
 
     @classmethod
+    def body_too_large(cls, limit: int) -> "DataParseError":
+        return cls(f"Response body is over {limit} bytes")
+
+    @classmethod
     def malformed_total(cls, cause: Exception) -> "DataParseError":
         return cls(f"Malformed or missing total in MRData envelope: {cause}")
 

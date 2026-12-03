@@ -1,11 +1,15 @@
 """Each OpenF1 answer stops at a byte limit and gives its own data error."""
 
 import gzip
+import json
 
 import httpx
 import pytest
+from conftest import wrap_transport
 from pacing_fakes import SECRET_PASSWORD, FakeClock, Recorder, token_answer
 
+from pitwall.api import jolpica
+from pitwall.api.jolpica import JolpicaClient
 from pitwall.errors import DataParseError
 from pitwall.openf1 import client as client_module
 from pitwall.openf1.auth import OpenF1Credentials
@@ -155,3 +159,39 @@ async def test_a_token_answer_one_byte_over_the_limit_is_an_openf1_data_error(mo
     assert SECRET_PASSWORD not in str(info.value)
     assert "tok-first" not in str(info.value)
     assert [r.method for r in rec.requests] == ["POST"]
+
+
+# Measured on the tracked recording: the largest Jolpica file has 20187 bytes for 22 records.
+LARGEST_REAL_JOLPICA_ANSWER = 20_187
+JOLPICA_LIMIT = 1_000_000
+EMPTY_RACES = json.dumps({"MRData": {"total": "0", "RaceTable": {"Races": []}}}).encode()
+
+
+def test_the_jolpica_limit_is_at_least_four_times_the_largest_real_answer():
+    assert jolpica.MAX_BODY_BYTES == JOLPICA_LIMIT
+    assert jolpica.MAX_BODY_BYTES >= 4 * LARGEST_REAL_JOLPICA_ANSWER
+
+
+def jolpica_serving(size: int, requests: list[httpx.Request]):
+    body = EMPTY_RACES + b" " * (size - len(EMPTY_RACES))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, content=body)
+
+    return wrap_transport(handler)
+
+
+async def test_a_jolpica_answer_of_exactly_the_limit_is_read():
+    async with JolpicaClient(transport=jolpica_serving(JOLPICA_LIMIT, [])) as client:
+        assert await client.get_races(2026) == []
+
+
+async def test_a_jolpica_answer_one_byte_over_the_limit_is_a_data_parse_error():
+    requests: list[httpx.Request] = []
+    async with JolpicaClient(transport=jolpica_serving(JOLPICA_LIMIT + 1, requests)) as client:
+        with pytest.raises(DataParseError) as info:
+            await client.get_races(2026)
+
+    assert str(info.value) == "Response body is over 1000000 bytes"
+    assert len(requests) == 1

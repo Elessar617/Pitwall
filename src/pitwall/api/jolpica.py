@@ -11,6 +11,7 @@ from pitwall.errors import (
     JolpicaNetworkError,
     RateLimitedError,
 )
+from pitwall.http_cap import read_capped
 from pitwall.models import (
     Constructor,
     ConstructorStanding,
@@ -28,6 +29,8 @@ from pitwall.models import (
 
 BASE_URL = "https://api.jolpi.ca/ergast/f1"
 PAGE_LIMIT = 100
+# One answer, decoded, has at most this many bytes. The largest real file has 20187 bytes (22 records).
+MAX_BODY_BYTES = 1_000_000
 REQUEST_TIMEOUT_S = 10.0
 MAX_RETRIES = 3
 BACKOFF_BASE_S = 1.0
@@ -84,10 +87,15 @@ class JolpicaClient:
         # Loop Bound: Exactly MAX_RETRIES + 1 attempts (value: 4). Statically defined and bounded (PoT #2).
         for attempt in range(MAX_RETRIES + 1):
             try:
-                response = await self._client.get(url, params=params)
+                async with self._client.stream("GET", url, params=params) as raw:
+                    response, too_large = await read_capped(raw, MAX_BODY_BYTES, raw.request)
             except httpx.TransportError as e:
                 # Failure Mode: httpx.TransportError -> JolpicaNetworkError with raise-from chaining.
                 raise JolpicaNetworkError(e) from e
+
+            # An answer over the limit wins over its status. The error holds the limit and no part of the body.
+            if too_large:
+                raise DataParseError.body_too_large(MAX_BODY_BYTES)
 
             if response.status_code == 429:
                 if attempt == MAX_RETRIES:

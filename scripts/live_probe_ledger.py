@@ -20,6 +20,9 @@ from urllib.parse import unquote_plus
 import httpx
 from live_probe_checks import DENIED_STATUSES, SESSIONS_PATH, Record, is_token_path
 
+from pitwall.http_cap import read_capped
+from pitwall.openf1.client import MAX_BODY_BYTES
+
 DETAIL_LIMIT = 300
 MAX_RECORDS = 100_000
 SESSION_TEXT_LIMIT = 100
@@ -254,7 +257,8 @@ class RecordingTransport(httpx.AsyncBaseTransport):
         timer = time.monotonic()
         try:
             response = await self.inner.handle_async_request(request)
-            body = await response.aread()
+            response, over_limit = await read_capped(response, MAX_BODY_BYTES, request)
+            body = response.content
         except httpx.HTTPError as exc:
             # Failure mode: the request produced no response. Record why, then
             # let the app's client see the same error it sees without the probe.
@@ -264,7 +268,11 @@ class RecordingTransport(httpx.AsyncBaseTransport):
         # token endpoint before each refused call must not reset the clock.
         if not is_token_path(request.url.path):
             self._track_denial(response.status_code, sent_at)
-        described = _describe_body(request.url.path, response.status_code, body)
+        # Over the limit: the ledger says why, and the app client raises its own error from the same capped body.
+        if over_limit:
+            described: Record = {"detail": f"the response body is over {MAX_BODY_BYTES} bytes"}
+        else:
+            described = _describe_body(request.url.path, response.status_code, body)
         self.ledger.add(
             {
                 **record,
