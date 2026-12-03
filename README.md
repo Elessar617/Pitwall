@@ -80,6 +80,8 @@ uv run pitwall --live
 
 Set both or neither. If you set only one, Pitwall stops and tells you which one is missing. Pitwall reads the two values from the environment only. It writes nothing to disk, and no command-line option takes a password.
 
+If `OPENF1_USERNAME` or `OPENF1_PASSWORD` is not valid UTF-8 text, Pitwall ends the start with code 2 and names the variable.
+
 Pitwall polls once every 15 seconds. This keeps it below the OpenF1 limits of 30 requests per minute and 3 requests per second.
 
 ## Development

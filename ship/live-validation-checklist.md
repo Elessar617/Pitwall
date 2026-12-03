@@ -70,6 +70,8 @@ uv run pitwall --live
 
 The probe reads `OPENF1_USERNAME` and `OPENF1_PASSWORD` from its environment. It exits with code 2 when only one of the two is set. When both are set, the probe and each app run log in and share one request budget.
 
+If `OPENF1_USERNAME` or `OPENF1_PASSWORD` is not valid UTF-8 text, the probe exits with 2 and sends no request.
+
 Schedule one probe run for each session in the next 7 days (macOS, launchd):
 
 ```bash

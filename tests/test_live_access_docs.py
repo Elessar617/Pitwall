@@ -108,3 +108,25 @@ def test_readme_states_the_subscription_the_login_and_the_request_rate():
     assert "It writes nothing to disk" in README
     assert "once every 15 seconds" in README
     assert "30 requests per minute and 3 requests per second" in README
+
+
+def _utf8_sentences(text: str) -> list[str]:
+    """Each sentence of the text that names UTF-8."""
+    return [s for s in re.split(r"(?<=\.)\s+", text) if "UTF-8" in s]
+
+
+def test_readme_says_a_login_value_that_is_not_utf8_ends_the_start_with_code_two():
+    (sentence,) = _utf8_sentences(README)
+
+    assert "OPENF1_USERNAME" in sentence
+    assert "OPENF1_PASSWORD" in sentence
+    assert "code 2" in sentence
+
+
+def test_unattended_run_says_a_login_value_that_is_not_utf8_exits_with_two():
+    section = CHECKLIST[CHECKLIST.index("## Unattended run") :]
+    (sentence,) = _utf8_sentences(section)
+
+    assert "OPENF1_USERNAME" in sentence
+    assert "OPENF1_PASSWORD" in sentence
+    assert "exits with 2" in sentence
