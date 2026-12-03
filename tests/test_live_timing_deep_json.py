@@ -1,4 +1,4 @@
-"""AC-4 on the screen: a data answer that is not readable JSON shows the usual message and keeps the app alive."""
+"""A data answer that is not readable JSON shows the usual message on the Live screen and keeps the app alive."""
 
 import httpx
 import pytest
