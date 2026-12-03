@@ -185,7 +185,12 @@ def connect(path: str | None = None) -> sqlite3.Connection:
     # Invariant: Ensure the parent directories exist before creating the DB file.
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
-    conn.execute("PRAGMA foreign_keys = ON;")
+    try:
+        conn.execute("PRAGMA foreign_keys = ON;")
+    except sqlite3.Error:
+        # Ownership: the caller never gets this connection, so this function closes it. The same error continues.
+        conn.close()
+        raise
     return conn
 
 

@@ -1,6 +1,9 @@
 import random
+import sqlite3
 from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 from pitwall.cache.db import (
     connect,
@@ -339,3 +342,38 @@ def test_season_roster_shared_ids_do_not_leak_or_delete_cross_season(db_conn) ->
     # Invariant check: Verify 2025 memberships were NOT deleted or cascade deleted
     assert [d.driver_id for d in select_drivers(conn, season=2025)] == ["shared_driver"]
     assert [c.constructor_id for c in select_constructors(conn, season=2025)] == ["shared_constructor"]
+
+
+class StandInConnection:
+    """A connection whose first statement fails. It counts the calls to close."""
+
+    def __init__(self, error: sqlite3.Error | None) -> None:
+        self.error = error
+        self.closed = 0
+
+    def execute(self, sql: str) -> None:
+        if self.error is not None:
+            raise self.error
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+def test_a_failed_first_statement_closes_the_connection(monkeypatch, tmp_path):
+    failure = sqlite3.OperationalError("disk I/O error")
+    stand_in = StandInConnection(failure)
+    monkeypatch.setattr("pitwall.cache.db.sqlite3.connect", lambda path: stand_in)
+
+    with pytest.raises(sqlite3.OperationalError) as raised:
+        connect(str(tmp_path / "pitwall.db"))
+
+    assert raised.value is failure
+    assert stand_in.closed == 1
+
+
+def test_a_good_connection_stays_open(monkeypatch, tmp_path):
+    stand_in = StandInConnection(None)
+    monkeypatch.setattr("pitwall.cache.db.sqlite3.connect", lambda path: stand_in)
+
+    assert connect(str(tmp_path / "pitwall.db")) is stand_in
+    assert stand_in.closed == 0
