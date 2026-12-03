@@ -365,12 +365,29 @@ def derive_credentials_repr() -> None:
     compare("repr(OpenF1Credentials(...))", "OpenF1Credentials()", shown)
 
 
+EXPECTED_ENCODING = {
+    "E-ENC-U": "OPENF1_USERNAME is not valid UTF-8 text. Set it to plain text and start again.",
+    "E-ENC-P": "OPENF1_PASSWORD is not valid UTF-8 text. Set it to plain text and start again.",
+}
+
+
+def derive_encoding() -> None:
+    print("7e. usage strings for a login value that is not UTF-8 (expected vs built by credentials_from_env)")
+    compare(
+        "E-ENC-U", EXPECTED_ENCODING["E-ENC-U"], _usage_error({"OPENF1_USERNAME": "\udcff", "OPENF1_PASSWORD": "p"})
+    )
+    compare(
+        "E-ENC-P", EXPECTED_ENCODING["E-ENC-P"], _usage_error({"OPENF1_USERNAME": "u", "OPENF1_PASSWORD": "\udcff"})
+    )
+
+
 def derive_cycle2() -> None:
     print("7. cycle 2 literals")
     derive_lifetimes()
     derive_tokens()
     derive_unexpected()
     derive_credentials_repr()
+    derive_encoding()
 
 
 def main() -> int:
