@@ -74,7 +74,8 @@ def _read_json(file_path: Path) -> Any:
     try:
         with open(file_path, encoding="utf-8") as f:
             return json.load(f)
-    except json.JSONDecodeError as e:
+    # JSONDecodeError, UnicodeDecodeError and a number of over 4300 digits are all ValueError. A deep file is RecursionError.
+    except (ValueError, RecursionError) as e:
         raise ReplayDataError(f"Invalid JSON in {file_path.name}: {e}") from e  # noqa: TRY003 - the message names the file and the parse error
 
 
@@ -90,7 +91,7 @@ def _read_replay_start(path: Path) -> datetime | None:
     try:
         with open(manifest_path, encoding="utf-8") as f:
             manifest_data = json.load(f)
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return None
     if isinstance(manifest_data, dict):
         window = manifest_data.get("replay_window", {})

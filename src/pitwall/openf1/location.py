@@ -5,6 +5,11 @@ from pitwall.openf1.models import LocationPoint, parse_location
 from pitwall.openf1.replay import _read_json
 
 
+def _in_date_order(points: list[LocationPoint]) -> list[LocationPoint]:
+    """Sort the points by date. The sort is stable, so equal dates keep the order of the file."""
+    return sorted(points, key=lambda point: point.date)
+
+
 def load_location(path: Path) -> list[LocationPoint]:
     """Load and parse location points from location.json in the directory."""
     # Safety / Failure Modes:
@@ -14,14 +19,14 @@ def load_location(path: Path) -> list[LocationPoint]:
     location_path = path / "location.json"
     if not location_path.exists():
         return []
-    return parse_location(_read_json(location_path))
+    return _in_date_order(parse_location(_read_json(location_path)))
 
 
 def load_location_all(path: Path) -> list[LocationPoint]:
     """Load and parse location points from location_all.json if present, falling back to location.json."""
     location_all_path = path / "location_all.json"
     if location_all_path.exists():
-        return parse_location(_read_json(location_all_path))
+        return _in_date_order(parse_location(_read_json(location_all_path)))
     return load_location(path)
 
 
