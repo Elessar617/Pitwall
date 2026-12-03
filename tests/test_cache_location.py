@@ -137,13 +137,17 @@ def test_help_at_80_columns_holds_the_default_cache_path_in_one_piece(monkeypatc
     assert any(path in line for line in lines)
 
 
-@pytest.mark.parametrize("argv", [["--db-path=~/x.db"], ["--db-path", "~/x.db"]], ids=["equals", "separate"])
-def test_db_path_expands_a_leading_home_mark(tmp_path, monkeypatch, argv):
+@pytest.mark.parametrize(
+    ("argv", "name"),
+    [(["--db-path=~/x.db"], "x.db"), (["--db-path", "~/x.db"], "x.db"), (["--db-path", "~"], "")],
+    ids=["equals", "separate", "bare"],
+)
+def test_db_path_expands_a_leading_home_mark(tmp_path, monkeypatch, argv, name):
     monkeypatch.setenv("HOME", str(tmp_path))
 
     args = parse_args(argv)
 
-    assert args.db_path == str(tmp_path / "x.db")
+    assert args.db_path == str(tmp_path / name)
 
 
 @pytest.mark.parametrize("path", ["a/b.db", "/home/someone/x.db", "a/~/b.db", "x~.db", "~x.db"])

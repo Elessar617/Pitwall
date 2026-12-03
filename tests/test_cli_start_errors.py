@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from textual.screen import Screen
 
 from pitwall.app import PitwallApp
 from pitwall.cli import main
@@ -109,12 +110,32 @@ class StoppedApp:
         return None
 
 
-def test_an_error_in_on_mount_under_a_headless_run_gives_exit_code_1(tmp_path, monkeypatch):
-    def broken_mount(self):
+class BrokenScreen(Screen):
+    """A screen that fails when it opens."""
+
+    def on_mount(self):
         raise RuntimeError("the screen cannot start")  # noqa: TRY003 - made-up failure for the test
 
+
+def fail_in_on_mount(app):
+    raise RuntimeError("the app cannot start")  # noqa: TRY003 - made-up failure for the test
+
+
+def fail_in_a_worker(app):
+    async def broken_work():
+        raise RuntimeError("the work stopped")  # noqa: TRY003 - made-up failure for the test
+
+    app.run_worker(broken_work())
+
+
+def fail_in_a_screen(app):
+    app.push_screen(BrokenScreen())
+
+
+@pytest.mark.parametrize("failure", [fail_in_on_mount, fail_in_a_worker, fail_in_a_screen])
+def test_an_error_under_a_headless_run_gives_exit_code_1(tmp_path, monkeypatch, failure):
     real_run = PitwallApp.run
-    monkeypatch.setattr("pitwall.app.PitwallApp.on_mount", broken_mount)
+    monkeypatch.setattr("pitwall.app.PitwallApp.on_mount", failure)
     monkeypatch.setattr("pitwall.app.PitwallApp.run", lambda self: real_run(self, headless=True))
 
     code = main(["--db-path", str(tmp_path / "x.db")])

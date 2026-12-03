@@ -14,6 +14,7 @@ from pitwall.screens import StrategyScreen
 
 NO_REPLAY = "Strategy game requires a replay — start pitwall with --replay <fixtures-dir>."
 COMMIT_PROMPT = "Strategy — commit a plan to start the race."
+LOAD_FAILED = "Strategy game unavailable — failed to load replay data."
 FIRST_DRAFT = "Driver: 1 NOR · Up/Down select · Enter confirm"
 WIZARD_PRESSES = ["enter", "2", "2", "enter", "1", "6", "enter", "1", "4"]
 GAME_OVER_PREFIX = "Game over · NOR · final score "
@@ -229,6 +230,25 @@ async def test_the_first_show_loads_once(injected_store, excerpt_dir, monkeypatc
 
         assert len(calls) == 1
         assert isinstance(app.screen, StrategyScreen)
+    await client.aclose()
+
+
+async def test_return_after_a_failed_load_does_not_start_the_load_again(injected_store, tmp_path, monkeypatch):
+    _conn, client, store, _requests = injected_store
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    calls = count_load_session(monkeypatch)
+    app = make_app(store, SleepGate(), replay_dir=str(empty))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await goto_game(app, pilot)
+        w = widgets(app.screen)
+        await settle(pilot, lambda: text(w["status"]) == LOAD_FAILED)
+
+        await leave_and_return(pilot)
+        await app.workers.wait_for_complete()
+
+        assert text(widgets(app.screen)["status"]) == LOAD_FAILED
+        assert len(calls) == 1
     await client.aclose()
 
 
