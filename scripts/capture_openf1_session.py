@@ -1,223 +1,334 @@
 #!/usr/bin/env python3
-# ruff: noqa: C901  (operator capture script: end-to-end flow in one function is intentional)
 """OpenF1 Session Capture Script.
 
-Downloads stream endpoints and multi-driver location chunks.
+Downloads stream endpoints and multi-driver location chunks of one finished session.
+The script uses only the standard library, so plain python3 runs it.
+
+Exit codes:
+  0  complete capture
+  2  usage error
+  3  incomplete capture: the manifest lists every gap and the captured files stay on disk
+
+The script sends at most one request every 2.1 seconds. That stays below the OpenF1 limit of
+30 requests per minute and 3 per second for clients without a subscription.
 """
 
 import argparse
 import datetime
+import http.client
 import json
 import os
 import sys
 import time
-import urllib.parse
+import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_INCOMPLETE = 3
 
 MAX_DRIVERS_CAP = 40
 MAX_WINDOWS_CAP = 200
+STREAMS = ("drivers", "laps", "position", "intervals", "stints", "pit", "race_control")
+
+# Spacing of 2.1 s allows at most 29 requests in any closed 60 s window.
+MIN_INTERVAL_S = 2.1
+# Total attempts per URL: the first try plus three retries. Only 429 and transport errors retry.
+MAX_ATTEMPTS = 4
+RETRY_AFTER_CAP_S = 60.0
+BACKOFF_BASE_S = 5.0
+REQUEST_TIMEOUT_S = 60.0
+RETRYABLE_STATUSES = (0, 429)  # status 0 marks a transport error
+
+Fetch = Callable[[str, float], tuple[int, Mapping[str, str], str]]
+Sleep = Callable[[float], None]
+Clock = Callable[[], float]
+Gap = dict[str, object]
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments."""
-    parser = argparse.ArgumentParser(description="Capture OpenF1 session data.")
+    parser = argparse.ArgumentParser(
+        description="Capture OpenF1 session data.",
+        epilog=(
+            "Exit codes:\n"
+            "  0  complete capture\n"
+            "  2  usage error\n"
+            "  3  incomplete capture (the manifest lists each gap)"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("meeting_key", type=int, help="Meeting key")
     parser.add_argument("session_key", type=int, help="Session key")
     parser.add_argument("--plan-only", action="store_true", help="Print plan URLs and exit")
     parser.add_argument("--date-start", type=str, default=None, help="Start time override")
     parser.add_argument("--date-end", type=str, default=None, help="End time override")
     parser.add_argument("--drivers", type=str, default=None, help="Comma-separated driver numbers")
-    return parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def location_windows(start_dt: datetime.datetime, end_dt: datetime.datetime) -> Iterator[tuple[str, str]]:
+    """Yield 10-minute (start, end) windows. The loop runs at most MAX_WINDOWS_CAP times."""
+    current_dt = start_dt
+    for _ in range(MAX_WINDOWS_CAP):
+        if current_dt >= end_dt:
+            return
+        next_dt = min(current_dt + datetime.timedelta(minutes=10), end_dt)
+        yield current_dt.strftime("%Y-%m-%dT%H:%M:%S"), next_dt.strftime("%Y-%m-%dT%H:%M:%S")
+        current_dt = next_dt
+
+
+def location_url(session_key: int, drv: int, start_s: str, end_s: str) -> str:
+    """Build the URL of one location window."""
+    return (
+        f"https://api.openf1.org/v1/location?session_key={session_key}"
+        f"&driver_number={drv}&date%3E{start_s}&date%3C{end_s}"
+    )
+
+
+def parse_bound(value: str) -> datetime.datetime:
+    """Parse an ISO time that may end in Z."""
+    return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def print_plan(session_key: int, date_start: str, date_end: str, drivers_str: str) -> None:
     """Print the planned URLs for plan-only mode."""
-    streams = ["drivers", "laps", "position", "intervals", "stints", "pit", "race_control"]
-    for stream in streams:
+    for stream in STREAMS:
         print(f"https://api.openf1.org/v1/{stream}?session_key={session_key}")
 
     drivers = [int(d.strip()) for d in drivers_str.split(",") if d.strip()]
-    start_dt = datetime.datetime.fromisoformat(date_start.replace("Z", "+00:00"))
-    end_dt = datetime.datetime.fromisoformat(date_end.replace("Z", "+00:00"))
-
+    start_dt = parse_bound(date_start)
+    end_dt = parse_bound(date_end)
     for drv in drivers:
-        current_dt = start_dt
-        window_count = 0
-        while current_dt < end_dt and window_count < MAX_WINDOWS_CAP:
-            window_count += 1
-            next_dt = min(current_dt + datetime.timedelta(minutes=10), end_dt)
-            start_s = current_dt.strftime("%Y-%m-%dT%H:%M:%S")
-            end_s = next_dt.strftime("%Y-%m-%dT%H:%M:%S")
-            url = (
-                f"https://api.openf1.org/v1/location?session_key={session_key}"
-                f"&driver_number={drv}&date%3E{start_s}&date%3C{end_s}"
-            )
-            print(url)
-            current_dt = next_dt
+        for start_s, end_s in location_windows(start_dt, end_dt):
+            print(location_url(session_key, drv, start_s, end_s))
 
 
-def make_request(url: str, retry: bool = True) -> tuple[int, str]:
-    """Execute HTTP request with 1.0s sleep and retry once."""
-    time.sleep(1.0)
-    headers = {"User-Agent": "pitwall-capture/1.0"}
+def real_fetch(url: str, timeout: float) -> tuple[int, Mapping[str, str], str]:
+    """Run one HTTP GET. Returns (status, headers, body). Status 0 means a transport error."""
     if not url.startswith("https://"):
-        raise ValueError("refusing non-https URL")  # noqa: TRY003
-    req = urllib.request.Request(url, headers=headers)  # noqa: S310 - https enforced above
+        raise ValueError("refusing non-https URL")  # noqa: TRY003 - one-off guard, no custom exception needed
+    req = urllib.request.Request(url, headers={"User-Agent": "pitwall-capture/1.0"})  # noqa: S310 - https enforced above
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - scheme validated above
-            return resp.status, resp.read().decode("utf-8")
-    except Exception as e:
-        if retry:
-            time.sleep(1.0)
-            return make_request(url, retry=False)
-        sys.stderr.write(f"request failed after retry: {url}: {e}\n")
-        return 0, str(e)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - scheme validated above
+            return resp.status, dict(resp.headers.items()), resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        # No caller reads the body of an error answer, so it stays unread: one less read that can fail.
+        with exc:
+            return exc.code, dict(exc.headers.items()), ""
+    except (urllib.error.URLError, OSError, http.client.HTTPException, UnicodeDecodeError) as exc:
+        # Failure mode: no usable answer (no connection, a body cut short, or bytes that are not UTF-8).
+        return 0, {}, str(exc)
 
 
-def fetch_stream_data(session_key: int, endpoint: str, fixtures_dir: str) -> list[dict]:
-    """Fetch data for a stream endpoint and write to a file."""
-    url = f"https://api.openf1.org/v1/{endpoint}?session_key={session_key}"
-    status, body = make_request(url)
+def retry_wait(status: int, headers: Mapping[str, str], attempt: int) -> float:
+    """Return the seconds to wait before a retry. The result never exceeds RETRY_AFTER_CAP_S."""
+    raw = {key.lower(): value for key, value in headers.items()}.get("retry-after")
+    if status == 429 and raw is not None:
+        try:
+            seconds = float(raw)
+        except ValueError:
+            seconds = -1.0
+        if seconds >= 0.0:  # a NaN or negative value falls through to the backoff
+            return min(seconds, RETRY_AFTER_CAP_S)
+    return min(BACKOFF_BASE_S * 2**attempt, RETRY_AFTER_CAP_S)
+
+
+class RateLimitedClient:
+    """GET client that spaces requests and retries 429 answers a bounded number of times."""
+
+    def __init__(self, fetch: Fetch, sleep: Sleep, clock: Clock) -> None:
+        self._fetch = fetch
+        self._sleep = sleep
+        self._clock = clock
+        self._last_sent: float | None = None
+
+    def _pace(self) -> None:
+        if self._last_sent is not None:
+            wait = MIN_INTERVAL_S - (self._clock() - self._last_sent)
+            if wait > 0:
+                self._sleep(wait)
+        self._last_sent = self._clock()
+
+    def get(self, url: str) -> tuple[int, str]:
+        """Return (status, body). Make at most MAX_ATTEMPTS requests for one URL."""
+        status, body = 0, ""
+        for attempt in range(MAX_ATTEMPTS):
+            self._pace()
+            status, headers, body = self._fetch(url, REQUEST_TIMEOUT_S)
+            if status not in RETRYABLE_STATUSES:
+                return status, body
+            if attempt < MAX_ATTEMPTS - 1:
+                self._sleep(retry_wait(status, headers, attempt))
+        sys.stderr.write(f"giving up after {MAX_ATTEMPTS} attempts: {url}\n")
+        return status, body
+
+
+def fetch_rows(client: RateLimitedClient, url: str) -> tuple[list[dict] | None, str | None]:
+    """Return (rows, None) on success or (None, cause) on failure. HTTP 404 means no rows."""
+    status, body = client.get(url)
+    if status == 404:
+        return [], None
+    if status == 0:
+        return None, "transport error"
     if status != 200:
-        sys.stderr.write(f"capture FAILED for {endpoint}: HTTP {status} — no fixture written\n")
-        return []
+        return None, f"HTTP {status}"
     try:
         data = json.loads(body)
-    except json.JSONDecodeError as exc:
-        sys.stderr.write(f"capture FAILED for {endpoint}: non-JSON body ({exc}) — no fixture written\n")
-        return []
-    filepath = os.path.join(fixtures_dir, f"{endpoint}.json")
-    with open(filepath, "w", encoding="utf-8") as f:
+    except json.JSONDecodeError:
+        return None, "non-JSON body"
+    if not isinstance(data, list):
+        return None, "JSON is not a list"
+    if not all(isinstance(row, dict) for row in data):
+        return None, "JSON is not a list of objects"
+    return data, None
+
+
+def write_json(path: Path, data: object) -> None:
+    """Write data as indented JSON."""
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
-    return data
+
+
+def capture_streams(client: RateLimitedClient, session_key: int, fixtures_dir: Path, gaps: list[Gap]) -> list[dict]:
+    """Fetch the primary streams. Return the drivers rows and append a gap for each failure."""
+    drivers_data: list[dict] = []
+    for stream in STREAMS:
+        rows, cause = fetch_rows(client, f"https://api.openf1.org/v1/{stream}?session_key={session_key}")
+        if rows is None:
+            sys.stderr.write(f"capture FAILED for {stream}: {cause} — no fixture written\n")
+            gaps.append({"kind": "stream", "name": stream, "cause": cause})
+            continue
+        write_json(fixtures_dir / f"{stream}.json", rows)
+        if stream == "drivers":
+            drivers_data = rows
+    return drivers_data
+
+
+def resolve_bounds(
+    client: RateLimitedClient, session_key: int, date_start: str | None, date_end: str | None, gaps: list[Gap]
+) -> tuple[datetime.datetime, datetime.datetime] | None:
+    """Return the session time bounds, or None after recording a gap."""
+    cause = "no start or end time"
+    if not date_start or not date_end:
+        rows, fetch_cause = fetch_rows(client, f"https://api.openf1.org/v1/sessions?session_key={session_key}")
+        cause = fetch_cause or "session not found"
+        if rows:
+            date_start, date_end = rows[0].get("date_start"), rows[0].get("date_end")
+    if date_start and date_end:
+        try:
+            return parse_bound(date_start), parse_bound(date_end)
+        except ValueError:
+            cause = "invalid start or end time"
+    sys.stderr.write(f"Error: could not resolve session start and end times ({cause}).\n")
+    gaps.append({"kind": "session_times", "cause": cause})
+    return None
 
 
 def fetch_locations(
-    session_key: int, drv: int, start_dt: datetime.datetime, end_dt: datetime.datetime
-) -> tuple[list[dict], bool]:
-    """Fetch a driver's locations in 10-minute windows. Returns (points, any_window_failed)."""
-    locs = []
-    any_failed = False
-    current_dt = start_dt
-    window_count = 0
-    while current_dt < end_dt and window_count < MAX_WINDOWS_CAP:
-        window_count += 1
-        next_dt = min(current_dt + datetime.timedelta(minutes=10), end_dt)
-        start_s = current_dt.strftime("%Y-%m-%dT%H:%M:%S")
-        end_s = next_dt.strftime("%Y-%m-%dT%H:%M:%S")
-        url = (
-            f"https://api.openf1.org/v1/location?session_key={session_key}"
-            f"&driver_number={drv}&date%3E{start_s}&date%3C{end_s}"
-        )
-        status, body = make_request(url)
-        if status == 200:
-            try:
-                chunk = json.loads(body)
-            except json.JSONDecodeError as exc:
-                sys.stderr.write(f"location window parse FAILED ({exc}) — window skipped\n")
-                chunk = None
-                any_failed = True
-            if isinstance(chunk, list):
-                locs.extend(chunk)
-        elif status != 404:
-            sys.stderr.write(f"location window FAILED: HTTP {status} — window skipped\n")
-            any_failed = True
-        current_dt = next_dt
-    return locs, any_failed
+    client: RateLimitedClient,
+    session_key: int,
+    drv: int,
+    bounds: tuple[datetime.datetime, datetime.datetime],
+    gaps: list[Gap],
+) -> list[dict]:
+    """Fetch a driver's locations in 10-minute windows and append a gap for each failed window."""
+    points: list[dict] = []
+    for start_s, end_s in location_windows(*bounds):
+        rows, cause = fetch_rows(client, location_url(session_key, drv, start_s, end_s))
+        if rows is None:
+            sys.stderr.write(f"location window FAILED: {cause} — window skipped\n")
+            gaps.append(
+                {"kind": "location_window", "driver_number": drv, "start": start_s, "end": end_s, "cause": cause}
+            )
+            continue
+        points.extend(rows)
+    return points
 
 
-def run_network_capture(meeting_key: int, session_key: int, date_start: str | None, date_end: str | None) -> None:
-    """Execute actual network capture process."""
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    repo_root = os.path.abspath(os.path.join(script_dir, ".."))
-    fixtures_dir = os.path.join(repo_root, "data", "fixtures", f"{meeting_key}_{session_key}")
-    os.makedirs(fixtures_dir, exist_ok=True)
+def driver_numbers(rows: list[dict]) -> list[int]:
+    """Return the sorted driver numbers of the rows. A row without a whole number is skipped."""
+    numbers = {row.get("driver_number") for row in rows}
+    return sorted(n for n in numbers if isinstance(n, int) and not isinstance(n, bool))[:MAX_DRIVERS_CAP]
 
-    # Fetch 7 primary streams
-    streams = ["drivers", "laps", "position", "intervals", "stints", "pit", "race_control"]
-    drivers_data = []
-    streams_written = 0
-    for stream in streams:
-        data = fetch_stream_data(session_key, stream, fixtures_dir)
-        if data:
-            streams_written += 1
-        if stream == "drivers":
-            drivers_data = data
-    if streams_written == 0:
-        sys.stderr.write("Capture ABORTED: every primary stream failed — no manifest written.\n")
-        sys.exit(1)
 
-    # Extract driver list
-    drv_nums = sorted({int(d["driver_number"]) for d in drivers_data if "driver_number" in d})
-    drv_nums = drv_nums[:MAX_DRIVERS_CAP]
+def location_order(point: dict) -> tuple[str, int]:
+    """Sort key for location rows. A missing or wrong-typed field sorts first and never raises."""
+    date, number = point.get("date"), point.get("driver_number")
+    return (date if isinstance(date, str) else "", number if isinstance(number, int) else 0)
 
-    # Resolve date bounds
-    if not date_start or not date_end:
-        url = f"https://api.openf1.org/v1/sessions?session_key={session_key}"
-        status, body = make_request(url)
-        if status == 200:
-            try:
-                s_data = json.loads(body)
-                if s_data:
-                    date_start = s_data[0].get("date_start")
-                    date_end = s_data[0].get("date_end")
-            except json.JSONDecodeError as exc:
-                sys.stderr.write(f"session lookup parse FAILED: {exc}\n")
-    if not date_start or not date_end:
-        sys.stderr.write("Error: Could not resolve session start/end times.\n")
-        sys.exit(1)
 
-    start_dt = datetime.datetime.fromisoformat(date_start.replace("Z", "+00:00"))
-    end_dt = datetime.datetime.fromisoformat(date_end.replace("Z", "+00:00"))
+def default_fixtures_root() -> Path:
+    """Return data/fixtures under the repository root."""
+    return Path(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "fixtures")))
 
-    # Fetch location data for all drivers
-    all_locations = []
-    location_failed = False
-    for drv in drv_nums:
-        drv_locs, drv_failed = fetch_locations(session_key, drv, start_dt, end_dt)
-        all_locations.extend(drv_locs)
-        location_failed = location_failed or drv_failed
 
-    # A total location failure (every window errored, nothing collected) must NOT
-    # masquerade as a genuinely-empty session — abort before writing fixtures.
-    if location_failed and not all_locations:
-        sys.stderr.write("Capture ABORTED: every location window failed — no location.json or manifest written.\n")
-        sys.exit(1)
+def run_network_capture(
+    meeting_key: int,
+    session_key: int,
+    date_start: str | None,
+    date_end: str | None,
+    *,
+    fetch: Fetch = real_fetch,
+    sleep: Sleep = time.sleep,
+    clock: Clock = time.monotonic,
+    fixtures_root: Path | None = None,
+) -> int:
+    """Run the capture and return the exit code. Captured files stay on disk after a gap."""
+    fixtures_dir = (fixtures_root or default_fixtures_root()) / f"{meeting_key}_{session_key}"
+    fixtures_dir.mkdir(parents=True, exist_ok=True)
+    client = RateLimitedClient(fetch, sleep, clock)
+    gaps: list[Gap] = []
 
-    # Sort locations chronologically
-    all_locations.sort(key=lambda p: (p.get("date", ""), p.get("driver_number", 0)))
+    drv_nums = driver_numbers(capture_streams(client, session_key, fixtures_dir, gaps))
+    if not drv_nums and not any(gap.get("name") == "drivers" for gap in gaps):
+        # Guard: a wrong session key answers 404 for each stream. Without this gap,
+        # a capture with no data would pass as complete.
+        sys.stderr.write("capture FAILED for drivers: no drivers — wrong session key, or no data yet\n")
+        gaps.append({"kind": "stream", "name": "drivers", "cause": "no drivers"})
 
-    # Save locations
-    loc_path = os.path.join(fixtures_dir, "location.json")
-    with open(loc_path, "w", encoding="utf-8") as f:
-        json.dump(all_locations, f, indent=2)
+    locations: list[dict] = []
+    bounds = resolve_bounds(client, session_key, date_start, date_end, gaps)
+    if bounds is not None:
+        for drv in drv_nums:
+            locations.extend(fetch_locations(client, session_key, drv, bounds, gaps))
+        locations.sort(key=location_order)
+        # An all-failed run writes no location.json, so the gaps cannot pass for an empty session.
+        if locations or not gaps:
+            write_json(fixtures_dir / "location.json", locations)
 
-    # Write simple manifest
     manifest = {
         "meeting_key": meeting_key,
         "session_key": session_key,
         "captured_at": datetime.datetime.now(datetime.UTC).isoformat(),
         "driver_count": len(drv_nums),
-        "location_records": len(all_locations),
+        "location_records": len(locations),
+        "complete": not gaps,
+        "gaps": gaps,
     }
-    manifest_path = os.path.join(fixtures_dir, "manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2)
+    write_json(fixtures_dir / "manifest.json", manifest)
+    if gaps:
+        sys.stderr.write(f"Capture INCOMPLETE: {len(gaps)} gap(s) listed in {fixtures_dir / 'manifest.json'}\n")
+        return EXIT_INCOMPLETE
+    print(fixtures_dir / "manifest.json")
+    return EXIT_OK
 
 
-def main() -> None:
-    """Main script runner."""
-    args = parse_args()
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the script and return the exit code."""
+    args = parse_args(argv)
 
     if args.plan_only:
         if not args.date_start or not args.date_end or not args.drivers:
             sys.stderr.write("Usage error: --plan-only requires overrides.\n")
-            sys.exit(2)
+            return EXIT_USAGE
         print_plan(args.session_key, args.date_start, args.date_end, args.drivers)
-        sys.exit(0)
+        return EXIT_OK
 
-    run_network_capture(args.meeting_key, args.session_key, args.date_start, args.date_end)
+    return run_network_capture(args.meeting_key, args.session_key, args.date_start, args.date_end)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
