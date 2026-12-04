@@ -60,3 +60,17 @@ async def test_schedule_failure_shows_the_schedule_text():
         assert [(t.severity, t.markup) for t in toasts] == [("error", False)]
         assert toasts[0].message.endswith("[bold]down[/bold][2J")
         assert rig.fake.requests == []
+
+
+async def test_a_missing_store_shows_the_schedule_text_and_no_toast():
+    rig = make_screen_rig(Conn())
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await rig.app.workers.wait_for_complete()
+        rig.app.store = None
+        await pilot.press("l")
+        status, table, _ = parts_of(rig)
+        await wait_until(pilot, lambda: str(status.content) == notices.NO_SCHEDULE, "schedule text")
+
+        assert table.display is False
+        assert notifications(rig.app) == []
+        assert rig.fake.requests == []

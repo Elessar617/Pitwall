@@ -8,6 +8,9 @@ from datetime import UTC, datetime, timedelta
 from f1feed_fakes import (
     GUARD_S,
     Conn,
+    FakeClock,
+    FakeFeed,
+    ManualSleep,
     WaitFor,
     change_record,
     good_script,
@@ -28,7 +31,7 @@ from feed_live_fakes import (
 
 from pitwall.f1feed.merge import apply_change
 from pitwall.feedsource.mapping import snapshot_events
-from pitwall.feedsource.source import FeedSource
+from pitwall.feedsource.source import FeedOptions, FeedSource
 from pitwall.openf1.replay import TickSource
 from pitwall.screens.live_timing import fold_events
 
@@ -218,3 +221,15 @@ async def test_age_grows_with_the_clock_when_no_event_arrives():
     assert rig.source.age_s(NOW0) == 0.0
     assert rig.source.age_s(NOW0 + timedelta(seconds=5)) == 5.0
     assert rig.source.age_s(NOW0 + timedelta(seconds=125)) == 125.0
+
+
+async def test_the_default_clock_is_the_utc_wall_clock():
+    fake = FakeFeed(Conn(script=good_script(WaitFor(asyncio.Event()))))
+    source = FeedSource(FeedOptions(transport=fake.transport(), sleep=ManualSleep(), monotonic=FakeClock()))
+
+    await take(source, 1)
+
+    head = source.data_head
+    assert head is not None
+    assert head.utcoffset() == timedelta(0)
+    assert abs(head - datetime.now(UTC)) < timedelta(minutes=5)

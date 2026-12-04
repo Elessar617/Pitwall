@@ -451,3 +451,23 @@ def test_mapping_does_not_change_the_event_or_the_state():
     stints_from_state(state)
 
     assert (event, state) == before
+
+
+def test_the_key_frame_marker_is_no_timing_app_line():
+    line = {"Stints": [{"Compound": "SOFT", "TotalLaps": 2, "StartLaps": 0}]}
+    state = state_of(TimingAppData={"Lines": {"_kf": True, "5": line}})
+
+    result = stints_from_state(state)
+
+    assert _pins(result.items, 5) == [(1, "SOFT", 1, 2, 0)]
+    assert result.skipped == 0
+
+
+def test_change_events_ignores_an_event_that_is_no_change():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    snapshot = FeedEvent("snapshot", 1, None, {}, None, state)
+    untimed = FeedEvent("change", 1, "TimingData", {"Lines": {"1": {"Position": "2"}}}, None, state)
+
+    assert change_events(book, snapshot) == (book, [])
+    assert change_events(book, untimed) == (book, [])

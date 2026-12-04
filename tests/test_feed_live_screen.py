@@ -3,8 +3,17 @@
 import asyncio
 
 import rich.text
-from f1feed_fakes import Conn, WaitFor, snapshot_record, sse
-from feed_live_fakes import cells, head_script, make_screen_rig, parts_of, race_state, show_tower
+from f1feed_fakes import Conn, WaitFor, good_script, snapshot_record, sse
+from feed_live_fakes import (
+    cells,
+    head_script,
+    make_screen_rig,
+    open_feed_live,
+    parts_of,
+    race_state,
+    show_tower,
+)
+from live_screen_fakes import wait_until
 
 from pitwall.feedsource import notices
 from pitwall.screens.feed_live import FeedLiveScreen
@@ -98,3 +107,15 @@ async def test_markup_and_control_characters_in_feed_text_render_as_plain_text()
         assert status.content.spans == []
         assert isinstance(map_widget.content, rich.text.Text)
         assert map_widget.content.spans == []
+
+
+async def test_the_table_stays_hidden_until_the_feed_lists_drivers():
+    rig = make_screen_rig(Conn(script=good_script(WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await open_feed_live(rig, pilot)
+        status, table, map_widget = parts_of(rig)
+        await wait_until(pilot, lambda: str(status.content).startswith("Live · "), "data status")
+
+        assert table.display is False
+        assert map_widget.display is False
+        assert table.row_count == 0

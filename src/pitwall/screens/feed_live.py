@@ -100,7 +100,8 @@ class FeedLiveScreen(LiveTimingScreen):
                     self._take_tick(tick, source, table, map_widget)
         finally:
             self._source = None
-        self._show_stop(source)
+        if source.stop is not None:
+            self._show_stop(source.stop)
 
     def _restart_view(self, source: FeedSource) -> None:
         """Drop the folded state of the old connection and tell the user, once for each restart."""
@@ -137,13 +138,11 @@ class FeedLiveScreen(LiveTimingScreen):
             map_widget.update(plain_text(notices.MAP_NOTICE))
         map_widget.border_title = MAP_TITLE if map_widget.display else ""
 
-    def _show_stop(self, source: FeedSource) -> None:
+    def _show_stop(self, text: str) -> None:
         """Show the stop text in the status line and in one error toast."""
-        if source.stop is None:
-            return
-        self._status_base = source.stop
+        self._status_base = text
         self._refresh_display()
-        self.app.show_error(source.stop)
+        self.app.show_error(text)
 
     def _refresh_age(self) -> None:
         """Re-read the clock and update the status line only. A timer calls it once for each second."""
