@@ -178,10 +178,15 @@ class FeedSource:
         self.skipped = self._driver_skips + self._stint_skips
 
     def _note_connection(self, event: FeedEvent) -> None:
-        """Count a new generation when the client reconnects. The first snapshot is generation 0."""
+        """Count a new generation when the client reconnects. The first snapshot is generation 0.
+
+        A reconnect is no restart of the source, so it clears the notice of the last restart. The screen then
+        shows the RESTARTING toast once for each restart and never for a reconnect.
+        """
         if event.connection > self._connection:
             if self._connection:
                 self.generation += 1
+                self.notice = None
             self._connection = event.connection
 
     def _tick(self, event: FeedEvent) -> ReplayTick:

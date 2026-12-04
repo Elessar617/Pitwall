@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 from conftest import notifications
-from f1feed_fakes import Conn, WaitFor, change_record, snapshot_record, sse
+from f1feed_fakes import Conn, Drop, WaitFor, change_record, snapshot_record, sse
 from feed_live_fakes import (
     NOW0,
     feed_screen,
@@ -67,6 +67,25 @@ async def test_an_out_of_range_change_stamp_restarts_and_keeps_the_screen(stamp)
         assert all(worker.error is None for worker in feed_screen(rig).workers)
         assert toasts_of(rig.app) == [(notices.RESTARTING.format(n=1, m=3), "warning", False)]
         assert str(parts_of(rig)[0].content) == FRESH
+
+
+async def test_a_client_reconnect_after_a_restart_shows_no_second_toast():
+    first = Conn(script=head_script(bad_change()))
+    second = Conn(conn_id="id-2", script=head_script(Drop()))
+    third = Conn(conn_id="id-3", script=race_snapshot_script())
+    rig = make_screen_rig(first, second, third)
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 22)
+
+        (await rig.sleep.arrived(2.0)).release()
+        await wait_until(pilot, lambda: rig.fake.negotiates == 2, "second negotiate")
+        (await rig.sleep.arrived(2.0)).release()
+        await wait_until(pilot, lambda: table.row_count == 3, "tower of the third snapshot")
+
+        assert rig.fake.negotiates == 3
+        assert feed_screen(rig)._source is not None
+        assert set(feed_screen(rig)._state[0]) == {1, 3, 63}
+        assert toasts_of(rig.app) == [(notices.RESTARTING.format(n=1, m=3), "warning", False)]
 
 
 async def test_fatal_error_shows_the_stop_text_in_status_and_toast():

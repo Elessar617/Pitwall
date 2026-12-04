@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
-from f1feed_fakes import Conn, Raise, WaitFor, change_record, good_script, sse
+from f1feed_fakes import Conn, Drop, Raise, WaitFor, change_record, good_script, sse
 from feed_live_fakes import TickPump, drain, fixture_script, fixture_snapshot_state, make_rig
 
 from pitwall.f1feed import FeedDroppedError, FeedPolicy, FeedProtocolError, FeedRefusedError, FeedTooLargeError
@@ -107,6 +107,26 @@ async def test_a_bad_change_stamp_raises_the_bad_timestamp_error_with_no_context
     assert [str(exc) for exc in seen] == [str(FeedProtocolError(BAD_TIMESTAMP))]
     assert seen[0].__context__ is None
     assert seen[0].__cause__ is None
+
+
+async def test_a_client_reconnect_clears_the_restart_notice():
+    first = Conn(script=good_script(_bad_change()))
+    second = Conn(conn_id="id-2", script=good_script(Drop()))
+    third = Conn(conn_id="id-3", script=good_script(WaitFor(asyncio.Event())))
+    rig = make_rig(first, second, third)
+    pump = TickPump(rig.source)
+
+    await pump.next()
+    (await rig.sleep.arrived(2.0)).release()
+    await pump.next()
+    assert rig.source.notice == notices.RESTARTING.format(n=1, m=3)
+    (await rig.sleep.arrived(2.0)).release()
+    await pump.next()
+
+    assert rig.fake.negotiates == 3
+    assert (rig.source.generation, rig.source.restarts) == (2, 1)
+    assert rig.source.notice is None
+    await pump.stop()
 
 
 async def test_restart_waits_are_2_4_8_then_stop():
