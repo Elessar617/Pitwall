@@ -26,7 +26,7 @@ def tag_matches(tag: str, version: str) -> bool:
     return version != "" and tag == "v" + version
 
 
-def _read_version(path: Path) -> str | None:
+def read_version(path: Path) -> str | None:
     """Return the project version, or None when the file is missing, is not TOML, or holds no version."""
     try:
         version = tomllib.loads(path.read_text(encoding="utf-8"))["project"]["version"]
@@ -44,7 +44,7 @@ def main(argv: Sequence[str] | None = None, *, pyproject: Path = PYPROJECT) -> i
     )
     parser.add_argument("tag", help="The tag name, for example v0.4.0.")
     args = parser.parse_args(argv)
-    version = _read_version(pyproject)
+    version = read_version(pyproject)
     if version is None:
         sys.stderr.write(f"check_release_tag: cannot read the version from {pyproject}\n")
         return EXIT_NO_VERSION

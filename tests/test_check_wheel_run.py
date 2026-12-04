@@ -184,6 +184,30 @@ def test_a_failed_check_exits_1_names_it_and_runs_the_other_checks(capsys, check
     assert [call.step for call in runner.calls] == list(STEPS)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param("not toml [", id="not-toml"),
+        pytest.param("[tool]\n", id="no-project"),
+        pytest.param('project = "x"\n', id="project-not-a-table"),
+        pytest.param("[project]\nversion = 4\n", id="version-not-a-string"),
+    ],
+)
+def test_a_version_that_cannot_be_read_exits_3_and_runs_nothing(capsys, tmp_path, text):
+    path = tmp_path / "pyproject.toml"
+    if text is not None:
+        path.write_text(text, encoding="utf-8")
+    runner = FakeRunner()
+
+    code = main([], runner=runner, pyproject=path)
+
+    captured = capsys.readouterr()
+    assert (code, captured.out) == (3, "")
+    assert captured.err == "check_wheel: tool step failed: build: cannot read the version from pyproject.toml\n"
+    assert runner.calls == []
+
+
 def test_a_failed_check_with_verbose_still_names_each_passing_check(capsys):
     _, _, err, _ = _run(capsys, ["--verbose"], **BREAKS["metadata"])
 

@@ -14,11 +14,12 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import tomllib
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
+
+from check_release_tag import PYPROJECT, read_version
 
 ROOT = Path(__file__).resolve().parent.parent
 PROBE_FILE = Path(__file__).resolve().with_name("wheel_demo_probe.py")
@@ -287,9 +288,11 @@ def _clean_runs(runner: Runner, venv: Path, work: Path) -> tuple[dict[str, str],
     return versions, probe_text, home, sorted(path.name for path in cwd.iterdir())
 
 
-def _project_version() -> str:
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    return data["project"]["version"]
+def _project_version(pyproject: Path) -> str:
+    version = read_version(pyproject)
+    if version is None:
+        raise StepFailed("build", "cannot read the version from pyproject.toml")
+    return version
 
 
 def run_checks(runner: Runner, work: Path, version: str) -> list[tuple[str, list[str]]]:
@@ -341,11 +344,12 @@ def _report(results: Sequence[tuple[str, list[str]]], verbose: bool) -> int:
     return EXIT_CHECK_FAILED if failed else EXIT_OK
 
 
-def main(argv: Sequence[str] | None = None, *, runner: Runner = run_command) -> int:
+def main(argv: Sequence[str] | None = None, *, runner: Runner = run_command, pyproject: Path = PYPROJECT) -> int:
     args = build_parser().parse_args(argv)
     try:
+        version = _project_version(pyproject)
         with tempfile.TemporaryDirectory(prefix="check_wheel_") as work:
-            results = run_checks(runner, Path(work), _project_version())
+            results = run_checks(runner, Path(work), version)
     except StepFailed as exc:
         sys.stderr.write(f"check_wheel: tool step failed: {exc.step}: {exc.reason}\n")
         return EXIT_TOOL_FAILED
