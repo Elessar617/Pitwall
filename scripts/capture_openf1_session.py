@@ -24,7 +24,6 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from urllib.parse import urlparse
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -128,16 +127,14 @@ def print_plan(session_key: int, date_start: str, date_end: str, drivers_str: st
         sys.stderr.write(f"Plan cut at {MAX_WINDOWS_CAP} windows for each driver.\n")
 
 
-class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
-    """Follow a redirect only when its target is https. A refused redirect ends as an HTTPError of the 3xx code."""
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow no redirect. Each redirect is the answer, and urllib raises an HTTPError of its code without a read of the body."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urlparse(newurl).scheme.lower() != "https":
-            return None
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        return None
 
 
-OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
+OPENER = urllib.request.build_opener(NoRedirects)
 
 
 def real_fetch(url: str, timeout: float) -> tuple[int, Mapping[str, str], str]:
