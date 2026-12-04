@@ -10,3 +10,5 @@ MAX_ANSWER_BYTES = 16_384
 MAX_LIST_ITEMS = 2_000
 # The widest dict in the recording has 22 keys.
 MAX_DICT_KEYS = 1_000
+# A replay of Practice 2 gives 5146 nodes at the end (a node is a dict, a list or a leaf value). The budget is about 39 times that.
+MAX_STATE_NODES = 200_000

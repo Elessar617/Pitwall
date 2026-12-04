@@ -1,11 +1,13 @@
 """Merge feed changes into one state for each topic, with copy on write and bounds on growth."""
 
 import copy
+from typing import Any
 
 import pytest
 
-from pitwall.f1feed.errors import FeedProtocolError
-from pitwall.f1feed.limits import MAX_DEPTH, MAX_DICT_KEYS, MAX_LIST_ITEMS
+from pitwall.f1feed import merge
+from pitwall.f1feed.errors import FeedProtocolError, FeedTooLargeError
+from pitwall.f1feed.limits import MAX_DEPTH, MAX_DICT_KEYS, MAX_LIST_ITEMS, MAX_STATE_NODES
 from pitwall.f1feed.merge import FeedState, apply_change, start_state
 
 SUBSCRIBED = ("TimingData", "RaceControlMessages", "PitLaneTimeCollection", "LapCount")
@@ -56,8 +58,11 @@ def test_apply_change_does_not_change_its_input_or_earlier_states():
 def test_changing_an_event_change_does_not_change_any_state():
     snapshot = {"TimingData": {"Lines": {"1": {"Sectors": [1, 2]}}}, "LapCount": {"Laps": [1]}}
     start = start_state(snapshot, SUBSCRIBED)
-    change = {"Lines": {"1": {"Sectors": [7, {"t": 1}], "Extra": {"deep": [1]}}}, "New": [{"a": [1]}]}
-    replacing = [{"x": [1]}, 2]
+    sectors: list[Any] = [7, {"t": 1}]
+    deep: list[Any] = [1]
+    new_items: list[Any] = [{"a": [1]}]
+    change = {"Lines": {"1": {"Sectors": sectors, "Extra": {"deep": deep}}}, "New": new_items}
+    replacing: list[Any] = [{"x": [1]}, 2]
     after = apply_change(start, "TimingData", change)
     replaced = apply_change(after, "LapCount", {"Laps": replacing})
     whole = apply_change(replaced, "LapCount", replacing)
@@ -66,10 +71,10 @@ def test_changing_an_event_change_does_not_change_any_state():
     # The caller changes every mutable part of the inputs after the merge.
     snapshot["TimingData"]["Lines"]["1"]["Sectors"].append(99)
     snapshot["LapCount"]["Laps"].append(99)
-    change["Lines"]["1"]["Sectors"].append(99)
-    change["Lines"]["1"]["Sectors"][1]["t"] = 99
-    change["Lines"]["1"]["Extra"]["deep"].append(99)
-    change["New"][0]["a"].append(99)
+    sectors.append(99)
+    sectors[1]["t"] = 99
+    deep.append(99)
+    new_items[0]["a"].append(99)
     replacing[0]["x"].append(99)
     replacing.append(99)
 
@@ -276,3 +281,117 @@ def test_state_size_stays_at_the_cap_over_100000_new_keys():
 
     assert len(state.topics["TimingData"]["Lines"]) == MAX_DICT_KEYS
     assert state.dropped == 100_000 - MAX_DICT_KEYS
+
+
+def count_nodes(topics):
+    """Count the dicts, lists and leaf values of the topics. Keys do not count. The test's own simple walk."""
+    total = 0
+    stack = list(topics.values())
+    while stack:
+        item = stack.pop()
+        total += 1
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return total
+
+
+def test_the_node_budget_is_200000():
+    assert MAX_STATE_NODES == 200_000
+
+
+def test_start_state_counts_the_nodes_of_the_snapshot():
+    snapshot = {"TimingData": {"Lines": {"1": {"Gap": "+1", "Sectors": [1, 2]}}}, "LapCount": 3, "Heartbeat": {}}
+
+    state = start_state(snapshot, SUBSCRIBED)
+
+    # TimingData: dict, Lines, 1, Gap, Sectors, 2 items = 7. LapCount = 1. Heartbeat = 1.
+    assert state.nodes == 9
+    assert state.nodes == count_nodes(snapshot)
+
+
+def test_each_merge_keeps_the_node_count_equal_to_a_recount():
+    state = state_of(
+        TimingData={"Lines": {"1": {"Gap": "+1", "Sectors": [1, 2]}, "2": 5}},
+        RaceControlMessages={"Messages": [{"Message": "a"}]},
+        PitLaneTimeCollection={"PitTimes": {"1": {"a": 1}, "6": {"a": 6}}},
+    )
+    changes = [
+        ("TimingData", {"Lines": {"1": {"Gap": "+2", "New": {"x": [1, {"y": 2}]}}}}),
+        ("TimingData", {"Lines": {"2": {"now": "a dict"}}}),
+        ("TimingData", {"Lines": {"1": {"Sectors": [9]}}}),
+        ("TimingData", {"Lines": {"1": 0}}),
+        ("RaceControlMessages", {"Messages": {"4": {"Message": "pad"}, "0": {"Flag": "RED"}}}),
+        ("RaceControlMessages", {"Messages": {"_kf": True, "2": [1, 2]}}),
+        ("PitLaneTimeCollection", {"PitTimes": {"_deleted": ["1", "99"], "7": {"a": 7}}}),
+        ("PitLaneTimeCollection", {"PitTimes": {"_deleted": ["6"], "6": {"a": 8, "b": [1]}}}),
+        ("LapCount", {"CurrentLap": 1}),
+        ("LapCount", 5),
+        ("LapCount", [1, [2, 3]]),
+        ("CarData.z", {"ignored": 1}),
+        ("TimingData", {"Lines": {"1": None}}),
+    ]
+    assert state.nodes == count_nodes(state.topics)
+
+    for topic, change in changes:
+        state = apply_change(state, topic, change)
+        assert state.nodes == count_nodes(state.topics), (topic, change)
+
+
+def test_a_merge_counts_only_the_nodes_that_it_changes_and_never_walks_the_whole_state(monkeypatch):
+    wide = {str(number): {"a": [1, 2], "b": {"c": 1}} for number in range(MAX_DICT_KEYS)}
+    state = state_of(TimingData={"Lines": wide}, LapCount={"CurrentLap": 1})
+    assert state.nodes > 6_000
+    counted = []
+    real_count = merge._count
+
+    def spy(value):
+        result = real_count(value)
+        counted.append(result)
+        return result
+
+    monkeypatch.setattr(merge, "_count", spy)
+
+    after = apply_change(state, "TimingData", {"Lines": {"5": {"b": {"c": 2}}, "6": {"a": [7]}}})
+
+    assert sum(counted) < 20
+    assert after.nodes == state.nodes - 1
+
+
+def test_change_over_the_node_budget_is_dropped_and_counted():
+    filler = {str(number): [0] * 1_000 for number in range(MAX_STATE_NODES // 1_000 - 1)}
+    state = state_of(TimingData={"Lines": filler})
+    assert MAX_STATE_NODES - 1_000 < state.nodes < MAX_STATE_NODES - 600
+
+    fits = apply_change(state, "LapCount", {"a": list(range(500))})
+    over = apply_change(state, "LapCount", {"a": list(range(3_000))})
+
+    assert fits.dropped == 0
+    assert fits.nodes == state.nodes + 502
+    assert over.topics == state.topics
+    assert over.dropped == 1
+    assert over.nodes == state.nodes
+    assert "LapCount" not in over.topics
+
+
+def test_snapshot_over_the_node_budget_raises_too_large():
+    at_budget = {"Wide": [0] * (MAX_STATE_NODES - 1)}
+    start_state(at_budget, SUBSCRIBED)
+
+    with pytest.raises(FeedTooLargeError):
+        start_state({"Wide": [0] * MAX_STATE_NODES}, SUBSCRIBED)
+
+
+def test_node_count_stays_at_the_budget_under_the_security_probe():
+    state = state_of(TimingData={"Lines": {}})
+
+    for number in range(300):
+        # 30 new keys, each a dict of 30 leaves: 930 nodes. The 30 parent dicts stay far under MAX_DICT_KEYS.
+        keys = {f"n{number}_{outer}": {f"b{inner}": inner for inner in range(30)} for outer in range(30)}
+        state = apply_change(state, "TimingData", {"Wide": {f"w{number % 30}": keys}})
+        assert state.nodes <= MAX_STATE_NODES
+
+    assert state.dropped > 0
+    assert state.nodes == count_nodes(state.topics)
+    assert state.nodes > MAX_STATE_NODES - 1_000

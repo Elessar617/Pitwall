@@ -1,15 +1,17 @@
 """Merge each feed change into one state for each topic. Every merge is copy on write."""
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from pitwall.f1feed.errors import BAD_DELETED, BAD_INDEX, TOO_DEEP, FeedProtocolError
-from pitwall.f1feed.limits import MAX_DEPTH, MAX_DICT_KEYS, MAX_LIST_ITEMS
+from pitwall.f1feed.errors import BAD_DELETED, BAD_INDEX, TOO_DEEP, FeedProtocolError, FeedTooLargeError
+from pitwall.f1feed.limits import MAX_DEPTH, MAX_DICT_KEYS, MAX_LIST_ITEMS, MAX_STATE_NODES
 
 _DELETED = "_deleted"
 # `_kf` is a marker with no data. A change for a stored list ignores it.
 _KEY_FRAME = "_kf"
+# Stands for "no old value". It differs from None, because a None that the state holds (a padded list item) is a node.
+_MISSING: Any = object()
 # A decimal index with more digits than this is over MAX_LIST_ITEMS, so the code never builds a huge int.
 _MAX_INDEX_DIGITS = 9
 
@@ -19,18 +21,42 @@ class FeedState:
     """The merged state of the feed.
 
     The code never changes a dict or a list that a FeedState holds. `dropped` counts each change that a bound refused.
+    `nodes` counts the dicts, lists and leaf values of all topics (keys do not count). Each merge keeps it, so
+    no merge walks the whole state, and the count never passes MAX_STATE_NODES.
     """
 
     topics: Mapping[str, Any]
     subscribed: frozenset[str]
     dropped: int = 0
+    nodes: int = 0
 
 
 @dataclass
 class _Scratch:
-    """The count of refused changes inside one call of apply_change. It never outlives the call."""
+    """The count of refused changes and the change of the node count inside one call of apply_change."""
 
     dropped: int = 0
+    nodes: int = 0
+
+
+def _count(value: Any) -> int:
+    """Return the number of nodes of a value: each dict, list and leaf counts 1, and the keys count 0.
+
+    _MISSING counts 0. Bound: the loop pops one node of a finite tree and pushes its children, so it
+    runs once for each node, and the stack never holds more than the nodes.
+    """
+    if value is _MISSING:
+        return 0
+    total = 0
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        total += 1
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return total
 
 
 def _copy(value: Any) -> Any:
@@ -47,8 +73,12 @@ def _copy(value: Any) -> Any:
 
 
 def start_state(snapshot: Mapping[str, Any], subscribed: Iterable[str]) -> FeedState:
-    """Return the state that holds a copy of each topic of the snapshot."""
-    return FeedState(topics=_copy(dict(snapshot)), subscribed=frozenset(subscribed))
+    """Return the state that holds a copy of each topic of the snapshot. Raise FeedTooLargeError over MAX_STATE_NODES."""
+    topics = _copy(dict(snapshot))
+    nodes = sum(_count(value) for value in topics.values())
+    if nodes > MAX_STATE_NODES:
+        raise FeedTooLargeError
+    return FeedState(topics=topics, subscribed=frozenset(subscribed), nodes=nodes)
 
 
 def _too_deep(value: Any, level: int) -> bool:
@@ -82,8 +112,13 @@ def _merge_list(old: list[Any], change: Mapping[str, Any], level: int, scratch: 
         if index >= MAX_LIST_ITEMS:
             scratch.dropped += 1
             continue
-        merged.extend([None] * (index + 1 - len(merged)))
-        merged[index] = _merge(merged[index], change[key], level + 1, scratch)
+        if index > len(merged):
+            scratch.nodes += index - len(merged)
+            merged.extend([None] * (index - len(merged)))
+        if index == len(merged):
+            merged.append(_merge(_MISSING, change[key], level + 1, scratch))
+        else:
+            merged[index] = _merge(merged[index], change[key], level + 1, scratch)
     return merged
 
 
@@ -104,14 +139,14 @@ def _merge_dict(old: Mapping[str, Any], change: Mapping[str, Any], level: int, s
     merged = dict(old)
     if _DELETED in change:
         for key in _deleted_keys(change):
-            merged.pop(key, None)
+            scratch.nodes -= _count(merged.pop(key, _MISSING))
     for key, value in change.items():
         if key == _DELETED:
             continue
         if key not in merged and len(merged) >= MAX_DICT_KEYS:
             scratch.dropped += 1
             continue
-        merged[key] = _merge(merged.get(key), value, level + 1, scratch)
+        merged[key] = _merge(merged.get(key, _MISSING), value, level + 1, scratch)
     return merged
 
 
@@ -124,21 +159,30 @@ def _merge(old: Any, change: Any, level: int, scratch: _Scratch) -> Any:
     if not isinstance(change, dict):
         if _too_deep(change, level):
             raise FeedProtocolError(TOO_DEEP)
+        scratch.nodes += _count(change) - _count(old)
         return _copy(change)
     if level > MAX_DEPTH:
         raise FeedProtocolError(TOO_DEEP)
     if isinstance(old, list):
         return _merge_list(old, change, level, scratch)
-    return _merge_dict(old if isinstance(old, dict) else {}, change, level, scratch)
+    if isinstance(old, dict):
+        return _merge_dict(old, change, level, scratch)
+    # A new dict takes the place of a leaf or fills a free slot: it is one new node, and a leaf is gone.
+    scratch.nodes += 1 - _count(old)
+    return _merge_dict({}, change, level, scratch)
 
 
 def apply_change(state: FeedState, topic: str, change: Any) -> FeedState:
     """Return a new state with the change merged into the topic. A topic that the state did not subscribe is dropped.
 
+    A change that would take the state over MAX_STATE_NODES is dropped whole and counted.
     Raise FeedProtocolError for a bad list index, a bad `_deleted` entry, or a state deeper than MAX_DEPTH.
     """
     if topic not in state.subscribed:
-        return FeedState(state.topics, state.subscribed, state.dropped + 1)
+        return replace(state, dropped=state.dropped + 1)
     scratch = _Scratch()
-    merged = _merge(state.topics.get(topic, {}), change, 1, scratch)
-    return FeedState({**state.topics, topic: merged}, state.subscribed, state.dropped + scratch.dropped)
+    merged = _merge(state.topics.get(topic, _MISSING), change, 1, scratch)
+    nodes = state.nodes + scratch.nodes
+    if nodes > MAX_STATE_NODES:
+        return replace(state, dropped=state.dropped + 1)
+    return FeedState({**state.topics, topic: merged}, state.subscribed, state.dropped + scratch.dropped, nodes)
