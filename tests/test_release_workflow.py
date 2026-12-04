@@ -158,7 +158,8 @@ def test_each_uv_install_pins_the_version_and_uses_no_cache():
         assert re.search(r'^\s+with:\n\s+version: "0\.11\.12"\n\s+enable-cache: false$', step, re.MULTILINE)
 
 
-ON_MAIN = 'git merge-base --is-ancestor "$GITHUB_SHA" origin/main'
+# The full ref name: git reads a short name as a tag first, so a tag called origin/main would win.
+ON_MAIN = 'git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main'
 
 
 def test_each_checkout_keeps_no_credentials():
@@ -172,10 +173,11 @@ def test_each_checkout_keeps_no_credentials():
 
 
 def test_gates_check_that_the_commit_is_on_main():
-    lines = run_lines(JOBS["gates"])
+    gates = JOBS["gates"]
 
-    assert _line_of(lines, TAG_CHECK) < _line_of(lines, ON_MAIN) < lines.index(_pytest_line(JOBS["gates"]))
-    assert "name: Commit is on main" in JOBS["gates"]
+    assert run_lines(gates)[0] == ON_MAIN
+    assert "name: Commit is on main" in gates
+    assert gates.index("uses: actions/checkout@") < gates.index(f"run: {ON_MAIN}") < gates.index("name: Install uv")
 
 
 PERMITTED_KEYS = {
