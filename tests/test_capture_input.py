@@ -1,5 +1,7 @@
 """A session time that cannot be used, or a span past the window cap, is a recorded gap and not a crash."""
 
+import json
+
 import capture_openf1_session as cap
 import pytest
 from test_capture_network import FakeWorld, ok, read_manifest, run
@@ -105,3 +107,66 @@ def test_a_driver_number_that_is_not_a_whole_number_is_skipped_and_the_manifest_
     assert (manifest["driver_count"], manifest["gaps"], manifest["complete"]) == (1, [], True)
     assert all("driver_number=3" in url for url in world.urls_for("/location?"))
     assert world.urls_for("/location?")
+
+
+LIMIT = 50
+TOO_DEEP = "JSON is nested too deep"
+SHAPES = {"lists": "l", "objects": "o", "mix": "lo"}
+
+
+def nested(shape: str, levels: int) -> object:
+    """Return a value with exactly this many levels of lists and objects. The shape is a cycle of l and o."""
+    value: object = []
+    for turn in range(levels - 1):
+        value = [value] if shape[turn % len(shape)] == "l" else {"k": value}
+    return value
+
+
+def answer_of_depth(shape: str, levels: int) -> object:
+    """The list of rows is level 1 and the row is level 2, so the value below it has levels - 2 levels."""
+    return [{"k": nested(shape, levels - 2)}]
+
+
+def serving(fragment: str, data: object):
+    return lambda url, _i: ok(data) if fragment in url else None
+
+
+def test_the_depth_limit_is_50():
+    assert cap.MAX_JSON_DEPTH == LIMIT
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_an_answer_of_exactly_the_depth_limit_is_written(tmp_path, shape):
+    data = answer_of_depth(SHAPES[shape], LIMIT)
+    world = FakeWorld(serving("/laps?", data))
+
+    code = run(world, tmp_path)
+
+    assert code == cap.EXIT_OK
+    assert read_manifest(tmp_path)["gaps"] == []
+    assert json.loads((tmp_path / "1285_11291" / "laps.json").read_text(encoding="utf-8")) == data
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("fragment", ["/laps?", "/sessions?", "/location?"])
+def test_an_answer_one_level_over_the_limit_is_a_gap(tmp_path, shape, fragment):
+    world = FakeWorld(serving(fragment, answer_of_depth(SHAPES[shape], LIMIT + 1)))
+
+    code = run(world, tmp_path, date_start=None, date_end=None)
+
+    assert code == cap.EXIT_INCOMPLETE
+    manifest = read_manifest(tmp_path)
+    assert manifest["complete"] is False
+    assert manifest["gaps"]
+    assert {gap["cause"] for gap in manifest["gaps"]} == {TOO_DEEP}
+
+
+@pytest.mark.parametrize("levels", [900, 1500, 3000, 9000])
+def test_a_deeply_nested_answer_is_a_gap_and_the_manifest_is_written(tmp_path, levels):
+    world = FakeWorld(serving("/laps?", answer_of_depth("l", levels)))
+
+    code = run(world, tmp_path)
+
+    assert code == cap.EXIT_INCOMPLETE
+    assert read_manifest(tmp_path)["gaps"] == [{"kind": "stream", "name": "laps", "cause": TOO_DEEP}]
+    assert not (tmp_path / "1285_11291" / "laps.json").exists()

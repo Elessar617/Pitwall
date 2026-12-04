@@ -44,6 +44,9 @@ RETRYABLE_STATUSES = (0, 429)  # status 0 marks a transport error
 # One answer has at most this many bytes. The script uses only the standard library, so it cannot import the app limit.
 # The largest real answer has 3216688 bytes (a whole-session intervals answer).
 MAX_BODY_BYTES = 16_000_000
+# One answer has at most this many levels of lists and objects. The list of rows is level 1. A real answer has 3.
+# The check keeps json.dump, which recurses for each level, far below the recursion limit of the interpreter.
+MAX_JSON_DEPTH = 50
 # Status of an answer over MAX_BODY_BYTES. It is not in RETRYABLE_STATUSES, so the script asks once.
 STATUS_TOO_LARGE = -1
 
@@ -201,6 +204,22 @@ class RateLimitedClient:
         return status, body
 
 
+def is_nested_too_deep(data: object) -> bool:
+    """Return True when data has more than MAX_JSON_DEPTH levels of lists and objects. The walk uses no recursion."""
+    level = [data]
+    # Bound: MAX_JSON_DEPTH turns. Each turn replaces the nodes of one level with the lists and objects below them.
+    for _ in range(MAX_JSON_DEPTH):
+        level = [child for node in level for child in children_of(node) if isinstance(child, list | dict)]
+    return bool(level)
+
+
+def children_of(node: object) -> list[object]:
+    """Return the values of an object, the items of a list, and nothing for any other value."""
+    if isinstance(node, dict):
+        return list(node.values())
+    return list(node) if isinstance(node, list) else []
+
+
 def fetch_rows(client: RateLimitedClient, url: str) -> tuple[list[dict] | None, str | None]:
     """Return (rows, None) on success or (None, cause) on failure. HTTP 404 means no rows."""
     status, body = client.get(url)
@@ -220,6 +239,8 @@ def fetch_rows(client: RateLimitedClient, url: str) -> tuple[list[dict] | None, 
         return None, "JSON is not a list"
     if not all(isinstance(row, dict) for row in data):
         return None, "JSON is not a list of objects"
+    if is_nested_too_deep(data):
+        return None, "JSON is nested too deep"
     return data, None
 
 
