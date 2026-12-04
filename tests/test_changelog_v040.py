@@ -10,7 +10,7 @@ import pitwall
 CHANGELOG = Path(__file__).resolve().parents[1] / "ship" / "changelog" / "v0.4.0.md"
 TEXT = CHANGELOG.read_text(encoding="utf-8")
 HEADINGS = ["## What's new", "## Upgrade notes", "## Known limitations"]
-# One text for each user-visible change of the iterations 17, 18, 19 and 21.
+# One text for each user-visible change of the iterations 17, 18, 19 and 21, and one for each dependency floor.
 CHANGES = [
     "OPENF1_USERNAME",
     "OPENF1_PASSWORD",
@@ -33,6 +33,9 @@ CHANGES = [
     "needs a terminal",
     "square brackets",
     "control characters",
+    "`textual` 8.2.7",
+    "`httpx` 0.28.1",
+    "`platformdirs` 4.10",
 ]
 
 
