@@ -25,6 +25,9 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          version: "0.11.12"
+          enable-cache: false
 
       - name: Sync environment
         run: uv sync --dev
@@ -59,6 +62,9 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          version: "0.11.12"
+          enable-cache: false
 
       - name: Build distribution
         run: uv build
@@ -81,6 +87,9 @@ jobs:
     steps:
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          version: "0.11.12"
+          enable-cache: false
 
       - name: Get the archives
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

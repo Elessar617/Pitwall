@@ -142,3 +142,17 @@ def test_each_job_has_a_timeout(job, minutes):
     assert values == [minutes]
     assert values[0].isdigit()
     assert 1 <= int(values[0]) <= 30
+
+
+def _steps_using(text: str, action: str) -> list[str]:
+    """Return the text of each step that uses the action. A step starts at a dash at six spaces."""
+    steps = re.split(r"^      - ", text, flags=re.MULTILINE)[1:]
+    return [step for step in steps if f"uses: {action}@" in step]
+
+
+def test_each_uv_install_pins_the_version_and_uses_no_cache():
+    installs = [step for job in JOBS.values() for step in _steps_using(job, "astral-sh/setup-uv")]
+
+    assert len(installs) == 3
+    for step in installs:
+        assert re.search(r'^\s+with:\n\s+version: "0\.11\.12"\n\s+enable-cache: false$', step, re.MULTILINE)
