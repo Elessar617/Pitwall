@@ -114,7 +114,8 @@ def run_command(
             cwd=cwd,
             env=None if env is None else dict(env),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_s,
             check=False,
         )

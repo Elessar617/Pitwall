@@ -8,13 +8,14 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from check_wheel import CommandResult, ToolError, main
+from check_wheel import CommandResult, ToolError, main, run_command
 from test_check_wheel import METADATA_TEXT, SDIST_NAMES, VERSION, WHEEL_NAMES
 
 CHECKS = (
@@ -269,3 +270,12 @@ def test_unknown_option_exits_2_and_runs_nothing(capsys):
     assert exc_info.value.code == 2
     assert "--bogus" in capsys.readouterr().err
     assert runner.calls == []
+
+
+def test_run_command_replaces_a_byte_that_is_not_utf8():
+    code = "import sys; sys.stdout.buffer.write(b'a\\xffb')"
+
+    result = run_command([sys.executable, "-c", code], None, None, 30)
+
+    assert result.returncode == 0
+    assert result.stdout == "a�b"
