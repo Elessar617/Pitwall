@@ -43,3 +43,6 @@ jobs:
 
       - name: Build distribution
         run: uv build
+
+      - name: Wheel check
+        run: uv run python scripts/check_wheel.py --verbose

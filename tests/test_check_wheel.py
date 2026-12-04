@@ -1,0 +1,332 @@
+"""The pure checks of scripts/check_wheel.py: archive layouts, metadata, version lines and the probe result.
+
+The name lists below come from a real `uv build` of the package. Each negative case changes one name or one line
+of a good sample, so each check shows that it can fail.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+from check_wheel import (
+    Probe,
+    check_metadata_text,
+    check_probe,
+    check_sdist_names,
+    check_version_output,
+    check_wheel_names,
+    parse_probe_line,
+)
+
+VERSION = "0.4.0"
+ROOT = Path(__file__).resolve().parents[1]
+RECORDING = "pitwall/demo_data/1285_11291_excerpt"
+PACKAGE_FILES = (
+    "pitwall/__init__.py",
+    "pitwall/app.py",
+    "pitwall/cli.py",
+    "pitwall/config.py",
+    "pitwall/demo.py",
+    "pitwall/errors.py",
+    "pitwall/http_cap.py",
+    "pitwall/models.py",
+    "pitwall/py.typed",
+    "pitwall/api/__init__.py",
+    "pitwall/api/jolpica.py",
+    "pitwall/cache/__init__.py",
+    "pitwall/cache/db.py",
+    "pitwall/cache/entities.py",
+    "pitwall/cache/freshness.py",
+    "pitwall/cache/store.py",
+    f"{RECORDING}/drivers.json",
+    f"{RECORDING}/intervals.json",
+    f"{RECORDING}/laps.json",
+    f"{RECORDING}/location.json",
+    f"{RECORDING}/location_all.json",
+    f"{RECORDING}/manifest.json",
+    f"{RECORDING}/pit.json",
+    f"{RECORDING}/position.json",
+    f"{RECORDING}/race_control.json",
+    f"{RECORDING}/stints.json",
+    "pitwall/game/__init__.py",
+    "pitwall/game/model.py",
+    "pitwall/game/score.py",
+    "pitwall/game/wizard.py",
+    "pitwall/openf1/__init__.py",
+    "pitwall/openf1/auth.py",
+    "pitwall/openf1/client.py",
+    "pitwall/openf1/errors.py",
+    "pitwall/openf1/live.py",
+    "pitwall/openf1/location.py",
+    "pitwall/openf1/models.py",
+    "pitwall/openf1/pacer.py",
+    "pitwall/openf1/replay.py",
+    "pitwall/screens/__init__.py",
+    "pitwall/screens/base.py",
+    "pitwall/screens/cells.py",
+    "pitwall/screens/live_status.py",
+    "pitwall/screens/live_timing.py",
+    "pitwall/screens/live_views.py",
+    "pitwall/screens/profiles.py",
+    "pitwall/screens/results.py",
+    "pitwall/screens/schedule.py",
+    "pitwall/screens/standings.py",
+    "pitwall/screens/strategy.py",
+    "pitwall/screens/track_map.py",
+    "pitwall/workers/__init__.py",
+    "pitwall/workers/season.py",
+)
+DIST_INFO = f"pitwall_f1-{VERSION}.dist-info"
+WHEEL_NAMES = (
+    *PACKAGE_FILES,
+    f"{DIST_INFO}/METADATA",
+    f"{DIST_INFO}/WHEEL",
+    f"{DIST_INFO}/entry_points.txt",
+    f"{DIST_INFO}/licenses/LICENSE",
+    f"{DIST_INFO}/RECORD",
+)
+SDIST_ROOT = f"pitwall_f1-{VERSION}"
+SDIST_NAMES = (
+    *(f"{SDIST_ROOT}/src/{name}" for name in PACKAGE_FILES),
+    f"{SDIST_ROOT}/.gitignore",
+    f"{SDIST_ROOT}/LICENSE",
+    f"{SDIST_ROOT}/README.md",
+    f"{SDIST_ROOT}/pyproject.toml",
+    f"{SDIST_ROOT}/PKG-INFO",
+)
+METADATA_TEXT = """Metadata-Version: 2.5
+Name: pitwall-f1
+Version: 0.4.0
+Summary: Terminal-UI companion for Formula 1
+Author: Pitwall contributors
+License-Expression: MIT
+License-File: LICENSE
+Requires-Python: >=3.13
+Requires-Dist: httpx>=0.28
+Requires-Dist: platformdirs>=4.10
+Requires-Dist: textual>=3.0
+Description-Content-Type: text/markdown
+
+# Pitwall
+
+The body of the README. A line such as Name: other is not a header line.
+"""
+GOOD_PROBE = {
+    "module": "/v/lib/python3.13/site-packages/pitwall/__init__.py",
+    "rows": 22,
+    "db": "/h/.cache/pitwall/pitwall.db",
+}
+# A file that the wheel must hold: each file of the recording, the package start and two files of the dist-info folder.
+RECORDING_NAMES = ("drivers", "intervals", "laps", "location", "location_all")
+RECORDING_NAMES += ("manifest", "pit", "position", "race_control", "stints")
+MUST_HOLD = [f"{RECORDING}/{name}.json" for name in RECORDING_NAMES]
+MUST_HOLD += ["pitwall/__init__.py", f"{DIST_INFO}/entry_points.txt", f"{DIST_INFO}/METADATA"]
+
+
+def test_wheel_names_accept_the_expected_layout():
+    assert check_wheel_names(WHEEL_NAMES, VERSION) == []
+
+
+@pytest.mark.parametrize("missing", MUST_HOLD, ids=lambda name: name.rsplit("/", 1)[-1])
+def test_wheel_names_flag_a_missing_file(missing):
+    names = [name for name in WHEEL_NAMES if name != missing]
+
+    findings = check_wheel_names(names, VERSION)
+
+    assert len(findings) == 1
+    assert missing in findings[0]
+
+
+@pytest.mark.parametrize("extra", ["tests/x.py", "CLAUDE.md", ".claude/x", "src/pitwall/cli.py"])
+def test_wheel_names_flag_a_path_outside_the_package(extra):
+    findings = check_wheel_names([*WHEEL_NAMES, extra], VERSION)
+
+    assert len(findings) == 1
+    assert extra in findings[0]
+
+
+@pytest.mark.parametrize("folder", ["pitwall-0.4.0.dist-info", "pitwall_f1-0.3.0.dist-info"])
+def test_wheel_names_flag_a_wrong_dist_info_name(folder):
+    names = [name.replace(DIST_INFO, folder) for name in WHEEL_NAMES]
+
+    findings = check_wheel_names(names, VERSION)
+
+    assert any(folder in finding for finding in findings)
+    assert any(f"{DIST_INFO}/METADATA" in finding for finding in findings)
+
+
+def test_wheel_names_ignore_a_directory_entry():
+    assert check_wheel_names([*WHEEL_NAMES, "pitwall/api/"], VERSION) == []
+
+
+def test_sdist_names_accept_the_expected_layout():
+    assert check_sdist_names(SDIST_NAMES, VERSION) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".standards/x",
+        ".claude/x",
+        "build/x",
+        "tests/x",
+        "www/x",
+        "ship/x",
+        "uv.lock",
+        "src/README.md",
+    ],
+)
+def test_sdist_names_flag_each_scaffold_path(extra):
+    findings = check_sdist_names([*SDIST_NAMES, f"{SDIST_ROOT}/{extra}"], VERSION)
+
+    assert len(findings) == 1
+    assert extra in findings[0]
+
+
+def test_sdist_names_flag_a_wrong_root_folder():
+    names = [name.replace(SDIST_ROOT, "pitwall-0.4.0", 1) for name in SDIST_NAMES]
+
+    findings = check_sdist_names(names, VERSION)
+
+    assert any("pitwall-0.4.0/" in finding for finding in findings)
+    assert any("PKG-INFO" in finding for finding in findings)
+
+
+def test_sdist_names_flag_a_missing_recording_file():
+    names = [name for name in SDIST_NAMES if not name.endswith("/pit.json")]
+
+    findings = check_sdist_names(names, VERSION)
+
+    assert len(findings) == 1
+    assert "pit.json" in findings[0]
+
+
+def test_metadata_check_accepts_the_expected_text():
+    assert check_metadata_text(METADATA_TEXT, VERSION) == []
+
+
+def _with_line(old: str, new: str) -> str:
+    assert old in METADATA_TEXT
+    return METADATA_TEXT.replace(old, new)
+
+
+METADATA_BREAKS = {
+    "wrong name": (_with_line("Name: pitwall-f1", "Name: pitwall"), "Name: pitwall-f1"),
+    "wrong version": (_with_line("Version: 0.4.0", "Version: 0.3.0"), "Version: 0.4.0"),
+    "no platformdirs": (_with_line("Requires-Dist: platformdirs>=4.10\n", ""), "platformdirs>=4.10"),
+    "an Author-email line": (
+        _with_line(
+            "Author: Pitwall contributors\n",
+            "Author: Pitwall contributors\nAuthor-email: Someone <s" + "@" + "x.org>\n",
+        ),
+        "Author-email",
+    ),
+    "no License-Expression": (_with_line("License-Expression: MIT\n", ""), "License-Expression: MIT"),
+    "Author: Someone Else": (
+        _with_line("Author: Pitwall contributors", "Author: Someone Else"),
+        "Author: Pitwall contributors",
+    ),
+}
+
+
+@pytest.mark.parametrize(("text", "named"), METADATA_BREAKS.values(), ids=METADATA_BREAKS.keys())
+def test_metadata_check_flags(text, named):
+    findings = check_metadata_text(text, VERSION)
+
+    assert len(findings) == 1
+    assert named in findings[0]
+
+
+def test_metadata_check_reads_the_header_only():
+    assert check_metadata_text(METADATA_TEXT + "Author-email: in the body\n", VERSION) == []
+
+
+def test_version_check_accepts_the_expected_line():
+    assert check_version_output(f"pitwall {VERSION}\n", VERSION) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["pitwall 0.3.0\n", "", "pitwall 0.4.0\nsecond line\n", "pitwall-f1 0.4.0\n"],
+    ids=["pitwall 0.3.0", "empty", "pitwall 0.4.0 plus a second line", "pitwall-f1 0.4.0"],
+)
+def test_version_check_flags_a_wrong_or_empty_output(text):
+    assert len(check_version_output(text, VERSION)) == 1
+
+
+def test_probe_line_parser_reads_a_good_line():
+    probe, findings = parse_probe_line(json.dumps(GOOD_PROBE) + "\n")
+
+    assert findings == []
+    assert probe == Probe(
+        module="/v/lib/python3.13/site-packages/pitwall/__init__.py", rows=22, db="/h/.cache/pitwall/pitwall.db"
+    )
+
+
+PROBE_BREAKS = {
+    "a line that is not JSON": "rows 22\n",
+    "a JSON list": "[1, 2, 3]\n",
+    "a line with a missing key": json.dumps({"module": "m", "rows": 1}) + "\n",
+    "two lines": json.dumps(GOOD_PROBE) + "\n" + json.dumps(GOOD_PROBE) + "\n",
+    "rows that are text": json.dumps({**GOOD_PROBE, "rows": "22"}) + "\n",
+    "nothing": "",
+}
+
+
+@pytest.mark.parametrize("text", PROBE_BREAKS.values(), ids=PROBE_BREAKS.keys())
+def test_probe_line_parser_flags(text):
+    probe, findings = parse_probe_line(text)
+
+    assert probe is None
+    assert len(findings) == 1
+
+
+def _good_probe_setup(tmp_path):
+    venv, home, cwd = tmp_path / "venv", tmp_path / "home", tmp_path / "cwd"
+    db = home / ".cache" / "pitwall" / "pitwall.db"
+    db.parent.mkdir(parents=True)
+    db.write_text("")
+    probe = Probe(module=str(venv / "lib/python3.13/site-packages/pitwall/__init__.py"), rows=22, db=str(db))
+    return probe, venv, home, cwd
+
+
+def test_probe_check_accepts_a_good_result(tmp_path):
+    probe, venv, home, _ = _good_probe_setup(tmp_path)
+
+    assert check_probe(probe, venv, home, []) == []
+
+
+def _other_database(tmp_path):
+    other = tmp_path / "other" / "pitwall.db"
+    other.parent.mkdir()
+    other.write_text("")
+    return str(other)
+
+
+# Each case maps to the check that must fail and a function that breaks the good setup in one place.
+PROBE_CHECK_BREAKS = {
+    "rows 0": ("demo-rows", lambda probe, home, tmp: (probe._replace(rows=0), [])),
+    "module inside the checkout": (
+        "import-path",
+        lambda probe, home, tmp: (probe._replace(module=str(ROOT / "src" / "pitwall" / "__init__.py")), []),
+    ),
+    "db outside HOME": ("cache-file", lambda probe, home, tmp: (probe._replace(db=_other_database(tmp)), [])),
+    "db that is not a file": (
+        "cache-file",
+        lambda probe, home, tmp: (probe._replace(db=str(home / "missing.db")), []),
+    ),
+    "a cwd with one entry": ("working-folder", lambda probe, home, tmp: (probe, ["stray"])),
+}
+
+
+@pytest.mark.parametrize(("check", "breaker"), PROBE_CHECK_BREAKS.values(), ids=PROBE_CHECK_BREAKS.keys())
+def test_probe_check_flags(tmp_path, check, breaker):
+    probe, venv, home, _ = _good_probe_setup(tmp_path)
+    probe, entries = breaker(probe, home, tmp_path)
+
+    findings = check_probe(probe, venv, home, entries)
+
+    assert len(findings) == 1
+    assert findings[0].startswith(f"{check}: ")
