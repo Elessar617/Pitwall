@@ -61,6 +61,8 @@ testpaths = ["tests", "src/pitwall"]
 pythonpath = ["scripts"]
 addopts = "--doctest-modules"
 asyncio_mode = "auto"
+# pytest-asyncio warns when this setting has no value, and pytest 9.2 with -W error stops at that warning.
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.coverage.report]
 # A run with --cov=pitwall fails below this percentage (standards rule Q2 sets 80, the repo keeps 90).
