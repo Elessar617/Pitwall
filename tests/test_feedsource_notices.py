@@ -1,0 +1,106 @@
+"""The fixed texts of the Live screen (SPEC 23, criteria 12 and 13)."""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from pitwall.f1feed import FeedDroppedError, FeedError, FeedProtocolError, FeedRefusedError, FeedTooLargeError
+from pitwall.feedsource import notices
+from pitwall.feedsource.notices import data_status, format_age, notice_for
+
+PINNED = {
+    "CONNECTING": "Connecting to live session…",
+    "WAITING": "Live: {session_name} — waiting for data…",
+    "RESTARTING": "Live: the feed sent data that Pitwall cannot read. Restarting with a new snapshot ({n} of {m}).",
+    "STOP_PROTOCOL": "Live stopped — the feed keeps sending data that Pitwall cannot read. F1 may have changed the feed.",
+    "STOP_REFUSED": "Live stopped — {exc}",
+    "STOP_TOO_LARGE": "Live stopped — the feed sent more data than Pitwall accepts.",
+    "STOP_DROPPED": (
+        "Live stopped — Pitwall lost the feed connection too many times. Leave and open the Live screen again to retry."
+    ),
+    "NO_SCHEDULE": "Live unavailable — could not load the season schedule.",
+    "NO_SESSION": "Live unavailable — no upcoming session in the season schedule.",
+    "UPCOMING": "Live: {label} ({race_name}) has not started — begins {start} UTC.",
+    "MAP_NOTICE": "No car positions in the free feed. The estimated map is not built yet.",
+}
+
+
+@pytest.mark.parametrize("name", sorted(PINNED))
+def test_every_fixed_text_equals_its_pinned_literal(name):
+    assert getattr(notices, name) == PINNED[name]
+
+
+def test_the_stop_text_of_a_dropped_feed_has_no_count():
+    assert "{" not in notices.STOP_DROPPED
+    assert notice_for(FeedDroppedError(0)) == notice_for(FeedDroppedError(5)) == PINNED["STOP_DROPPED"]
+
+
+def test_notice_for_maps_each_feed_error_through_the_table():
+    assert notice_for(FeedProtocolError("x")) == PINNED["STOP_PROTOCOL"]
+    assert notice_for(FeedTooLargeError()) == PINNED["STOP_TOO_LARGE"]
+    assert notice_for(FeedDroppedError(3)) == PINNED["STOP_DROPPED"]
+    assert notice_for(FeedRefusedError(404)) == "Live stopped — The feed refused the request with status 404."
+
+
+def test_notice_for_rejects_an_error_that_the_table_does_not_name():
+    with pytest.raises(TypeError):
+        notice_for(FeedError("other"))
+
+
+def test_refusal_text_names_the_restriction_for_401_and_403_only():
+    restricted = "F1 may have restricted the free feed"
+
+    assert restricted in notice_for(FeedRefusedError(401))
+    assert restricted in notice_for(FeedRefusedError(403))
+    assert restricted not in notice_for(FeedRefusedError(404))
+
+
+def test_notices_hold_no_url_or_token():
+    texts = [getattr(notices, name) for name in PINNED] + [
+        notice_for(FeedProtocolError("secret-payload")),
+        notice_for(FeedRefusedError(401)),
+        notice_for(FeedTooLargeError()),
+        notice_for(FeedDroppedError(2)),
+    ]
+
+    for text in texts:
+        lowered = text.lower()
+        assert "http" not in lowered
+        assert "token" not in lowered
+        assert "livetiming" not in lowered
+        assert "secret-payload" not in lowered
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [
+        (0, "0 s"),
+        (59, "59 s"),
+        (59.9, "59 s"),
+        (60, "1 min 00 s"),
+        (125, "2 min 05 s"),
+        (3_599, "59 min 59 s"),
+        (3_600, "1 h 00 min"),
+        (7_384, "2 h 03 min"),
+        (-5, "0 s"),
+        (float("nan"), "0 s"),
+        (float("inf"), "0 s"),
+    ],
+)
+def test_format_age_at_every_boundary(seconds, text):
+    assert format_age(seconds) == text
+
+
+def test_data_status_adds_stale_at_120_seconds():
+    head = datetime(2026, 12, 4, 13, 45, 3, tzinfo=UTC)
+
+    assert data_status(head, 119.9) == "Live · data to 13:45:03 UTC · last change 1 min 59 s ago"
+    assert data_status(head, 120) == "Live · data to 13:45:03 UTC · last change 2 min 00 s ago · stale"
+    assert data_status(head, 4) == "Live · data to 13:45:03 UTC · last change 4 s ago"
+
+
+def test_data_status_starts_with_the_data_bearing_prefix():
+    head = datetime(2026, 12, 4, 13, 45, 3, tzinfo=UTC)
+
+    assert data_status(head, 0).startswith("Live · ")
+    assert not notices.STOP_DROPPED.startswith(("Replay ", "Live · ", "Live ended "))
