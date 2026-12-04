@@ -66,8 +66,9 @@ HANDSHAKE = '{"protocol":"json","version":1}' + RECORD_SEPARATOR
 
 
 # FeedPolicy checks these fields at its door (U5). A count is an int of 1 or more. A time is a finite number above 0.
-_COUNT_FIELDS = ("max_attempts", "max_pings")
+_COUNT_FIELDS = ("max_attempts", "max_pings", "max_connections")
 _SECONDS_FIELDS = (
+    "healthy_after_s",
     "backoff_base_s",
     "backoff_cap_s",
     "outage_timeout_s",
@@ -86,6 +87,10 @@ class FeedPolicy:
 
     Raise ValueError for a count under 1, for a time that is not finite or not above 0, and for a backoff base
     over the backoff cap. A bool is not a count and not a time.
+
+    A connection is healthy when it delivered its snapshot and stayed open for `healthy_after_s` more. Only a
+    healthy connection resets the failure count and the outage deadline. One `updates()` call opens at most
+    `max_connections` connections.
     """
 
     max_attempts: int = 5
@@ -96,6 +101,8 @@ class FeedPolicy:
     max_pings: int = 8_640
     connect_timeout_s: float = 20.0
     read_timeout_s: float = 60.0
+    healthy_after_s: float = 60.0
+    max_connections: int = 1_000
 
     def __post_init__(self) -> None:
         for name in _COUNT_FIELDS:
@@ -215,6 +222,17 @@ class _Reading:
     number: int
     state: FeedState | None = None
     dropped_early: int = 0
+
+
+@dataclasses.dataclass
+class _Outcome:
+    """The time of the snapshot of one connection (None while it gave none). The session sets it."""
+
+    snapshot_at: float | None = None
+
+    def is_healthy(self, now: float, healthy_after_s: float) -> bool:
+        """Return True when the connection gave its snapshot and has stayed open for healthy_after_s since then."""
+        return self.snapshot_at is not None and now - self.snapshot_at >= healthy_after_s
 
 
 def _snapshot_event(record: dict[str, Any], reading: _Reading) -> FeedEvent:
@@ -366,7 +384,7 @@ class FeedClient:
             except (FeedError, httpx.HTTPError, OSError):
                 raise _ConnectionLost from None
 
-    async def _session(self, number: int) -> AsyncGenerator[FeedEvent]:
+    async def _session(self, number: int, outcome: _Outcome) -> AsyncGenerator[FeedEvent]:
         """Run one connection: negotiate, open the stream, send the handshake and Subscribe, then yield events.
 
         Bound: the read loop ends with the stream. The exit stack stops the ping task and closes the response on each exit.
@@ -386,6 +404,8 @@ class FeedClient:
                 event = _interpret(record, reading)
                 if event is not None:
                     reading.state = event.state
+                    if event.kind == "snapshot":
+                        outcome.snapshot_at = self._clock()
                     yield event
 
     def _backoff(self, failures: int) -> float:
@@ -399,31 +419,37 @@ class FeedClient:
         use aclosing leaves the clean-up of the stream and the ping task to the garbage collector.
         A refusal, a protocol error and a size error end the iterator at once, with no retry.
         Every other loss of the connection starts a new negotiate and gives a new snapshot event. The iterator
-        raises FeedDroppedError after max_attempts failed attempts in a row, or when the next wait would pass
-        the outage deadline. A connection that gave a snapshot resets both bounds.
+        raises FeedDroppedError after max_attempts failed attempts in a row, when the next wait would pass the
+        outage deadline, or after max_connections connections. A connection that gave a snapshot and stayed open
+        for healthy_after_s after it resets both bounds. A shorter one counts as a failure. The error holds the
+        number of failed attempts in a row, which is 0 when a run of healthy connections used max_connections.
         """
         policy = self._policy
         failures = 0
         connections = 0
         deadline = self._clock() + policy.outage_timeout_s
-        # Bound: each pass is one attempt. A pass without a snapshot adds a failure, and max_attempts failures end the loop.
-        while failures < policy.max_attempts:
-            delivered = False
+        # Bound: this is the service loop of the client. It makes at most max_connections passes. Within them,
+        # at most max_attempts passes in a row fail, and a failing run ends at the outage deadline. A healthy
+        # pass lasts healthy_after_s, and a pass waits backoff_base_s at least, so a flapping server is slow too.
+        for passes in range(1, policy.max_connections + 1):
+            outcome = _Outcome()
             try:
-                async with contextlib.aclosing(self._session(connections + 1)) as session:
+                async with contextlib.aclosing(self._session(connections + 1, outcome)) as session:
                     async for event in session:
                         if event.kind == "snapshot":
-                            delivered = True
                             connections += 1
                         yield event
             except (_ConnectionLost, httpx.TransportError, OSError):
                 # A lost connection is the expected end of a session. The bounds below decide whether to retry.
                 pass
-            failures = 0 if delivered else failures + 1
-            if delivered:
+            healthy = outcome.is_healthy(self._clock(), policy.healthy_after_s)
+            failures = 0 if healthy else failures + 1
+            if healthy:
                 deadline = self._clock() + policy.outage_timeout_s
-            wait = self._backoff(failures)
-            if failures >= policy.max_attempts or self._clock() + wait > deadline:
+            wait = policy.backoff_base_s if healthy else self._backoff(failures)
+            if failures >= policy.max_attempts or passes == policy.max_connections:
+                break
+            if self._clock() + wait > deadline:
                 break
             await self._sleep(wait)
         raise FeedDroppedError(failures)

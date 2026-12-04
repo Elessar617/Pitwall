@@ -488,8 +488,9 @@ async def test_feed_errors_have_no_cause_and_no_context(harness, name):
     assert caught.value.__context__ is None
 
 
-COUNT_FIELDS = ("max_attempts", "max_pings")
+COUNT_FIELDS = ("max_attempts", "max_pings", "max_connections")
 SECONDS_FIELDS = (
+    "healthy_after_s",
     "backoff_base_s",
     "backoff_cap_s",
     "outage_timeout_s",

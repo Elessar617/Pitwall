@@ -128,6 +128,11 @@ async def test_40_seeded_random_cancel_points_leave_no_task_and_no_open_stream(h
     assert_clean(fake, harness, f"seed {seed} point {point}")
 
 
+def backoff_waits(harness):
+    """Return the sleep calls of the reconnect loop. The ping task also sleeps, for the 10 s ping interval."""
+    return [delay for delay in harness.sleep.delays if delay != 10.0]
+
+
 def second_snapshot():
     return sse({}), sse(snapshot_record({"Heartbeat": {"Utc": "second"}, "TimingData": {"Lines": {"9": {}}}}))
 
@@ -302,9 +307,10 @@ async def test_backoff_waits_stop_growing_at_the_cap(harness):
     assert fake.negotiates == 5
 
 
-async def test_attempt_count_resets_after_a_snapshot(harness):
+async def test_attempt_count_resets_after_a_healthy_connection(harness):
+    gate = asyncio.Event()
     failing = [Conn(negotiate_status=503) for _ in range(2)]
-    good = Conn(script=good_script())
+    good = Conn(script=good_script(WaitFor(gate)))
     after = [Conn(negotiate_status=503) for _ in range(3)]
     fake, client = harness.build(*failing, good, *after, max_attempts=3)
     collector = Collector(client.updates())
@@ -312,6 +318,9 @@ async def test_attempt_count_resets_after_a_snapshot(harness):
     await release(harness, 2.0)
     await release(harness, 4.0)
     snapshot = await collector.next()
+    # The connection stays open for the whole healthy_after_s (60 s by default) after its snapshot, then it ends.
+    harness.clock.now += 60.0
+    gate.set()
     for delay in (2.0, 2.0, 4.0):
         await release(harness, delay)
     with pytest.raises(FeedDroppedError) as caught:
@@ -320,6 +329,107 @@ async def test_attempt_count_resets_after_a_snapshot(harness):
     assert snapshot.connection == 1
     assert caught.value.attempts == 3
     assert fake.negotiates == 6
+
+
+@pytest.mark.parametrize(("open_for", "healthy"), [(59.9, False), (60.0, True), (3600.0, True)])
+async def test_a_connection_is_healthy_when_it_stays_open_for_healthy_after_s_after_its_snapshot(
+    harness, open_for, healthy
+):
+    gate = asyncio.Event()
+    first = Conn(script=good_script(WaitFor(gate)))
+    fake, client = harness.build(first, second_connection(), max_attempts=1)
+    collector = Collector(client.updates())
+
+    await collector.next()
+    harness.clock.now += open_for
+    gate.set()
+    if healthy:
+        await release(harness, 2.0)
+        again = await collector.next()
+        await collector.stop()
+        assert again.connection == 2
+        assert fake.negotiates == 2
+    else:
+        with pytest.raises(FeedDroppedError) as caught:
+            await collector.next()
+        assert caught.value.attempts == 1
+        assert fake.negotiates == 1
+        assert backoff_waits(harness) == []
+
+
+async def test_the_healthy_time_counts_from_the_snapshot_and_not_from_the_connection_start(harness):
+    gate = asyncio.Event()
+    started_late = Conn(script=[WaitFor(gate), *good_script()])
+    _, client = harness.build(started_late, max_attempts=1, healthy_after_s=30.0)
+    collector = Collector(client.updates())
+
+    harness.clock.now += 3600.0
+    gate.set()
+    await collector.next()
+    with pytest.raises(FeedDroppedError):
+        await collector.next()
+
+
+async def test_short_snapshot_connections_count_as_failures(harness):
+    # The flapping server of the adversary probe: a snapshot, then a close at once, on every connection.
+    fake, client = harness.build(*[Conn(script=good_script()) for _ in range(8)])
+    collector = Collector(client.updates())
+
+    snapshots = []
+    for delay in (2.0, 4.0, 8.0, 16.0):
+        snapshots.append(await collector.next())
+        await release(harness, delay)
+    snapshots.append(await collector.next())
+    with pytest.raises(FeedDroppedError) as caught:
+        await collector.next()
+
+    assert [snapshot.connection for snapshot in snapshots] == [1, 2, 3, 4, 5]
+    assert caught.value.attempts == 5
+    assert fake.negotiates == 5
+    assert harness.sleep.delays == [2.0, 4.0, 8.0, 16.0]
+
+
+async def test_a_healthy_connection_waits_the_backoff_base_and_restarts_the_outage_deadline(harness):
+    gate = asyncio.Event()
+    healthy = Conn(script=good_script(WaitFor(gate)))
+    fake, client = harness.build(healthy, *[Conn(negotiate_status=503) for _ in range(6)])
+    collector = Collector(client.updates())
+
+    await collector.next()
+    harness.clock.now += 500.0
+    gate.set()
+    # The deadline of the first pass (120 s) is long over, but the healthy connection restarted it.
+    await release(harness, 2.0)
+    await release(harness, 2.0)
+    await release(harness, 4.0)
+    await release(harness, 8.0)
+    await release(harness, 16.0)
+    with pytest.raises(FeedDroppedError):
+        await collector.next()
+
+    assert fake.negotiates == 6
+    assert backoff_waits(harness) == [2.0, 2.0, 4.0, 8.0, 16.0]
+
+
+async def test_connections_stop_at_max_connections(harness):
+    gates = [asyncio.Event() for _ in range(3)]
+    conns = [Conn(script=good_script(WaitFor(gate))) for gate in gates]
+    fake, client = harness.build(*conns, Conn(script=good_script()), max_connections=3)
+    collector = Collector(client.updates())
+
+    for number, gate in enumerate(gates, start=1):
+        snapshot = await collector.next()
+        harness.clock.now += 60.0
+        gate.set()
+        assert snapshot.connection == number
+        if number < 3:
+            await release(harness, 2.0)
+    with pytest.raises(FeedDroppedError) as caught:
+        await collector.next()
+
+    assert caught.value.attempts == 0
+    assert fake.negotiates == 3
+    assert backoff_waits(harness) == [2.0, 2.0]
 
 
 @pytest.mark.parametrize(("advance", "delays", "negotiates"), [(50.0, [2.0, 4.0], 3), (59.0, [2.0], 2), (130.0, [], 1)])
