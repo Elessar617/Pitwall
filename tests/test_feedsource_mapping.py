@@ -1,9 +1,25 @@
 """Map the merged feed state to the models of the tower (SPEC 23, criteria 4 to 10)."""
 
+import copy
+from datetime import UTC, datetime
+
 from feed_live_fakes import fixture_snapshot_state, race_state, state_of
 
-from pitwall.f1feed import FeedState
-from pitwall.feedsource.mapping import drivers_from_state, stints_from_state
+from pitwall.f1feed import FeedEvent, FeedState
+from pitwall.f1feed.merge import apply_change
+from pitwall.feedsource.mapping import (
+    DriverRow,
+    book_from_state,
+    change_events,
+    driver_row,
+    driver_rows,
+    drivers_from_state,
+    session_kind,
+    snapshot_events,
+    stints_from_state,
+)
+from pitwall.openf1.replay import KIND_PRIORITY
+from pitwall.screens.live_timing import fold_events
 
 HAM_STINTS = [(1, "MEDIUM", 1, 4, 0), (2, "MEDIUM", 5, 7, 4), (3, "SOFT", 8, 13, 0), (4, "SOFT", 14, 14, 6)]
 NOR_STINTS = [(1, "MEDIUM", 1, 7, 0), (2, "SOFT", 8, 10, 0), (3, "SOFT", 11, 16, 3)]
@@ -143,6 +159,21 @@ def hostile_state() -> FeedState:
                 "4": {"Stints": "text"},
             }
         },
+        TimingData={
+            "Lines": {
+                "1": {
+                    "Position": True,
+                    "NumberOfLaps": big,
+                    "LastLapTime": {"Value": "\ud800"},
+                    "TimeDiffToFastest": "inf",
+                },
+                "٣": {"Position": "1"},
+                "2": None,
+                "3": {"Position": "3", "TimeDiffToFastest": "x" * 400, "TimeDiffToPositionAhead": "+1\x1b[0m LAP"},
+                "4": {"Position": "2", "NumberOfLaps": 5, "LastLapTime": {"Value": "1:29.510"}},
+            }
+        },
+        RaceControlMessages={"Messages": {"0": {"Utc": big, "Message": "[red]X\x1b[0m"}, "_kf": True, "٣": {}}},
     )
 
 
@@ -163,6 +194,18 @@ def test_hostile_state_maps_without_an_exception():
         assert stint.compound is None or stint.compound.isprintable()
         assert stint.tyre_age_at_start is None or 0 <= stint.tyre_age_at_start <= 999
     assert stints.skipped >= 2
+    events = snapshot_events(state, datetime(2026, 12, 4, 13, 50, tzinfo=UTC))
+    assert sorted(driver_rows(state)) == [1, 3, 4]
+    for event in events:
+        payload = event.payload
+        if event.kind == "position":
+            assert 1 <= payload.position <= 99
+        if event.kind == "interval":
+            assert payload.interval in (None, "+1[0m LAP") or isinstance(payload.interval, float)
+            assert payload.gap_to_leader is None
+        if event.kind == "race_control":
+            assert payload.message == "[red]X[0m"
+    assert [e.kind for e in events if e.kind == "race_control"] == ["race_control"]
 
 
 def test_mapping_caps_the_driver_count():
@@ -174,3 +217,237 @@ def test_mapping_caps_the_driver_count():
     assert len(result.items) == 999
     assert {d.driver_number for d in result.items} == set(range(1, 1_000))
     assert result.skipped == 5_000 - 999
+
+
+def _event(state, topic, change, stamp="2026-12-04T13:46:00+00:00"):
+    merged = apply_change(state, topic, change)
+    return FeedEvent("change", 1, topic, change, datetime.fromisoformat(stamp), merged)
+
+
+def _line(state, number):
+    return state.topics["TimingData"]["Lines"][str(number)]
+
+
+def _kinds(events):
+    return [(e.kind, e.payload.driver_number) for e in events]
+
+
+def test_practice_row_pins_from_the_fixture():
+    state = fixture_snapshot_state()
+
+    rows = {number: driver_row(_line(state, number), "practice") for number in (1, 3, 63, 18)}
+
+    assert rows[1] == DriverRow(position=1, interval=None, gap=None, last_lap=89.51, laps=17, pits=2)
+    assert (rows[3].position, rows[3].interval, rows[3].gap) == (2, 0.141, 0.141)
+    assert (rows[63].position, rows[63].interval, rows[63].gap) == (3, 0.451, 0.592)
+    assert (rows[63].last_lap, rows[63].laps, rows[63].pits) == (385.327, 18, 4)
+    assert rows[18].position == 22
+    assert sorted(driver_rows(state)) == sorted(int(key) for key in state.topics["TimingData"]["Lines"])
+
+
+def test_race_row_reads_interval_and_gap_to_leader():
+    state = race_state()
+
+    row = driver_row(_line(state, 63), "race")
+    leader = driver_row(_line(state, 1), "race")
+
+    assert (row.position, row.interval, row.gap, row.laps, row.pits) == (3, 12.1, "1 LAP", 11, 2)
+    assert (leader.interval, leader.gap) == (None, None)
+    assert session_kind(state) == "race"
+    assert session_kind(fixture_snapshot_state()) == "practice"
+    assert session_kind(state_of()) == "practice"
+    assert session_kind(state_of(SessionInfo={"Type": "Qualifying"})) == "practice"
+    assert session_kind(state_of(SessionInfo=["Race"])) == "practice"
+
+
+def test_row_fields_of_the_wrong_type_become_none():
+    line = {
+        "Position": 1,
+        "NumberOfLaps": True,
+        "NumberOfPitStops": "2",
+        "LastLapTime": "1:29.510",
+        "TimeDiffToFastest": 3,
+        "TimeDiffToPositionAhead": ["+1"],
+    }
+
+    assert driver_row(line, "practice") == DriverRow(None, None, None, None, None, None)
+    assert driver_row(None, "race") == DriverRow(None, None, None, None, None, None)
+    assert driver_row({"NumberOfLaps": 10**400, "NumberOfPitStops": -1}, "race").laps is None
+    assert driver_row({"NumberOfLaps": 10**400, "NumberOfPitStops": -1}, "race").pits is None
+    assert driver_row({"IntervalToPositionAhead": "+1.0"}, "race").interval is None
+
+
+def test_snapshot_events_of_the_fixture_hold_the_pinned_tower():
+    state = fixture_snapshot_state()
+    ts = datetime(2026, 12, 4, 13, 50, tzinfo=UTC)
+
+    positions, intervals, last_laps, current_laps = fold_events(snapshot_events(state, ts))
+
+    assert len(positions) == 22
+    assert (positions[1], positions[3], positions[63], positions[18]) == (1, 2, 3, 22)
+    assert intervals[3] == (0.141, 0.141)
+    assert intervals[63] == (0.451, 0.592)
+    assert 1 not in intervals
+    assert last_laps[1] == 89.51
+    assert last_laps[63] == 385.327
+    assert (current_laps[1], current_laps[44]) == (18, 16)
+    assert {e.kind for e in snapshot_events(state, ts)} == {
+        "position",
+        "interval",
+        "lap_completed",
+        "lap_started",
+        "race_control",
+    }
+
+
+def test_snapshot_events_are_sorted_like_the_replay_engine():
+    state = fixture_snapshot_state()
+    ts = datetime(2026, 12, 4, 13, 50, tzinfo=UTC)
+
+    events = snapshot_events(state, ts)
+
+    keys = [(e.ts, KIND_PRIORITY[e.kind], getattr(e.payload, "driver_number", None) or -1) for e in events]
+    assert keys == sorted(keys)
+    assert not any(e.kind == "pit" for e in events)
+
+
+def test_snapshot_race_control_messages_become_events():
+    state = fixture_snapshot_state()
+    ts = datetime(2026, 12, 4, 13, 50, tzinfo=UTC)
+
+    events = [e for e in snapshot_events(state, ts) if e.kind == "race_control"]
+
+    assert len(events) == 59
+    assert events[0].ts == datetime(2026, 12, 4, 12, 46, 10, tzinfo=UTC)
+    assert events[0].payload.message == "RISK OF RAIN FOR F1 FREE PRACTICE 2 IS 0%"
+    assert events[2].payload.flag == "GREEN"
+    assert events[-1].ts == datetime(2026, 12, 4, 13, 44, 19, tzinfo=UTC)
+
+
+def test_snapshot_race_control_skips_bad_items_and_keeps_good_ones():
+    ts = datetime(2026, 12, 4, 13, 50, tzinfo=UTC)
+    messages = [None, "text", {"Utc": "bad", "Message": "LATE\x1b"}, {"Utc": "2026-12-04T13:00:00"}, {"Message": ""}]
+    state = state_of(RaceControlMessages={"Messages": messages})
+
+    events = snapshot_events(state, ts)
+
+    assert [(e.ts, e.payload.message) for e in events] == [(ts, "LATE")]
+
+
+def test_a_position_change_emits_one_position_event():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+
+    new_book, events = change_events(book, _event(state, "TimingData", {"Lines": {"3": {"Position": "1"}}}))
+
+    assert _kinds(events) == [("position", 3)]
+    assert events[0].payload.position == 1
+    assert events[0].ts == datetime(2026, 12, 4, 13, 46, tzinfo=UTC)
+    assert new_book.rows[3].position == 1
+    assert book.rows[3].position == 2
+
+
+def test_a_gap_change_emits_one_interval_event():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    change = {"Lines": {"63": {"TimeDiffToFastest": "+0.700"}}}
+
+    new_book, events = change_events(book, _event(state, "TimingData", change))
+
+    assert _kinds(events) == [("interval", 63)]
+    assert (events[0].payload.interval, events[0].payload.gap_to_leader) == (0.451, 0.7)
+    assert new_book.rows[63].gap == 0.7
+
+
+def test_a_new_lap_time_emits_completed_and_started_events():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    change = {"Lines": {"1": {"LastLapTime": {"Value": "1:28.000"}, "NumberOfLaps": 18}}}
+
+    new_book, events = change_events(book, _event(state, "TimingData", change))
+
+    assert _kinds(events) == [("lap_started", 1), ("lap_completed", 1)]
+    assert events[0].payload.lap_number == 19
+    assert (events[1].payload.lap_number, events[1].payload.lap_duration) == (18, 88.0)
+    assert (new_book.rows[1].laps, new_book.rows[1].last_lap) == (18, 88.0)
+
+
+def test_a_rising_pit_count_emits_a_pit_event_with_no_duration():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    change = {"Lines": {"1": {"NumberOfPitStops": 3}}}
+
+    _, events = change_events(book, _event(state, "TimingData", change))
+
+    assert _kinds(events) == [("pit", 1)]
+    assert (events[0].payload.pit_duration, events[0].payload.lap_number) == (None, 18)
+    lower = {"Lines": {"1": {"NumberOfPitStops": 1}}}
+    assert change_events(book, _event(state, "TimingData", lower))[1] == []
+
+
+def test_a_repeated_value_emits_nothing():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    change = {"Lines": {"1": {"Position": "1", "LastLapTime": {"Value": "1:29.510"}}, "3": {"NumberOfLaps": 18}}}
+
+    new_book, events = change_events(book, _event(state, "TimingData", change))
+
+    assert events == []
+    assert new_book == book
+
+
+def test_a_new_race_control_message_is_emitted_once():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    message = {"Utc": "2026-12-04T13:45:28", "Category": "Other", "Message": "CAR 87 DELETED"}
+    first = _event(state, "RaceControlMessages", {"Messages": {"59": message}})
+
+    book2, events = change_events(book, first)
+    book3, again = change_events(book2, _event(first.state, "RaceControlMessages", {"Messages": {"59": message}}))
+
+    assert [(e.kind, e.payload.message) for e in events] == [("race_control", "CAR 87 DELETED")]
+    assert events[0].ts == datetime(2026, 12, 4, 13, 45, 28, tzinfo=UTC)
+    assert again == []
+    assert book3 == book2
+
+
+def test_other_topics_emit_no_replay_event():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+
+    for topic, change in (
+        ("Heartbeat", {"Utc": "2026-12-04T13:45:18Z"}),
+        ("TimingAppData", {"Lines": {"1": {"Stints": {"3": {"TotalLaps": 12}}}}}),
+        ("TimingStats", {"Lines": {"1": {"Line": 1}}}),
+        ("WeatherData", {"AirTemp": "20"}),
+    ):
+        new_book, events = change_events(book, _event(state, topic, change))
+        assert events == []
+        assert new_book == book
+
+
+def test_hostile_timing_changes_never_raise():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+
+    for change in ({"Lines": None}, {"Lines": []}, {"Lines": {"٣": {}, "x": 1, "1": None}}, {"_kf": True}, "text"):
+        _, events = change_events(book, _event(state, "TimingData", change))
+        assert isinstance(events, list)
+    bad = {"Lines": {"1": {"Position": True, "NumberOfLaps": 10**400, "LastLapTime": {"Value": "\ud800"}}}}
+    new_book, events = change_events(book, _event(state, "TimingData", bad))
+    assert new_book.rows[1].position is None
+    assert all(e.kind != "lap_completed" for e in events)
+
+
+def test_mapping_does_not_change_the_event_or_the_state():
+    state = fixture_snapshot_state()
+    event = _event(state, "TimingData", {"Lines": {"1": {"Position": "2", "NumberOfLaps": 18}}})
+    before = copy.deepcopy((event, state))
+
+    snapshot_events(state, datetime(2026, 12, 4, 13, 50, tzinfo=UTC))
+    book_from_state(state)
+    change_events(book_from_state(state), event)
+    drivers_from_state(state)
+    stints_from_state(state)
+
+    assert (event, state) == before

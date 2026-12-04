@@ -2,12 +2,25 @@
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 
-from pitwall.f1feed import FeedState
+from pitwall.errors import DataParseError
+from pitwall.f1feed import FeedEvent, FeedState
 from pitwall.f1feed.limits import MAX_LIST_ITEMS as MAX_LIST_ITEMS
-from pitwall.openf1.models import SessionDriver, Stint
+from pitwall.openf1.models import (
+    IntervalPoint,
+    Lap,
+    PitStop,
+    PositionUpdate,
+    RaceControlMessage,
+    SessionDriver,
+    Stint,
+    parse_timestamp,
+)
+from pitwall.openf1.replay import KIND_PRIORITY, ReplayEvent
 from pitwall.textsafe import without_control
 
 # A gap or an interval shows as a number or as a short text, such as "1 LAP". A longer text is not a gap.
@@ -25,6 +38,10 @@ _MAX_DRIVER_DIGITS = 3
 MAX_COUNT = 999
 # A name or a compound is cut to this many characters. The tower shows the first letter or a three-letter code.
 MAX_TEXT_CHARS = 64
+# A race-control message is cut to this many characters. The longest real message has about 120.
+MAX_MESSAGE_CHARS = 500
+# The fallback time of a message that has no valid Utc, when the code builds the book of a state and emits nothing.
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # `_kf` is a marker with no data. A topic that holds entries by key ignores it and does not count it.
 _KEY_FRAME = "_kf"
 
@@ -133,11 +150,11 @@ def _driver_number(key: Any) -> int | None:
     return number if 1 <= number <= MAX_DRIVER_NUMBER else None
 
 
-def _text(value: Any) -> str | None:
-    """Return a feed text without control characters and cut to MAX_TEXT_CHARS, or None for an empty or non-text value."""
+def _text(value: Any, limit: int = MAX_TEXT_CHARS) -> str | None:
+    """Return a feed text without control characters and cut to `limit`, or None for an empty or non-text value."""
     if not isinstance(value, str):
         return None
-    cleaned = without_control(value[: MAX_TEXT_CHARS * 2]).strip()[:MAX_TEXT_CHARS]
+    cleaned = without_control(value[: limit * 2]).strip()[:limit]
     return cleaned or None
 
 
@@ -229,3 +246,191 @@ def stints_from_state(state: FeedState) -> Mapped[Stint]:
         stints.extend(found)
         skipped += dropped
     return Mapped(tuple(stints), skipped)
+
+
+@dataclass(frozen=True)
+class DriverRow:
+    """The tower values of one driver, read from one TimingData line. A value that the line lacks is None."""
+
+    position: int | None
+    interval: float | str | None
+    gap: float | str | None
+    last_lap: float | None
+    laps: int | None
+    pits: int | None
+
+
+EMPTY_ROW = DriverRow(None, None, None, None, None, None)
+
+
+@dataclass(frozen=True)
+class MapBook:
+    """What the mapping emitted last: the row of each driver and the race-control indexes. Nothing else grows."""
+
+    rows: Mapping[int, DriverRow]
+    messages: frozenset[int]
+
+
+def session_kind(state: FeedState) -> Literal["practice", "race"]:
+    """Return "race" when SessionInfo.Type is "Race". Every other type, and a missing type, gives "practice"."""
+    info = state.topics.get("SessionInfo")
+    return "race" if isinstance(info, dict) and info.get("Type") == "Race" else "practice"
+
+
+def _value_of(holder: Any, key: str) -> Any:
+    """Return holder[key] for a dict, and None for any other holder."""
+    return holder.get(key) if isinstance(holder, dict) else None
+
+
+def driver_row(line: Any, kind: Literal["practice", "race"]) -> DriverRow:
+    """Return the row of one TimingData line.
+
+    A race reads the interval from IntervalToPositionAhead.Value and the gap from GapToLeader. Every other
+    session reads TimeDiffToPositionAhead and TimeDiffToFastest. A value of another type gives None.
+    """
+    if not isinstance(line, dict):
+        return EMPTY_ROW
+    if kind == "race":
+        interval_raw = _value_of(line.get("IntervalToPositionAhead"), "Value")
+        gap_raw = line.get("GapToLeader")
+    else:
+        interval_raw = line.get("TimeDiffToPositionAhead")
+        gap_raw = line.get("TimeDiffToFastest")
+    return DriverRow(
+        position=parse_position(line.get("Position")),
+        interval=parse_gap(interval_raw),
+        gap=parse_gap(gap_raw),
+        last_lap=parse_lap_time(_value_of(line.get("LastLapTime"), "Value")),
+        laps=_count(line.get("NumberOfLaps")),
+        pits=_count(line.get("NumberOfPitStops")),
+    )
+
+
+def driver_rows(state: FeedState) -> dict[int, DriverRow]:
+    """Return the row of each driver that TimingData holds. An invalid key and a non-dict line are left out."""
+    kind = session_kind(state)
+    # Bound: one pass over the finite Lines dict. A valid key is 1 to 999, so the result holds at most 999 rows.
+    return {
+        number: driver_row(line, kind)
+        for key, line in _entries(state, "TimingData").items()
+        if (number := _driver_number(key)) is not None and isinstance(line, dict)
+    }
+
+
+def _message_time(value: Any, fallback: datetime) -> datetime:
+    """Return the time of a race-control message, or the fallback when its Utc is not a time."""
+    try:
+        return parse_timestamp(value, "Utc")
+    except DataParseError:
+        return fallback
+
+
+def _message_events(state: FeedState, seen: frozenset[int], ts: datetime) -> list[tuple[int, ReplayEvent]]:
+    """Return an (index, event) pair for each message with a text whose index is not in `seen`."""
+    topic = state.topics.get("RaceControlMessages")
+    found: list[tuple[int, ReplayEvent]] = []
+    # Bound: as_items holds at most MAX_LIST_ITEMS items.
+    for index, item in enumerate(as_items(_value_of(topic, "Messages"))):
+        text = _text(_value_of(item, "Message"), MAX_MESSAGE_CHARS)
+        if index in seen or text is None:
+            continue
+        when = _message_time(item.get("Utc"), ts)
+        payload = RaceControlMessage(
+            when,
+            text,
+            _text(item.get("Category")),
+            _text(item.get("Flag")),
+            _text(item.get("Scope")),
+            _count(item.get("Lap")),
+            None,
+        )
+        found.append((index, ReplayEvent(when, "race_control", payload)))
+    return found
+
+
+def _sorted(events: list[ReplayEvent]) -> list[ReplayEvent]:
+    """Sort events like merge_events of the replay engine: by time, kind priority and driver number."""
+    return sorted(events, key=lambda e: (e.ts, KIND_PRIORITY[e.kind], getattr(e.payload, "driver_number", None) or -1))
+
+
+def _row_events(number: int, old: DriverRow, new: DriverRow, ts: datetime) -> list[ReplayEvent]:
+    """Return one event for each field of the row that differs from the old row.
+
+    A position and a lap time that the new row lacks emit nothing, because the models hold no empty value for them.
+    A gap that the new row lacks emits an interval event with no value, so the tower shows no stale gap.
+    """
+    events: list[ReplayEvent] = []
+    if new.position is not None and new.position != old.position:
+        events.append(ReplayEvent(ts, "position", PositionUpdate(ts, number, new.position)))
+    if (new.interval, new.gap) != (old.interval, old.gap):
+        events.append(ReplayEvent(ts, "interval", IntervalPoint(ts, number, new.gap, new.interval)))
+    if new.last_lap is not None and new.last_lap != old.last_lap:
+        done = Lap(number, new.laps if new.laps is not None else 0, None, new.last_lap)
+        events.append(ReplayEvent(ts, "lap_completed", done))
+    if new.laps is not None and new.laps != old.laps:
+        events.append(ReplayEvent(ts, "lap_started", Lap(number, new.laps + 1, ts, None)))
+    if old.pits is not None and new.pits is not None and new.pits > old.pits:
+        lap = None if new.laps is None else new.laps + 1
+        events.append(ReplayEvent(ts, "pit", PitStop(ts, number, lap, None)))
+    return events
+
+
+def book_from_state(state: FeedState) -> MapBook:
+    """Return the book that matches a whole state: its rows and the indexes of its race-control messages."""
+    seen = frozenset(index for index, _ in _message_events(state, frozenset(), _EPOCH))
+    return MapBook(driver_rows(state), seen)
+
+
+def snapshot_events(state: FeedState, ts: datetime) -> list[ReplayEvent]:
+    """Return the events of a whole state, sorted like the replay engine. A snapshot gives no pit event.
+
+    A row gives an event for each field that is not None. A race-control message gives an event with its Utc time.
+    """
+    events: list[ReplayEvent] = []
+    # Bound: one pass over at most 999 rows.
+    for number, row in sorted(driver_rows(state).items()):
+        events.extend(_row_events(number, EMPTY_ROW, row, ts))
+    events.extend(event for _, event in _message_events(state, frozenset(), ts))
+    return _sorted(events)
+
+
+def _timing_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapBook, list[ReplayEvent]]:
+    """Re-derive the row of each driver that the change names, from the merged state, and diff it with the book."""
+    lines = _value_of(event.change, "Lines")
+    state_lines = _entries(event.state, "TimingData")
+    kind = session_kind(event.state)
+    rows = dict(book.rows)
+    events: list[ReplayEvent] = []
+    # Bound: one pass over the keys of the change, which the feed client limits to MAX_DICT_KEYS.
+    for key in lines if isinstance(lines, dict) else ():
+        number = _driver_number(key)
+        line = state_lines.get(key)
+        if number is None or not isinstance(line, dict):
+            continue
+        new = driver_row(line, kind)
+        events.extend(_row_events(number, rows.get(number, EMPTY_ROW), new, ts))
+        rows[number] = new
+    return MapBook(rows, book.messages), _sorted(events)
+
+
+def _message_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapBook, list[ReplayEvent]]:
+    """Return the events of the messages that the merged state holds and the book has not emitted yet."""
+    found = _message_events(event.state, book.messages, ts)
+    seen = book.messages | frozenset(index for index, _ in found)
+    return MapBook(book.rows, seen), _sorted([e for _, e in found])
+
+
+def change_events(book: MapBook, event: FeedEvent) -> tuple[MapBook, list[ReplayEvent]]:
+    """Return the new book and the replay events of one change. The code reads the merged state, never the partial change.
+
+    A TimingData change re-derives each driver that it names. A RaceControlMessages change emits each new index.
+    Every other topic gives no event. The event, its change and its state stay as they are.
+    """
+    ts = event.timestamp
+    if event.kind != "change" or ts is None:
+        return book, []
+    if event.topic == "TimingData":
+        return _timing_change(book, event, ts)
+    if event.topic == "RaceControlMessages":
+        return _message_change(book, event, ts)
+    return book, []
