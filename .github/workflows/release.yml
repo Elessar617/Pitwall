@@ -1,0 +1,69 @@
+# Release — the public repo carries only the Pitwall application.
+# This workflow publishes it to PyPI when a tag that starts with v is pushed.
+#
+# Security note: no field of the event goes into a `run:` command. The tag name
+# reaches one script only through the shell variable GITHUB_REF_NAME, in double quotes.
+#
+# Job gates checks the tag and runs every gate. Job publish builds again from the same
+# commit and uploads with trusted publishing. Only job publish may ask for an identity.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  gates:
+    name: Tag check and gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+
+      - name: Sync environment
+        run: uv sync --dev
+
+      - name: Tag check
+        run: uv run python scripts/check_release_tag.py "$GITHUB_REF_NAME"
+
+      - name: Tests (warnings as errors, doctests on)
+        run: uv run pytest -W error --cov=pitwall --cov-report=term
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format check
+        run: uv run ruff format --check .
+
+      - name: Type check
+        run: uv run ty check
+
+      - name: Wheel check
+        run: uv run python scripts/check_wheel.py --verbose
+
+  publish:
+    name: Build and publish
+    needs: gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+
+      - name: Build distribution
+        run: uv build
+
+      - name: Publish with trusted publishing
+        run: uv publish --trusted-publishing always
