@@ -2,9 +2,12 @@
 
 import math
 import re
+from dataclasses import dataclass
 from typing import Any
 
+from pitwall.f1feed import FeedState
 from pitwall.f1feed.limits import MAX_LIST_ITEMS as MAX_LIST_ITEMS
+from pitwall.openf1.models import SessionDriver, Stint
 from pitwall.textsafe import without_control
 
 # A gap or an interval shows as a number or as a short text, such as "1 LAP". A longer text is not a gap.
@@ -15,6 +18,15 @@ _MAX_SCAN_CHARS = 256
 _MAX_INDEX_DIGITS = 9
 MAX_LAP_TIME_S = 86_400.0
 _MAX_POSITION = 99
+# A driver number is 1 to 999, so a session holds at most 999 drivers. A key of 4 digits or more is not a driver.
+MAX_DRIVER_NUMBER = 999
+_MAX_DRIVER_DIGITS = 3
+# A lap count, a pit count and a tyre age are whole numbers from 0 to this limit. A real race has under 100 laps.
+MAX_COUNT = 999
+# A name or a compound is cut to this many characters. The tower shows the first letter or a three-letter code.
+MAX_TEXT_CHARS = 64
+# `_kf` is a marker with no data. A topic that holds entries by key ignores it and does not count it.
+_KEY_FRAME = "_kf"
 
 _GAP_NUMBER = re.compile(r"[+-]?[0-9]{1,9}(?:\.[0-9]{1,9})?")
 _LAP_TIME = re.compile(r"(?:(?P<minutes>[0-9]{1,4}):)?(?P<seconds>[0-9]{1,2})\.(?P<fraction>[0-9]{1,3})")
@@ -103,3 +115,117 @@ def parse_position(value: Any) -> int | None:
         return None
     position = int(value)
     return position if 1 <= position <= _MAX_POSITION else None
+
+
+@dataclass(frozen=True)
+class Mapped[T]:
+    """The models that a mapping built, and the count of feed entries that it dropped."""
+
+    items: tuple[T, ...]
+    skipped: int
+
+
+def _driver_number(key: Any) -> int | None:
+    """Return the driver number that a key names: 1 to 3 ASCII digits with a value of 1 to 999. Else None."""
+    if not isinstance(key, str) or not (key.isascii() and key.isdecimal()) or len(key) > _MAX_DRIVER_DIGITS:
+        return None
+    number = int(key)
+    return number if 1 <= number <= MAX_DRIVER_NUMBER else None
+
+
+def _text(value: Any) -> str | None:
+    """Return a feed text without control characters and cut to MAX_TEXT_CHARS, or None for an empty or non-text value."""
+    if not isinstance(value, str):
+        return None
+    cleaned = without_control(value[: MAX_TEXT_CHARS * 2]).strip()[:MAX_TEXT_CHARS]
+    return cleaned or None
+
+
+def _count(value: Any, limit: int = MAX_COUNT) -> int | None:
+    """Return a whole number of 0 to `limit`, or None. A bool is not a number here."""
+    if type(value) is not int or not 0 <= value <= limit:
+        return None
+    return value
+
+
+def _entries(state: FeedState, topic: str) -> dict[Any, Any]:
+    """Return the `Lines` dict of a topic (or the topic itself for DriverList), or an empty dict for any other shape."""
+    value = state.topics.get(topic)
+    if topic != "DriverList":
+        value = value.get("Lines") if isinstance(value, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _driver_of(number: int, entry: Any) -> SessionDriver | None:
+    """Return the driver of a DriverList entry, or None when a name or a team is missing."""
+    if not isinstance(entry, dict):
+        return None
+    acronym, full_name, team = _text(entry.get("Tla")), _text(entry.get("FullName")), _text(entry.get("TeamName"))
+    if acronym is None or full_name is None or team is None:
+        return None
+    return SessionDriver(number, acronym, full_name, team, _text(entry.get("TeamColour")))
+
+
+def drivers_from_state(state: FeedState) -> Mapped[SessionDriver]:
+    """Return a SessionDriver for each valid DriverList entry, sorted by number. Count each other entry as skipped.
+
+    A key that is not 1 to 3 ASCII digits, a second entry for a number, a non-dict entry and an entry with no
+    name, no code or no team are skipped. The `_kf` marker is no entry.
+    """
+    drivers: dict[int, SessionDriver] = {}
+    skipped = 0
+    # Bound: one pass over the finite DriverList dict. The result holds at most MAX_DRIVER_NUMBER drivers.
+    for key, entry in _entries(state, "DriverList").items():
+        if key == _KEY_FRAME:
+            continue
+        number = _driver_number(key)
+        driver = None if number is None else _driver_of(number, entry)
+        if driver is None or number in drivers:
+            skipped += 1
+            continue
+        drivers[driver.driver_number] = driver
+    return Mapped(tuple(drivers[number] for number in sorted(drivers)), skipped)
+
+
+def _driver_stints(number: int, items: list[Any]) -> tuple[list[Stint], int]:
+    """Return the stints of one driver and the count of skipped items.
+
+    The stint number is the place of the item in the list, from 1. A stint lasts max(1, TotalLaps - StartLaps)
+    laps, or 1 lap when a count is missing, and it starts after the laps of the earlier stints.
+    """
+    stints: list[Stint] = []
+    skipped = 0
+    lap_start = 1
+    # Bound: one pass over the items, and as_items holds at most MAX_LIST_ITEMS of them.
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            skipped += 1
+            continue
+        start_laps, total_laps = _count(item.get("StartLaps")), _count(item.get("TotalLaps"))
+        laps = 1 if start_laps is None or total_laps is None else max(1, total_laps - start_laps)
+        lap_end = lap_start + laps - 1
+        stints.append(Stint(number, index, _text(item.get("Compound")), lap_start, lap_end, start_laps))
+        lap_start = lap_end + 1
+    return stints, skipped
+
+
+def stints_from_state(state: FeedState) -> Mapped[Stint]:
+    """Return the Stint items of all drivers of TimingAppData, sorted by driver and stint number.
+
+    Count each driver entry and each stint item that the mapping skips.
+    """
+    stints: list[Stint] = []
+    skipped = 0
+    lines = _entries(state, "TimingAppData")
+    # Bound: one pass over the finite Lines dict.
+    for key in sorted(lines, key=lambda k: (_driver_number(k) or 0, str(k))):
+        if key == _KEY_FRAME:
+            continue
+        number, entry = _driver_number(key), lines[key]
+        if number is None or not isinstance(entry, dict):
+            skipped += 1
+            continue
+        found, dropped = _driver_stints(number, as_items(entry.get("Stints")))
+        stints.extend(found)
+        skipped += dropped
+    return Mapped(tuple(stints), skipped)
