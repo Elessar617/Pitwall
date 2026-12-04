@@ -30,7 +30,7 @@ from pitwall.f1feed.limits import MAX_ANSWER_BYTES
 from pitwall.f1feed.merge import FeedState, apply_change, start_state
 from pitwall.f1feed.records import parse_record
 from pitwall.f1feed.stream import iter_records
-from pitwall.http_cap import read_capped, require_bounded_coding
+from pitwall.http_cap import read_capped
 
 BASE_URL = "https://livetiming.formula1.com/signalrcore"
 # The 14 topics that send data without a login, and LapCount. CarData.z, Position.z and ChampionshipPrediction send
@@ -54,6 +54,8 @@ DEFAULT_TOPICS = (
 )
 # A retry can change the result for these statuses. Every other status outside 2xx is a refusal.
 _TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
+# A stream answer may name these codings: none, or identity.
+_IDENTITY_CODINGS = frozenset({"", "identity"})
 _TYPE_INVOCATION = 1
 _TYPE_COMPLETION = 3
 _TYPE_PING = 6
@@ -195,13 +197,15 @@ async def _read_capped_or_none(response: httpx.Response, request: httpx.Request)
         return None
 
 
-def _has_unbounded_coding(response: httpx.Response, request: httpx.Request) -> bool:
-    """Return True when the content encoding of the response is one that the client refuses."""
-    try:
-        require_bounded_coding(response, request)
-    except httpx.DecodingError:
-        return True
-    return False
+def _has_content_coding(response: httpx.Response) -> bool:
+    """Return True when the response has a Content-Encoding other than identity. The stream asks for identity.
+
+    The feed needs no compression, and a compressed stream gives a decoded size that no byte cap on the wire bounds.
+    """
+    values = [
+        value.strip().lower() for line in response.headers.get_list("content-encoding") for value in line.split(",")
+    ]
+    return any(value not in _IDENTITY_CODINGS for value in values)
 
 
 def _parse_timestamp(value: Any) -> datetime:
@@ -382,11 +386,16 @@ class FeedClient:
         """Open the event stream. The caller closes the response."""
         timeout = httpx.Timeout(self._policy.connect_timeout_s, read=self._policy.read_timeout_s)
         request = self._request(
-            "GET", jar, url=BASE_URL, params={"id": token}, headers={"Accept": "text/event-stream"}, timeout=timeout
+            "GET",
+            jar,
+            url=BASE_URL,
+            params={"id": token},
+            headers={"Accept": "text/event-stream", "Accept-Encoding": "identity"},
+            timeout=timeout,
         )
         response = await self._send(request, jar)
         try:
-            if _has_unbounded_coding(response, request):
+            if _has_content_coding(response):
                 raise FeedProtocolError(BAD_CODING)
             _check_status(response.status_code)
         except (FeedError, _ConnectionLost):

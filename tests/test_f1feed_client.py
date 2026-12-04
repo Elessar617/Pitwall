@@ -36,6 +36,7 @@ async def test_negotiate_posts_the_signalrcore_url_and_reads_the_token(harness):
     assert str(opened.url.copy_with(query=None)) == BASE
     assert opened.url.params["id"] == "ab/c+1"
     assert opened.headers["accept"] == "text/event-stream"
+    assert opened.headers["accept-encoding"] == "identity"
 
 
 # A client of the caller with a login header, a default auth, a Cookie header and a cookie in its jar.
@@ -224,6 +225,34 @@ async def test_unbounded_content_encoding_raises_protocol_error(harness, encodin
     with pytest.raises(FeedProtocolError):
         await Collector(client.updates()).next()
     assert all(stream.closed for stream in fake.streams)
+
+
+@pytest.mark.parametrize(
+    "encoding", ["gzip", "deflate", "GZIP", "br", "zstd", "gzip, gzip", "identity, gzip", "x-unknown"]
+)
+async def test_stream_with_a_content_encoding_raises_protocol_error(harness, encoding):
+    fake, client = harness.build(Conn(stream_headers={"content-encoding": encoding}), Conn())
+    collector = Collector(client.updates())
+
+    with pytest.raises(FeedProtocolError):
+        await collector.next()
+    await collector.task
+
+    assert fake.negotiates == 1
+    assert fake.posted == []
+    assert all(stream.closed for stream in fake.streams)
+    assert harness.sleep.delays == []
+
+
+@pytest.mark.parametrize("encoding", ["identity", "Identity", "identity, identity"])
+async def test_stream_with_the_identity_content_encoding_is_read(harness, encoding):
+    _, client = harness.build(Conn(stream_headers={"content-encoding": encoding}))
+    collector = Collector(client.updates())
+
+    event = await collector.next()
+    await collector.stop()
+
+    assert event.kind == "snapshot"
 
 
 HANDSHAKE_BODY = b'{"protocol":"json","version":1}\x1e'
