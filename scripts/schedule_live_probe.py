@@ -296,7 +296,8 @@ def _status_problem(status: int) -> str | None:
 
 def _get_sessions_body(year: int, transport: httpx.BaseTransport | None) -> tuple[int, bytes]:
     """Ask OpenF1 for one season; give back the status and a body of at most MAX_BODY_BYTES."""
-    headers = {"User-Agent": f"pitwall/{__version__}"}
+    # Only gzip and deflate have a growth bound that require_bounded_coding accepts, so the request asks for those two.
+    headers = {"User-Agent": f"pitwall/{__version__}", "Accept-Encoding": "gzip, deflate"}
     chunks: list[bytes] = []
     size = 0
     try:

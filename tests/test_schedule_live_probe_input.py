@@ -104,3 +104,17 @@ def test_a_session_list_with_two_gzip_layers_is_a_fetch_error():
 
     with pytest.raises(slp.FetchError, match=r"^cannot reach OpenF1: the answer has a content encoding"):
         slp.fetch_sessions(2026, transport)
+
+
+def test_the_session_list_request_asks_for_gzip_and_deflate_only(monkeypatch) -> None:
+    # The default header of httpx offers more codings when their packages are installed. The longer value stands for that.
+    monkeypatch.setattr(httpx._client, "ACCEPT_ENCODING", "gzip, deflate, br, zstd")
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["accept-encoding"])
+        return httpx.Response(200, content=b"[]")
+
+    slp.fetch_sessions(2026, httpx.MockTransport(handler))
+
+    assert seen == ["gzip, deflate"]
