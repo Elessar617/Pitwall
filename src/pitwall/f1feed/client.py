@@ -132,22 +132,45 @@ async def _chunks(response: httpx.Response, ping: "asyncio.Task[None]") -> Async
     """
     # httpx declares an AsyncIterator, and the object is an async generator that has aclose().
     decoded = cast(AsyncGenerator[bytes], response.aiter_bytes())
+    undecodable = False
     try:
         async with contextlib.aclosing(decoded) as stream:
             async for chunk in stream:
                 _check_ping(ping)
                 yield chunk
     except httpx.DecodingError:
-        raise FeedProtocolError(BAD_CODING) from None
+        undecodable = True
+    # The raise is after the except block, so the error holds no context.
+    if undecodable:
+        raise FeedProtocolError(BAD_CODING)
+
+
+async def _read_capped_or_none(response: httpx.Response, request: httpx.Request) -> tuple[httpx.Response, bool] | None:
+    """Return read_capped(...), or None when the content encoding is refused. A caller raises after this returns."""
+    try:
+        return await read_capped(response, MAX_ANSWER_BYTES, request)
+    except httpx.DecodingError:
+        return None
+
+
+def _has_unbounded_coding(response: httpx.Response, request: httpx.Request) -> bool:
+    """Return True when the content encoding of the response is one that the client refuses."""
+    try:
+        require_bounded_coding(response, request)
+    except httpx.DecodingError:
+        return True
+    return False
 
 
 def _parse_timestamp(value: Any) -> datetime:
     """Return the aware time of a change. Python 3.13 reads 0 to 7 fraction digits."""
+    stamp: datetime | None
     try:
         stamp = datetime.fromisoformat(value)
     except (TypeError, ValueError):
-        raise FeedProtocolError(BAD_TIMESTAMP) from None
-    if stamp.tzinfo is None:
+        stamp = None
+    # The raise is after the except block, so the error holds no context (the context would hold the text).
+    if stamp is None or stamp.tzinfo is None:
         raise FeedProtocolError(BAD_TIMESTAMP)
     return stamp
 
@@ -244,10 +267,10 @@ class FeedClient:
     async def _send_capped(self, request: httpx.Request) -> httpx.Response:
         """Send a request and read its answer with a size cap. Raise a typed error for a bad status or answer."""
         response = await self._http.send(request, stream=True)
-        try:
-            answer, over = await read_capped(response, MAX_ANSWER_BYTES, request)
-        except httpx.DecodingError:
-            raise FeedProtocolError(BAD_CODING) from None
+        capped = await _read_capped_or_none(response, request)
+        if capped is None:
+            raise FeedProtocolError(BAD_CODING)
+        answer, over = capped
         _check_status(answer.status_code)
         if over:
             raise FeedTooLargeError
@@ -258,10 +281,13 @@ class FeedClient:
         timeout = httpx.Timeout(self._policy.connect_timeout_s)
         request = self._request("POST", url=f"{BASE_URL}/negotiate", params={"negotiateVersion": "1"}, timeout=timeout)
         answer = await self._send_capped(request)
+        text: str | None
         try:
             text = answer.content.decode("utf-8")
         except UnicodeDecodeError:
-            raise FeedProtocolError(BAD_UTF8) from None
+            text = None
+        if text is None:
+            raise FeedProtocolError(BAD_UTF8)
         token = parse_record(text).get("connectionToken")
         if not isinstance(token, str) or not token:
             raise FeedProtocolError(NO_CONNECTION_ID)
@@ -275,12 +301,10 @@ class FeedClient:
         )
         response = await self._http.send(request, stream=True)
         try:
-            require_bounded_coding(response, request)
+            if _has_unbounded_coding(response, request):
+                raise FeedProtocolError(BAD_CODING)
             _check_status(response.status_code)
-        except httpx.DecodingError:
-            await response.aclose()
-            raise FeedProtocolError(BAD_CODING) from None
-        except (FeedRefusedError, _ConnectionLost):
+        except (FeedError, _ConnectionLost):
             await response.aclose()
             raise
         return response
@@ -370,4 +394,4 @@ class FeedClient:
             if failures >= policy.max_attempts or self._clock() + wait > deadline:
                 break
             await self._sleep(wait)
-        raise FeedDroppedError(failures) from None
+        raise FeedDroppedError(failures)

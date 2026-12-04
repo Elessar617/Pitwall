@@ -38,6 +38,10 @@ def _clean(value: Any) -> Any:
     return value
 
 
+# Marks a text that json refused. A raise inside the except block would keep the JSONDecodeError, and that holds the record.
+_REFUSED: Any = object()
+
+
 def parse_record(text: str) -> dict[str, Any]:
     """Parse one record. Raise FeedProtocolError for invalid JSON, a value that is no object, or deep nesting.
 
@@ -48,7 +52,9 @@ def parse_record(text: str) -> dict[str, Any]:
     try:
         value = json.loads(text)
     except (ValueError, RecursionError):
-        raise FeedProtocolError(BAD_JSON) from None
+        value = _REFUSED
+    if value is _REFUSED:
+        raise FeedProtocolError(BAD_JSON)
     if not isinstance(value, dict):
         raise FeedProtocolError(NOT_AN_OBJECT)
     _check_depth(value)

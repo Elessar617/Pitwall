@@ -22,10 +22,14 @@ def _line_records(line: bytes) -> list[dict[str, Any]]:
         raise FeedTooLargeError
     if not line.startswith(_DATA_PREFIX):
         return []
+    text: str | None
     try:
         text = line[len(_DATA_PREFIX) :].decode("utf-8")
     except UnicodeDecodeError:
-        raise FeedProtocolError(BAD_UTF8) from None
+        text = None
+    # The raise is after the except block, so the error holds no context (the context would hold the bytes).
+    if text is None:
+        raise FeedProtocolError(BAD_UTF8)
     return [parse_record(part) for part in text.strip().split(_RECORD_SEPARATOR) if part.strip()]
 
 

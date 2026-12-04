@@ -2,13 +2,14 @@
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 import pytest
 from f1feed_fakes import Collector, Conn, Harness, Raise, WaitFor, change_record, good_script, snapshot_record, sse
 
 from pitwall.f1feed.client import DEFAULT_TOPICS
-from pitwall.f1feed.errors import FeedProtocolError, FeedRefusedError, FeedTooLargeError
+from pitwall.f1feed.errors import FeedError, FeedProtocolError, FeedRefusedError, FeedTooLargeError
 from pitwall.f1feed.limits import MAX_ANSWER_BYTES, MAX_LINE_BYTES
 
 BASE = "https://livetiming.formula1.com/signalrcore"
@@ -436,3 +437,51 @@ async def test_decode_error_inside_the_stream_raises_protocol_error_and_is_not_r
 
     assert fake.negotiates == 1
     assert 2.0 not in harness.sleep.delays
+
+
+def change_with(stamp):
+    return good_script(sse(change_record("LapCount", {}, stamp)), WaitFor(asyncio.Event()))
+
+
+# Each case is a way to raise a FeedError, and the sites that map another exception (a JSON error, a
+# decode error, a ValueError from the time stamp) come first. The text of such an exception can hold the payload.
+RAISE_SITES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
+    "record that is not JSON": ({"script": good_script(b"data: {oops\n")}, {}),
+    "record nested past the recursion limit": ({"script": good_script(b"data: " + b"[" * 100_000 + b"\n")}, {}),
+    "stream bytes that are not UTF-8": ({"script": good_script(b"data: \xff\n")}, {}),
+    "decode error inside the stream": ({"script": good_script(Raise(httpx.DecodingError("bad gzip")))}, {}),
+    "time stamp that is no time": ({"script": change_with("garbage")}, {}),
+    "time stamp that is no text": ({"script": change_with(5)}, {}),
+    "negotiate answer with a bad coding": ({"negotiate_headers": {"content-encoding": "br"}}, {}),
+    "negotiate answer that is not UTF-8": ({"negotiate_body": b'{"connectionToken":"\xff"}'}, {}),
+    "negotiate answer that is not JSON": ({"negotiate_body": b"not json"}, {}),
+    "stream answer with a bad coding": ({"stream_headers": {"content-encoding": "br"}}, {}),
+    "negotiate answer over the cap": ({"negotiate_body": b" " * (MAX_ANSWER_BYTES + 1)}, {}),
+    "refusal": ({"negotiate_status": 403}, {}),
+    "list index that is no number": (
+        {
+            "script": [
+                sse({}),
+                sse(snapshot_record({"RaceControlMessages": {"Messages": [1]}})),
+                sse(change_record("RaceControlMessages", {"Messages": {"x": 1}})),
+            ]
+        },
+        {},
+    ),
+    "error record": ({"script": [sse({"error": "boom"})]}, {}),
+    "drop after the last attempt": ({"negotiate_status": 503}, {"max_attempts": 1}),
+}
+
+
+@pytest.mark.parametrize("name", list(RAISE_SITES))
+async def test_feed_errors_have_no_cause_and_no_context(harness, name):
+    conn_args, policy = RAISE_SITES[name]
+    _, client = harness.build(Conn(**conn_args), **policy)
+    collector = Collector(client.updates())
+
+    with pytest.raises(FeedError) as caught:
+        for _ in range(4):
+            await collector.next()
+
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
