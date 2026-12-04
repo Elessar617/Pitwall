@@ -57,6 +57,8 @@ _TYPE_INVOCATION = 1
 _TYPE_COMPLETION = 3
 _TYPE_PING = 6
 _TYPE_CLOSE = 7
+# The Subscribe call that the client sends has this invocation id, so the server answers the snapshot with it.
+_INVOCATION_ID = "0"
 RECORD_SEPARATOR = "\x1e"
 PING = '{"type":6}' + RECORD_SEPARATOR
 HANDSHAKE = '{"protocol":"json","version":1}' + RECORD_SEPARATOR
@@ -102,7 +104,7 @@ def _check_status(status: int) -> None:
 
 
 def _subscribe_message(topics: Sequence[str]) -> str:
-    call = {"type": 1, "invocationId": "0", "target": "Subscribe", "arguments": [list(topics)]}
+    call = {"type": 1, "invocationId": _INVOCATION_ID, "target": "Subscribe", "arguments": [list(topics)]}
     return json.dumps(call, separators=(",", ":")) + RECORD_SEPARATOR
 
 
@@ -150,26 +152,47 @@ def _parse_timestamp(value: Any) -> datetime:
     return stamp
 
 
-def _snapshot_event(record: dict[str, Any], topics: Sequence[str], number: int) -> FeedEvent:
+@dataclasses.dataclass
+class _Reading:
+    """What one connection has read so far. Only _interpret and the read loop change it."""
+
+    topics: Sequence[str]
+    number: int
+    state: FeedState | None = None
+    dropped_early: int = 0
+
+
+def _snapshot_event(record: dict[str, Any], reading: _Reading) -> FeedEvent:
+    """Return the snapshot event of the first completion of the connection (invocation id "0").
+
+    A feed record that came before the snapshot is counted in the dropped count of the state.
+    """
+    if "error" in record:
+        raise FeedProtocolError(SERVER_ERROR)
     result = record.get("result")
-    if "error" in record or not isinstance(result, dict):
-        raise FeedProtocolError(SERVER_ERROR if "error" in record else BAD_RECORD)
-    return FeedEvent("snapshot", number, None, result, None, start_state(result, topics))
+    if reading.state is not None or record.get("invocationId") != _INVOCATION_ID or not isinstance(result, dict):
+        raise FeedProtocolError(BAD_RECORD)
+    state = dataclasses.replace(start_state(result, reading.topics), dropped=reading.dropped_early)
+    return FeedEvent("snapshot", reading.number, None, result, None, state)
 
 
-def _change_event(record: dict[str, Any], state: FeedState | None, number: int) -> FeedEvent | None:
-    """Return the change event of a feed record, or None for a record with another target."""
+def _change_event(record: dict[str, Any], reading: _Reading) -> FeedEvent | None:
+    """Return the change event of a feed record, or None for a record with another target or one before the snapshot."""
     if record.get("target") != "feed":
         return None
+    if reading.state is None:
+        # The state exists only after the snapshot, so an early change has nothing to merge into. It is counted.
+        reading.dropped_early += 1
+        return None
     arguments = record.get("arguments")
-    if state is None or not isinstance(arguments, list) or len(arguments) != 3 or not isinstance(arguments[0], str):
+    if not isinstance(arguments, list) or len(arguments) != 3 or not isinstance(arguments[0], str):
         raise FeedProtocolError(BAD_RECORD)
     topic, change, stamp = arguments
     timestamp = _parse_timestamp(stamp)
-    return FeedEvent("change", number, topic, change, timestamp, apply_change(state, topic, change))
+    return FeedEvent("change", reading.number, topic, change, timestamp, apply_change(reading.state, topic, change))
 
 
-def _interpret(record: dict[str, Any], state: FeedState | None, topics: Sequence[str], number: int) -> FeedEvent | None:
+def _interpret(record: dict[str, Any], reading: _Reading) -> FeedEvent | None:
     """Return the event of one record, or None for a record that gives no event (a ping or an empty answer)."""
     if "type" not in record:
         if "error" in record:
@@ -178,14 +201,17 @@ def _interpret(record: dict[str, Any], state: FeedState | None, topics: Sequence
             raise FeedProtocolError(BAD_RECORD)
         return None
     kind = record["type"]
+    # JSON true equals 1 and 6.0 equals 6 in Python, so only the exact type int is a record type.
+    if type(kind) is not int:
+        raise FeedProtocolError(BAD_RECORD)
     if kind == _TYPE_PING:
         return None
     if kind == _TYPE_CLOSE:
         raise _ConnectionLost
     if kind == _TYPE_COMPLETION:
-        return _snapshot_event(record, topics, number)
+        return _snapshot_event(record, reading)
     if kind == _TYPE_INVOCATION:
-        return _change_event(record, state, number)
+        return _change_event(record, reading)
     raise FeedProtocolError(BAD_RECORD)
 
 
@@ -299,11 +325,11 @@ class FeedClient:
             stack.push_async_callback(_stop_task, ping)
             chunks = await stack.enter_async_context(contextlib.aclosing(_chunks(response, ping)))
             records = await stack.enter_async_context(contextlib.aclosing(iter_records(chunks)))
-            state: FeedState | None = None
+            reading = _Reading(self._topics, number)
             async for record in records:
-                event = _interpret(record, state, self._topics, number)
+                event = _interpret(record, reading)
                 if event is not None:
-                    state = event.state
+                    reading.state = event.state
                     yield event
 
     def _backoff(self, failures: int) -> float:

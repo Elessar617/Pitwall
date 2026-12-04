@@ -310,12 +310,11 @@ BAD_RECORDS = {
     "no type": good_script(sse({"foo": 1})),
     "handshake error": [sse({"error": "bad protocol"})],
     "snapshot error": [sse({}), sse({"type": 3, "invocationId": "0", "error": "boom"})],
-    "snapshot result that is no object": [sse({}), sse({"type": 3, "result": [1]})],
+    "snapshot result that is no object": [sse({}), sse({"type": 3, "invocationId": "0", "result": [1]})],
     "change with two arguments": good_script(sse({"type": 1, "target": "feed", "arguments": ["LapCount", {}]})),
     "change with a topic that is no text": good_script(
         sse({"type": 1, "target": "feed", "arguments": [5, {}, "2026-12-04T13:45:05Z"]})
     ),
-    "change before the snapshot": [sse({}), sse(change_record("LapCount", {}))],
 }
 
 
@@ -327,6 +326,88 @@ async def test_bad_timestamp_unknown_type_and_error_records_raise_protocol_error
     with pytest.raises(FeedProtocolError):
         for _ in range(3):
             await collector.next()
+
+
+@pytest.mark.parametrize("kind", [True, False, 6.0, 1.0, 3.0, 7.0, "6", None, [6]])
+async def test_record_type_must_be_a_json_integer(harness, kind):
+    # JSON true equals 1 and 6.0 equals 6 in Python, so only the exact type int is a record type.
+    record = {"type": kind, "target": "feed", "arguments": ["LapCount", {}, "2026-12-04T13:45:05Z"]}
+    script = good_script(sse(record), WaitFor(asyncio.Event()))
+    _, client = harness.build(Conn(script=script))
+    collector = Collector(client.updates())
+
+    await collector.next()
+    with pytest.raises(FeedProtocolError):
+        await collector.next()
+
+
+@pytest.mark.parametrize(
+    "record", [snapshot_record(), {**snapshot_record(), "invocationId": "1"}], ids=["again", "id 1"]
+)
+async def test_second_completion_or_other_invocation_id_raises_protocol_error(harness, record):
+    _, client = harness.build(Conn(script=good_script(sse(record), WaitFor(asyncio.Event()))))
+    collector = Collector(client.updates())
+
+    await collector.next()
+    with pytest.raises(FeedProtocolError):
+        await collector.next()
+
+
+@pytest.mark.parametrize("invocation_id", ["1", "", 0, None, [], "00"])
+async def test_a_first_completion_with_another_invocation_id_raises_protocol_error(harness, invocation_id):
+    first = {**snapshot_record(), "invocationId": invocation_id}
+    _, client = harness.build(Conn(script=[sse({}), sse(first), WaitFor(asyncio.Event())]))
+    collector = Collector(client.updates())
+
+    with pytest.raises(FeedProtocolError):
+        await collector.next()
+
+
+async def test_a_first_completion_without_an_invocation_id_raises_protocol_error(harness):
+    record = snapshot_record()
+    del record["invocationId"]
+    _, client = harness.build(Conn(script=[sse({}), sse(record), WaitFor(asyncio.Event())]))
+    collector = Collector(client.updates())
+
+    with pytest.raises(FeedProtocolError):
+        await collector.next()
+
+
+async def test_feed_record_before_the_snapshot_is_dropped_and_counted(harness):
+    early = [change_record("LapCount", {"CurrentLap": 1}), change_record("TimingData", {"Lines": {"1": {}}}), {"x": 1}]
+    script = [
+        sse({}),
+        sse(early[0], early[1]),
+        sse(snapshot_record()),
+        sse(change_record("LapCount", {"CurrentLap": 2})),
+    ]
+    _, client = harness.build(Conn(script=[*script, WaitFor(asyncio.Event())]))
+    collector = Collector(client.updates())
+
+    snapshot, later = await collector.next(), await collector.next()
+    await collector.stop()
+
+    assert snapshot.kind == "snapshot"
+    assert snapshot.state.dropped == 2
+    assert snapshot.state.topics["TimingData"] == {"Lines": {}}
+    assert "LapCount" not in snapshot.state.topics
+    assert later.state.dropped == 2
+    assert later.state.topics["LapCount"] == {"CurrentLap": 2}
+
+
+async def test_the_early_drop_count_starts_again_on_each_connection(harness):
+    early = sse(change_record("LapCount", {"CurrentLap": 1}))
+    first = Conn(script=[sse({}), early, sse(snapshot_record())])
+    second = Conn(script=[sse({}), sse(snapshot_record()), WaitFor(asyncio.Event())])
+    _, client = harness.build(first, second)
+    collector = Collector(client.updates())
+
+    one = await collector.next()
+    (await harness.sleep.arrived(2.0)).release()
+    two = await collector.next()
+    await collector.stop()
+
+    assert (one.state.dropped, two.state.dropped) == (1, 0)
 
 
 async def test_protocol_and_size_errors_are_not_retried(harness):
