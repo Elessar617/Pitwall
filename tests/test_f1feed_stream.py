@@ -70,6 +70,26 @@ async def test_iter_records_accepts_a_line_of_exactly_the_cap():
     assert len(records[0]["a"]) > MAX_LINE_BYTES - 20
 
 
+async def test_iter_records_accepts_a_line_of_the_cap_that_ends_with_crlf():
+    stream = sized_line(MAX_LINE_BYTES) + b"\r\n"
+
+    # The cut points: no cut, before the CR, between the CR and the LF, and after the LF.
+    for cut in (None, len(stream) - 2, len(stream) - 1):
+        chunks = [stream] if cut is None else [stream[:cut], stream[cut:]]
+        records = await collect(chunks)
+        assert len(records) == 1, cut
+        assert len(records[0]["a"]) > MAX_LINE_BYTES - 20, cut
+
+
+@pytest.mark.parametrize("tail", [b"\r\n", b"\r\r\n", b"\n"])
+async def test_iter_records_rejects_a_line_one_byte_over_the_cap_for_each_ending(tail):
+    stream = sized_line(MAX_LINE_BYTES + 1) + tail
+
+    for chunks in ([stream], [stream[:-1], stream[-1:]]):
+        with pytest.raises(FeedTooLargeError):
+            await collect(chunks)
+
+
 async def test_iter_records_rejects_a_line_over_the_cap():
     with pytest.raises(FeedTooLargeError):
         await collect([sized_line(MAX_LINE_BYTES + 1) + b"\n"])
