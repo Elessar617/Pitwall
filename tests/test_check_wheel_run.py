@@ -205,6 +205,7 @@ def test_a_failed_check_exits_1_names_it_and_runs_the_other_checks(capsys, check
         pytest.param("[tool]\n", id="no-project"),
         pytest.param('project = "x"\n', id="project-not-a-table"),
         pytest.param("[project]\nversion = 4\n", id="version-not-a-string"),
+        pytest.param("x = " + "[" * 5000 + "]" * 5000, id="nested-too-deep"),
     ],
 )
 def test_a_version_that_cannot_be_read_exits_3_and_runs_nothing(capsys, tmp_path, text):
