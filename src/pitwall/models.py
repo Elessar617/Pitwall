@@ -184,8 +184,9 @@ def parse_utc_datetime(date_str: str, time_str: str, field_name: str) -> datetim
     val = f"{date_str}T{time_str}"
     try:
         dt = datetime.datetime.fromisoformat(val)
+        # astimezone raises OverflowError when the UTC value falls outside the years 1 to 9999.
         dt = dt.replace(tzinfo=datetime.UTC) if dt.tzinfo is None else dt.astimezone(datetime.UTC)
-    except (ValueError, TypeError) as e:
+    except (ValueError, TypeError, OverflowError) as e:
         raise DataParseError.malformed_coercion("datetime", field_name, val) from e
     else:
         return dt
