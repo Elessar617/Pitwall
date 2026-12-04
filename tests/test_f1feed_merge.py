@@ -53,6 +53,29 @@ def test_apply_change_does_not_change_its_input_or_earlier_states():
     assert second.topics["TimingData"]["Lines"]["1"] == {"Position": "2", "Sectors": [1]}
 
 
+def test_changing_an_event_change_does_not_change_any_state():
+    snapshot = {"TimingData": {"Lines": {"1": {"Sectors": [1, 2]}}}, "LapCount": {"Laps": [1]}}
+    start = start_state(snapshot, SUBSCRIBED)
+    change = {"Lines": {"1": {"Sectors": [7, {"t": 1}], "Extra": {"deep": [1]}}}, "New": [{"a": [1]}]}
+    replacing = [{"x": [1]}, 2]
+    after = apply_change(start, "TimingData", change)
+    replaced = apply_change(after, "LapCount", {"Laps": replacing})
+    whole = apply_change(replaced, "LapCount", replacing)
+    frozen = copy.deepcopy([start, after, replaced, whole])
+
+    # The caller changes every mutable part of the inputs after the merge.
+    snapshot["TimingData"]["Lines"]["1"]["Sectors"].append(99)
+    snapshot["LapCount"]["Laps"].append(99)
+    change["Lines"]["1"]["Sectors"].append(99)
+    change["Lines"]["1"]["Sectors"][1]["t"] = 99
+    change["Lines"]["1"]["Extra"]["deep"].append(99)
+    change["New"][0]["a"].append(99)
+    replacing[0]["x"].append(99)
+    replacing.append(99)
+
+    assert [start, after, replaced, whole] == frozen
+
+
 def test_apply_change_shares_untouched_topics():
     state = state_of(TimingData={"Lines": {}}, LapCount={"CurrentLap": 3})
 

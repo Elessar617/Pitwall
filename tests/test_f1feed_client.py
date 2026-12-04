@@ -227,6 +227,25 @@ async def test_updates_yield_a_snapshot_then_change_events_with_merged_state(har
     assert first.connection == second.connection == third.connection == 1
 
 
+async def test_changing_a_yielded_change_does_not_change_the_state_of_any_event(harness):
+    script = good_script(
+        sse(change_record("TimingData", {"Lines": {"1": {"Sectors": [1]}}})),
+        sse(change_record("LapCount", {"CurrentLap": 2})),
+        WaitFor(asyncio.Event()),
+    )
+    _, client = harness.build(Conn(script=script))
+    collector = Collector(client.updates())
+
+    snapshot, first, last = [await collector.next() for _ in range(3)]
+    await collector.stop()
+    snapshot.change["TimingData"]["Lines"]["9"] = {"added": True}
+    first.change["Lines"]["1"]["Sectors"].append(99)
+
+    assert snapshot.state.topics["TimingData"] == {"Lines": {}}
+    assert first.state.topics["TimingData"] == {"Lines": {"1": {"Sectors": [1]}}}
+    assert last.state.topics["TimingData"] == {"Lines": {"1": {"Sectors": [1]}}}
+
+
 @pytest.mark.parametrize(
     ("stamp", "microsecond"),
     [

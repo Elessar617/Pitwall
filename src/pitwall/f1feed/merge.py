@@ -33,9 +33,22 @@ class _Scratch:
     dropped: int = 0
 
 
+def _copy(value: Any) -> Any:
+    """Return a copy of a JSON value, so that the state shares no list or dict with the caller.
+
+    Bound: the nesting of a value is at most MAX_DEPTH (parse_record and _too_deep refuse more), so the
+    recursion makes at most MAX_DEPTH nested calls.
+    """
+    if isinstance(value, dict):
+        return {key: _copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy(item) for item in value]
+    return value
+
+
 def start_state(snapshot: Mapping[str, Any], subscribed: Iterable[str]) -> FeedState:
-    """Return the state that holds each topic of the snapshot."""
-    return FeedState(topics=dict(snapshot), subscribed=frozenset(subscribed))
+    """Return the state that holds a copy of each topic of the snapshot."""
+    return FeedState(topics=_copy(dict(snapshot)), subscribed=frozenset(subscribed))
 
 
 def _too_deep(value: Any, level: int) -> bool:
@@ -105,13 +118,13 @@ def _merge_dict(old: Mapping[str, Any], change: Mapping[str, Any], level: int, s
 def _merge(old: Any, change: Any, level: int, scratch: _Scratch) -> Any:
     """Return the merge of a change into an old value, and leave both arguments as they are.
 
-    A dict change merges into a dict or into a list. Any other change replaces the old value.
+    A dict change merges into a dict or into a list. Any other change replaces the old value with a copy.
     Bound: each call goes one level deeper, and a container over MAX_DEPTH raises, so the depth stays under 17.
     """
     if not isinstance(change, dict):
         if _too_deep(change, level):
             raise FeedProtocolError(TOO_DEEP)
-        return change
+        return _copy(change)
     if level > MAX_DEPTH:
         raise FeedProtocolError(TOO_DEEP)
     if isinstance(old, list):
