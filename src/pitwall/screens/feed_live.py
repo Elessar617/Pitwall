@@ -15,6 +15,8 @@ from pitwall.screens.cells import plain_text
 from pitwall.screens.live_timing import LiveTimingScreen, fold_events
 from pitwall.screens.live_views import driver_styles
 
+# The status line shows the age of the last change. A timer moves it once for each second.
+AGE_REFRESH_S = 1.0
 MAP_TITLE = "Track"
 
 
@@ -31,6 +33,12 @@ class FeedLiveScreen(LiveTimingScreen):
     def __init__(self, options: FeedOptions | None = None, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._options = options or FeedOptions()
+        # The source of the running worker. None before it starts and after it ends.
+        self._source: FeedSource | None = None
+
+    def on_mount(self) -> None:
+        # Textual runs this handler and then LiveTimingScreen.on_mount, which starts the worker. So no super() call.
+        self.set_interval(AGE_REFRESH_S, self._refresh_age)
 
     def _show_text(self, text: str, status: Static, table: DataTable, map_widget: Static) -> None:
         """Show a text in the status line and hide the table and the map."""
@@ -80,10 +88,25 @@ class FeedLiveScreen(LiveTimingScreen):
         self._drivers, self._stints, self._styles = [], [], {}
         self._state = fold_events([])
         status.update(plain_text(notices.WAITING.format(session_name=choice.label)))
+        generation = 0
+        self._source = source
         # Bound: the loop ends with the stream of the source, which stops after its own bounds, or at a cancel.
-        async with contextlib.aclosing(source.ticks()) as ticks:
-            async for tick in ticks:
-                self._take_tick(tick, source, table, map_widget)
+        try:
+            async with contextlib.aclosing(source.ticks()) as ticks:
+                async for tick in ticks:
+                    if source.generation != generation:
+                        generation = source.generation
+                        self._restart_view(source)
+                    self._take_tick(tick, source, table, map_widget)
+        finally:
+            self._source = None
+        self._show_stop(source)
+
+    def _restart_view(self, source: FeedSource) -> None:
+        """Drop the folded state of the old connection and tell the user, once for each restart."""
+        self._state = fold_events([])
+        if source.notice is not None:
+            self.app.notify(source.notice, severity="warning", markup=False)
 
     def _take_tick(self, tick: ReplayTick, source: FeedSource, table: DataTable, map_widget: Static) -> None:
         self._state = fold_events(tick.events, self._state)
@@ -113,3 +136,20 @@ class FeedLiveScreen(LiveTimingScreen):
         if map_widget.display:
             map_widget.update(plain_text(notices.MAP_NOTICE))
         map_widget.border_title = MAP_TITLE if map_widget.display else ""
+
+    def _show_stop(self, source: FeedSource) -> None:
+        """Show the stop text in the status line and in one error toast."""
+        if source.stop is None:
+            return
+        self._status_base = source.stop
+        self._refresh_display()
+        self.app.show_error(source.stop)
+
+    def _refresh_age(self) -> None:
+        """Re-read the clock and update the status line only. A timer calls it once for each second."""
+        source = self._source
+        text = None if source is None else self._data_status(source)
+        if text is None:
+            return
+        self._status_base = text
+        self.query_one("#live-status", Static).update(self._get_status_text(text))

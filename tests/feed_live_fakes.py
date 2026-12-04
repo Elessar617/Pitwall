@@ -326,3 +326,11 @@ async def show_tower(rig: ScreenRig, pilot: Any, rows: int) -> DataTable:
     """Show the feed screen and wait until the tower shows `rows` rows."""
     await open_feed_live(rig, pilot)
     return await wait_tower(rig, pilot, rows)
+
+
+def feed_screen(rig: ScreenRig) -> FeedLiveScreen:
+    """Return the screen that shows, typed as the feed screen. Fail when another screen shows."""
+    screen = rig.app.screen
+    if not isinstance(screen, FeedLiveScreen):
+        raise TypeError(type(screen).__name__)
+    return screen
