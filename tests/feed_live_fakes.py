@@ -1,11 +1,13 @@
 """Shared fakes for the feed-source and live-feed screen tests. No test here opens a socket or reads data/."""
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from pitwall.f1feed import DEFAULT_TOPICS, FeedState
 from pitwall.f1feed.merge import start_state
+from pitwall.models import Circuit, Race
 
 FIXTURE = Path(__file__).parent / "fixtures" / "f1feed" / "practice-2-trimmed.txt"
 
@@ -66,4 +68,27 @@ def race_state() -> FeedState:
         RaceControlMessages={
             "Messages": [{"Utc": "2026-12-06T13:05:10", "Category": "Flag", "Flag": "GREEN", "Message": "GREEN FLAG"}]
         },
+    )
+
+
+def make_race(
+    *, start: datetime, race_name: str = "Abu Dhabi Grand Prix", sessions: dict[str, datetime] | None = None
+) -> Race:
+    """Return a Race that starts at `start`. `sessions` names the other session times (fp1, qualifying and so on)."""
+    circuit = Circuit("yas_marina", "", "Yas Marina Circuit", 24.47, 54.6, "Abu Dhabi", "UAE")
+    times = {"fp1": None, "fp2": None, "fp3": None, "qualifying": None, "sprint": None, "sprint_qualifying": None}
+    times.update(sessions or {})
+    return Race(
+        2026,
+        24,
+        "",
+        race_name,
+        circuit,
+        start,
+        fp1=times["fp1"],
+        fp2=times["fp2"],
+        fp3=times["fp3"],
+        qualifying=times["qualifying"],
+        sprint=times["sprint"],
+        sprint_qualifying=times["sprint_qualifying"],
     )
