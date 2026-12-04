@@ -19,6 +19,7 @@ from pitwall.f1feed.errors import (
     BAD_UTF8,
     NO_CONNECTION_ID,
     SERVER_ERROR,
+    FeedDroppedError,
     FeedError,
     FeedProtocolError,
     FeedRefusedError,
@@ -55,6 +56,7 @@ _TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
 _TYPE_INVOCATION = 1
 _TYPE_COMPLETION = 3
 _TYPE_PING = 6
+_TYPE_CLOSE = 7
 RECORD_SEPARATOR = "\x1e"
 PING = '{"type":6}' + RECORD_SEPARATOR
 HANDSHAKE = '{"protocol":"json","version":1}' + RECORD_SEPARATOR
@@ -178,6 +180,8 @@ def _interpret(record: dict[str, Any], state: FeedState | None, topics: Sequence
     kind = record["type"]
     if kind == _TYPE_PING:
         return None
+    if kind == _TYPE_CLOSE:
+        raise _ConnectionLost
     if kind == _TYPE_COMPLETION:
         return _snapshot_event(record, topics, number)
     if kind == _TYPE_INVOCATION:
@@ -302,8 +306,42 @@ class FeedClient:
                     state = event.state
                     yield event
 
+    def _backoff(self, failures: int) -> float:
+        """Return the wait after the given number of failures in a row: the base doubles up to the cap."""
+        return min(self._policy.backoff_base_s * 2 ** max(failures - 1, 0), self._policy.backoff_cap_s)
+
     async def updates(self) -> AsyncGenerator[FeedEvent]:
-        """Yield the events of one connection. A later step adds the reconnect rules."""
-        async with contextlib.aclosing(self._session(1)) as session:
-            async for event in session:
-                yield event
+        """Yield the events of the feed, and reconnect when a connection ends.
+
+        The caller runs `async with contextlib.aclosing(client.updates()) as events`. A caller that does not
+        use aclosing leaves the clean-up of the stream and the ping task to the garbage collector.
+        A refusal, a protocol error and a size error end the iterator at once, with no retry.
+        Every other loss of the connection starts a new negotiate and gives a new snapshot event. The iterator
+        raises FeedDroppedError after max_attempts failed attempts in a row, or when the next wait would pass
+        the outage deadline. A connection that gave a snapshot resets both bounds.
+        """
+        policy = self._policy
+        failures = 0
+        connections = 0
+        deadline = self._clock() + policy.outage_timeout_s
+        # Bound: each pass is one attempt. A pass without a snapshot adds a failure, and max_attempts failures end the loop.
+        while failures < policy.max_attempts:
+            delivered = False
+            try:
+                async with contextlib.aclosing(self._session(connections + 1)) as session:
+                    async for event in session:
+                        if event.kind == "snapshot":
+                            delivered = True
+                            connections += 1
+                        yield event
+            except (_ConnectionLost, httpx.TransportError, OSError):
+                # A lost connection is the expected end of a session. The bounds below decide whether to retry.
+                pass
+            failures = 0 if delivered else failures + 1
+            if delivered:
+                deadline = self._clock() + policy.outage_timeout_s
+            wait = self._backoff(failures)
+            if failures >= policy.max_attempts or self._clock() + wait > deadline:
+                break
+            await self._sleep(wait)
+        raise FeedDroppedError(failures) from None

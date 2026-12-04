@@ -292,3 +292,13 @@ class Harness:
         self._http_clients.append(http)
         client = FeedClient(http, policy=FeedPolicy(**policy), sleep=self.sleep, clock=self.clock)
         return fake, client
+
+
+async def wait_for_task(name: str) -> None:
+    """Wait until the task whose coroutine has this name ends. A task that has ended already needs no wait. The guard fails the test and decides nothing."""
+    tasks = [task for task in asyncio.all_tasks() if task.get_coro().__qualname__.endswith(name)]  # ty: ignore[unresolved-attribute] - a task always has a coroutine here
+    assert len(tasks) <= 1, name
+    if not tasks:
+        return
+    async with asyncio.timeout(GUARD_S):
+        await asyncio.wait(tasks)
