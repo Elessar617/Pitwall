@@ -4,8 +4,9 @@ import asyncio
 import json
 from datetime import UTC, datetime
 
+import httpx
 import pytest
-from f1feed_fakes import Collector, Conn, Harness, WaitFor, change_record, good_script, snapshot_record, sse
+from f1feed_fakes import Collector, Conn, Harness, Raise, WaitFor, change_record, good_script, snapshot_record, sse
 
 from pitwall.f1feed.client import DEFAULT_TOPICS
 from pitwall.f1feed.errors import FeedProtocolError, FeedRefusedError, FeedTooLargeError
@@ -304,3 +305,15 @@ async def test_protocol_and_size_errors_are_not_retried(harness):
         assert fake.negotiates == 1
         assert harness.sleep.delays == []
         assert all(stream.closed for stream in fake.streams)
+
+
+async def test_decode_error_inside_the_stream_raises_protocol_error_and_is_not_retried(harness):
+    fake, client = harness.build(Conn(script=good_script(Raise(httpx.DecodingError("bad gzip")))), Conn())
+    collector = Collector(client.updates())
+
+    await collector.next()
+    with pytest.raises(FeedProtocolError):
+        await collector.next()
+
+    assert fake.negotiates == 1
+    assert 2.0 not in harness.sleep.delays

@@ -352,3 +352,22 @@ async def test_dropped_error_text_holds_the_attempt_count_and_no_internals(harne
     for internal in ("503", "http", "livetiming", "Traceback", "negotiate"):
         assert internal not in text
     assert caught.value.__cause__ is None
+
+
+async def test_ping_that_raises_a_transport_error_ends_the_connection_and_reconnects(harness):
+    gate = asyncio.Event()
+    script = good_script(WaitFor(gate), sse(change_record("LapCount", {"CurrentLap": 1})))
+    first = Conn(script=script, post_errors={2: httpx.ConnectError("no route")})
+    fake, client = harness.build(first, second_connection())
+    collector = Collector(client.updates())
+    await collector.next()
+
+    await release(harness, 10.0)
+    await fake.wait_reached("post2")
+    await wait_for_task("_ping_loop")
+    gate.set()
+    await release(harness, 2.0)
+    again = await collector.next()
+    await collector.stop()
+
+    assert again.connection == 2

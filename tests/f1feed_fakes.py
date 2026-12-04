@@ -99,6 +99,8 @@ class Conn:
     script: list[Any] = field(default_factory=lambda: good_script(WaitFor(asyncio.Event())))
     post_statuses: list[int] = field(default_factory=list)
     post_body: bytes = b""
+    # The index of a POST maps to an exception that the fake raises instead of an answer.
+    post_errors: dict[int, Exception] = field(default_factory=dict)
     # A name of a checkpoint (negotiate, stream, post0, post1, ...) maps to an event that never opens.
     holds: set[str] = field(default_factory=set)
     on_negotiate: Any = None
@@ -145,6 +147,8 @@ class FakeFeed:
         self._post_counts[id(conn)] = index + 1
         self.posted.append(request.content)
         await self._checkpoint(f"post{index}", conn)
+        if index in conn.post_errors:
+            raise conn.post_errors[index]
         status = conn.post_statuses[index] if index < len(conn.post_statuses) else 202
         return _answer(status, conn.post_body)
 
