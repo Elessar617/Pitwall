@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import math
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
@@ -9,7 +10,15 @@ from datetime import UTC, datetime
 
 import httpx
 
-from pitwall.f1feed import FeedClient, FeedEvent, FeedPolicy
+from pitwall.f1feed import (
+    FeedClient,
+    FeedDroppedError,
+    FeedEvent,
+    FeedPolicy,
+    FeedProtocolError,
+    FeedRefusedError,
+    FeedTooLargeError,
+)
 from pitwall.feedsource.mapping import (
     MapBook,
     book_from_state,
@@ -18,6 +27,7 @@ from pitwall.feedsource.mapping import (
     snapshot_events,
     stints_from_state,
 )
+from pitwall.feedsource.notices import RESTARTING, notice_for
 from pitwall.openf1.models import SessionDriver, Stint
 from pitwall.openf1.replay import ReplayEvent, ReplayTick
 from pitwall.textsafe import without_control
@@ -26,14 +36,69 @@ from pitwall.textsafe import without_control
 _MAX_NAME_CHARS = 64
 
 
+_BAD_RESTART_COUNT = "RestartPolicy.{name} must be an integer of 1 or more"
+_BAD_RESTART_SECONDS = "RestartPolicy.{name} must be a finite number of seconds above 0"
+_BAD_RESTART_BACKOFF = "RestartPolicy.backoff_base_s must be at most backoff_cap_s"
+_BAD_OPTIONS = "FeedOptions needs a FeedPolicy, a RestartPolicy, and a callable sleep and a callable monotonic"
+
+
+@dataclass(frozen=True)
+class RestartPolicy:
+    """The bounds of the restart after a protocol error.
+
+    A restart opens a new connection and so a new snapshot. At most `max_in_a_row` restarts follow each other,
+    and at most `max_total` restarts happen in one `ticks()` call. A connection that runs `healthy_after_s`
+    after its snapshot resets the count in a row. The wait before restart k in a row is backoff_base_s * 2 ** (k - 1),
+    up to backoff_cap_s.
+
+    Raise ValueError for a count under 1, for a time that is not finite or not above 0, and for a base over the cap.
+    """
+
+    max_in_a_row: int = 3
+    max_total: int = 20
+    backoff_base_s: float = 2.0
+    backoff_cap_s: float = 8.0
+    healthy_after_s: float = 300.0
+
+    def __post_init__(self) -> None:
+        for name in ("max_in_a_row", "max_total"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(_BAD_RESTART_COUNT.format(name=name))
+        for name in ("backoff_base_s", "backoff_cap_s", "healthy_after_s"):
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                raise ValueError(_BAD_RESTART_SECONDS.format(name=name))
+        if self.backoff_base_s > self.backoff_cap_s:
+            raise ValueError(_BAD_RESTART_BACKOFF)
+
+    def wait_s(self, in_a_row: int) -> float:
+        """Return the wait before restart number `in_a_row` of a run: the base doubles up to the cap."""
+        return min(self.backoff_base_s * 2 ** max(in_a_row - 1, 0), self.backoff_cap_s)
+
+
 @dataclass(frozen=True)
 class FeedOptions:
-    """The seams of a FeedSource. A test gives a transport, a sleep and a clock. A real run uses the defaults."""
+    """The seams of a FeedSource. A test gives a transport, a sleep and a clock. A real run uses the defaults.
+
+    Raise ValueError when `policy` is no FeedPolicy, `restart` is no RestartPolicy, or a sleep or clock is not callable.
+    """
 
     transport: httpx.AsyncBaseTransport | None = None
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     monotonic: Callable[[], float] = time.monotonic
     policy: FeedPolicy = field(default_factory=FeedPolicy)
+    restart: RestartPolicy = field(default_factory=RestartPolicy)
+
+    def __post_init__(self) -> None:
+        valid = (
+            isinstance(self.policy, FeedPolicy)
+            and isinstance(self.restart, RestartPolicy)
+            and callable(self.sleep)
+            and callable(self.monotonic)
+        )
+        if not valid:
+            raise ValueError(_BAD_OPTIONS)
 
 
 def _utc_now() -> datetime:
@@ -61,6 +126,9 @@ class FeedSource:
         self._book = MapBook({}, frozenset())
         self._last_change_at: datetime | None = None
         self._connection = 0
+        self._index = 0
+        self._in_a_row = 0
+        self._snapshot_at: float | None = None
         self._driver_skips = 0
         self._stint_skips = 0
         self.drivers: tuple[SessionDriver, ...] = ()
@@ -102,12 +170,13 @@ class FeedSource:
                 self.generation += 1
             self._connection = event.connection
 
-    def _tick(self, index: int, event: FeedEvent) -> ReplayTick:
+    def _tick(self, event: FeedEvent) -> ReplayTick:
         now = self._now()
         self._last_change_at = now
         events: list[ReplayEvent]
         if event.kind == "snapshot":
             self._note_connection(event)
+            self._snapshot_at = self._options.monotonic()
             playhead = now
             events = snapshot_events(event.state, now)
             self._book = book_from_state(event.state)
@@ -117,18 +186,59 @@ class FeedSource:
             self._book, events = change_events(self._book, event)
         self._refresh_people(event)
         self.data_head = playhead
-        return ReplayTick(index, playhead, tuple(events))
+        tick = ReplayTick(self._index, playhead, tuple(events))
+        self._index += 1
+        return tick
+
+    def _is_healthy(self) -> bool:
+        """Return True when the connection gave its snapshot and has run `healthy_after_s` since then."""
+        started = self._snapshot_at
+        return started is not None and self._options.monotonic() - started >= self._options.restart.healthy_after_s
+
+    async def _restart_after(self, exc: FeedProtocolError) -> bool:
+        """Wait and prepare a restart, and return True. Return False and set `stop` when a restart bound is met."""
+        policy = self._options.restart
+        if self._is_healthy():
+            self._in_a_row = 0
+        if self._in_a_row >= policy.max_in_a_row or self.restarts >= policy.max_total:
+            self.stop = notice_for(exc)
+            return False
+        self._in_a_row += 1
+        self.restarts += 1
+        self.generation += 1
+        # A new updates() call numbers its connections from 1 again, and the snapshot of it starts no new generation.
+        self._connection = 0
+        self._snapshot_at = None
+        self.notice = RESTARTING.format(n=self._in_a_row, m=policy.max_in_a_row)
+        await self._options.sleep(policy.wait_s(self._in_a_row))
+        return True
+
+    async def _read(self, client: FeedClient) -> AsyncGenerator[ReplayTick]:
+        """Yield the ticks of one `updates()` call of the client. A fatal error ends it with the fixed text in `stop`."""
+        try:
+            async with contextlib.aclosing(client.updates()) as events:
+                async for event in events:
+                    yield self._tick(event)
+        except (FeedRefusedError, FeedTooLargeError, FeedDroppedError) as exc:
+            self.stop = notice_for(exc)
 
     async def ticks(self) -> AsyncGenerator[ReplayTick]:
         """Yield one tick for each feed event, with `index` 0, 1, 2 and so on.
 
-        Bound: the loop ends with the stream of the client, which raises after its own bounds.
+        A FeedProtocolError restarts the feed within the bounds of RestartPolicy. A refusal, a size error and a
+        dropped connection end the iterator at once, with the fixed text in `stop`. Any other exception passes through.
+        Bound: the loop makes at most max_total + 1 passes, and each pass but the last follows a counted restart.
         """
-        index = 0
         options = self._options
         async with httpx.AsyncClient(transport=options.transport) as http:
             client = FeedClient(http, policy=options.policy, sleep=options.sleep, clock=options.monotonic)
-            async with contextlib.aclosing(client.updates()) as events:
-                async for event in events:
-                    yield self._tick(index, event)
-                    index += 1
+            for _ in range(options.restart.max_total + 1):
+                try:
+                    async with contextlib.aclosing(self._read(client)) as ticks:
+                        async for tick in ticks:
+                            yield tick
+                except FeedProtocolError as exc:
+                    if not await self._restart_after(exc):
+                        return
+                    continue
+                return

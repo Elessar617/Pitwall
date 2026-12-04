@@ -13,7 +13,7 @@ from f1feed_fakes import GUARD_S, Conn, FakeClock, FakeFeed, ManualSleep, sse
 
 from pitwall.f1feed import DEFAULT_TOPICS, FeedError, FeedPolicy, FeedState
 from pitwall.f1feed.merge import start_state
-from pitwall.feedsource.source import FeedOptions, FeedSource
+from pitwall.feedsource.source import FeedOptions, FeedSource, RestartPolicy
 from pitwall.models import Circuit, Race
 from pitwall.openf1.replay import ReplayTick
 
@@ -150,7 +150,7 @@ class Rig:
     transport: RecordingTransport
 
 
-def make_rig(*connections: Conn, **policy: Any) -> Rig:
+def make_rig(*connections: Conn, restart: RestartPolicy | None = None, **policy: Any) -> Rig:
     """Build a source. `policy` goes to FeedPolicy. No request leaves the process."""
     fake = FakeFeed(*connections)
     transport = RecordingTransport(fake.transport())
@@ -160,6 +160,7 @@ def make_rig(*connections: Conn, **policy: Any) -> Rig:
         sleep=sleep,
         monotonic=clock,
         policy=FeedPolicy(**policy),
+        restart=restart or RestartPolicy(),
     )
     return Rig(fake, FeedSource(options, now=now), sleep, clock, now, transport)
 
