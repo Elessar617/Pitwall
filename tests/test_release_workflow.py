@@ -156,3 +156,23 @@ def test_each_uv_install_pins_the_version_and_uses_no_cache():
     assert len(installs) == 3
     for step in installs:
         assert re.search(r'^\s+with:\n\s+version: "0\.11\.12"\n\s+enable-cache: false$', step, re.MULTILINE)
+
+
+ON_MAIN = 'git merge-base --is-ancestor "$GITHUB_SHA" origin/main'
+
+
+def test_each_checkout_keeps_no_credentials():
+    checkouts = [step for job in JOBS.values() for step in _steps_using(job, "actions/checkout")]
+
+    assert len(checkouts) == 2
+    for step in checkouts:
+        assert re.search(r"^\s+persist-credentials: false$", step, re.MULTILINE)
+    gates_checkout = _steps_using(JOBS["gates"], "actions/checkout")[0]
+    assert re.search(r"^\s+fetch-depth: 0$", gates_checkout, re.MULTILINE)
+
+
+def test_gates_check_that_the_commit_is_on_main():
+    lines = run_lines(JOBS["gates"])
+
+    assert _line_of(lines, TAG_CHECK) < _line_of(lines, ON_MAIN) < lines.index(_pytest_line(JOBS["gates"]))
+    assert "name: Commit is on main" in JOBS["gates"]
