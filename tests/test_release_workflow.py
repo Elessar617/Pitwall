@@ -24,6 +24,23 @@ SHARED_COMMANDS = ["uv run ruff check .", "uv run ruff format --check .", "uv ru
 PINNED_USES = re.compile(r"^\s*(?:- )?uses: [\w./-]+@[0-9a-f]{40} # v\d+$")
 
 
+# Each action that the workflow may use, at the commit that its tag named on 2026-12-03 (read with gh api).
+CHECKOUT = ("actions/checkout", "11d5960a326750d5838078e36cf38b85af677262")
+SETUP_UV = ("astral-sh/setup-uv", "d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86")
+UPLOAD = ("actions/upload-artifact", "ea165f8d65b6e75b540449e92b4886f43607fa02")
+DOWNLOAD = ("actions/download-artifact", "d3f86a106a0bac45b974a628896c90dbdf5c8093")
+GATE_COMMANDS = [
+    'git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main',
+    "uv sync --dev",
+    'uv run python scripts/check_release_tag.py "$GITHUB_REF_NAME"',
+    "uv run pytest -W error --cov=pitwall --cov-report=term",
+    "uv run ruff check .",
+    "uv run ruff format --check .",
+    "uv run ty check",
+    "uv run python scripts/check_wheel.py --verbose",
+]
+
+
 def _line_of(lines: list[str], command: str) -> int:
     assert command in lines, f"{command!r} is not a run command"
     return lines.index(command)
@@ -235,3 +252,23 @@ def test_no_permissions_key_stands_outside_the_jobs():
 
 def test_each_line_of_the_workflow_has_the_plain_form():
     assert lines_out_of_form(RELEASE) == []
+
+
+def test_each_job_uses_exactly_these_actions():
+    found = {job: re.findall(r"uses: (\S+)@(\S+)", text) for job, text in JOBS.items()}
+
+    assert found == {
+        "gates": [CHECKOUT, SETUP_UV],
+        "build": [CHECKOUT, SETUP_UV, UPLOAD],
+        "publish": [SETUP_UV, DOWNLOAD],
+    }
+
+
+def test_the_gates_job_runs_exactly_these_commands():
+    assert run_lines(JOBS["gates"]) == GATE_COMMANDS
+
+
+def test_each_job_runs_on_a_hosted_runner():
+    runners = [re.findall(r"^    runs-on: (.+)$", text, re.MULTILINE) for text in JOBS.values()]
+
+    assert runners == [["ubuntu-latest"]] * 3
