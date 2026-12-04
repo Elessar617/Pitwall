@@ -2,6 +2,7 @@
 
 import asyncio
 
+import pytest
 from conftest import notifications
 from f1feed_fakes import Conn, WaitFor, change_record, snapshot_record, sse
 from feed_live_fakes import (
@@ -48,6 +49,22 @@ async def test_restart_shows_a_warning_toast_once_and_resets_the_state():
         await wait_until(pilot, lambda: table.row_count == 3, "tower of the new snapshot")
 
         assert set(feed_screen(rig)._state[0]) == {1, 3, 63}
+        assert toasts_of(rig.app) == [(notices.RESTARTING.format(n=1, m=3), "warning", False)]
+        assert str(parts_of(rig)[0].content) == FRESH
+
+
+@pytest.mark.parametrize("stamp", ["9999-12-31T23:59:59-05:00", "0001-01-01T00:00:00+05:00"])
+async def test_an_out_of_range_change_stamp_restarts_and_keeps_the_screen(stamp):
+    first = Conn(script=head_script(sse(change_record("WeatherData", {"AirTemp": "20"}, stamp))))
+    second = Conn(conn_id="id-2", script=race_snapshot_script())
+    rig = make_screen_rig(first, second)
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 22)
+
+        (await rig.sleep.arrived(2.0)).release()
+        await wait_until(pilot, lambda: table.row_count == 3, "tower of the new snapshot")
+
+        assert all(worker.error is None for worker in feed_screen(rig).workers)
         assert toasts_of(rig.app) == [(notices.RESTARTING.format(n=1, m=3), "warning", False)]
         assert str(parts_of(rig)[0].content) == FRESH
 

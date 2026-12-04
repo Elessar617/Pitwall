@@ -92,6 +92,21 @@ async def test_each_feed_event_gives_one_tick_with_the_event_time():
     assert rig.source.data_head == ticks[2].playhead
 
 
+async def test_a_change_stamp_with_an_offset_becomes_utc():
+    script = [*fixture_script()[:2], sse(change_record("WeatherData", {"AirTemp": "20"}, "2026-12-04T17:45:05+04:00"))]
+    rig = make_rig(Conn(script=[*script, WaitFor(asyncio.Event())]))
+
+    ticks = await take(rig.source, 2)
+
+    expected = datetime(2026, 12, 4, 13, 45, 5, tzinfo=UTC)
+    assert ticks[1].playhead == expected
+    assert ticks[1].playhead.tzinfo is UTC
+    head = rig.source.data_head
+    assert head == expected
+    assert head is not None
+    assert head.tzinfo is UTC
+
+
 async def test_a_heartbeat_change_gives_a_tick_with_no_events():
     stamp = "2026-12-04T13:45:17.6Z"
     script = [*fixture_script()[:2], sse(change_record("Heartbeat", {"Utc": "x"}, stamp)), WaitFor(asyncio.Event())]

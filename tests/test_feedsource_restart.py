@@ -9,7 +9,8 @@ import pytest
 from f1feed_fakes import Conn, Raise, WaitFor, change_record, good_script, sse
 from feed_live_fakes import TickPump, drain, fixture_script, fixture_snapshot_state, make_rig
 
-from pitwall.f1feed import FeedDroppedError, FeedPolicy, FeedRefusedError, FeedTooLargeError
+from pitwall.f1feed import FeedDroppedError, FeedPolicy, FeedProtocolError, FeedRefusedError, FeedTooLargeError
+from pitwall.f1feed.errors import BAD_TIMESTAMP
 from pitwall.feedsource import notices
 from pitwall.feedsource.mapping import snapshot_events
 from pitwall.feedsource.source import FeedOptions, RestartPolicy
@@ -54,6 +55,58 @@ async def test_protocol_error_restarts_with_a_new_snapshot_and_a_notice():
     assert rig.source.stop is None
     assert rig.fake.negotiates == 2
     await pump.stop()
+
+
+BAD_STAMPS = [
+    "9999-12-31T23:59:59-05:00",
+    "0001-01-01T00:00:00+05:00",
+    "1949-12-31T23:59:59Z",
+    "2101-01-01T00:00:00Z",
+]
+
+
+def _stamped_change(stamp):
+    return sse(change_record("WeatherData", {"AirTemp": "20"}, stamp))
+
+
+@pytest.mark.parametrize("stamp", BAD_STAMPS)
+async def test_a_change_stamp_out_of_range_restarts_with_a_new_snapshot(stamp):
+    first = Conn(script=good_script(_stamped_change(stamp)))
+    second = Conn(conn_id="id-2", script=fixture_script(WaitFor(asyncio.Event())))
+    rig = make_rig(first, second)
+    pump = TickPump(rig.source)
+
+    await pump.next()
+    (await rig.sleep.arrived(2.0)).release()
+    tick = await pump.next()
+
+    assert tick.events == tuple(snapshot_events(fixture_snapshot_state(), rig.now()))
+    assert (rig.source.generation, rig.source.restarts) == (1, 1)
+    assert rig.source.notice == notices.RESTARTING.format(n=1, m=3)
+    assert rig.source.stop is None
+    assert rig.fake.negotiates == 2
+    await pump.stop()
+
+
+async def test_a_bad_change_stamp_raises_the_bad_timestamp_error_with_no_context(monkeypatch):
+    rig = make_rig(Conn(script=good_script(_stamped_change(BAD_STAMPS[0]))))
+    seen = []
+    original = rig.source._restart_after
+
+    async def spy(exc):
+        seen.append(exc)
+        return await original(exc)
+
+    monkeypatch.setattr(rig.source, "_restart_after", spy)
+    pump = TickPump(rig.source)
+
+    await pump.next()
+    (await rig.sleep.arrived(2.0)).release()
+    await pump.stop()
+
+    assert [str(exc) for exc in seen] == [str(FeedProtocolError(BAD_TIMESTAMP))]
+    assert seen[0].__context__ is None
+    assert seen[0].__cause__ is None
 
 
 async def test_restart_waits_are_2_4_8_then_stop():

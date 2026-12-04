@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import dataclasses
 import math
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -19,6 +20,7 @@ from pitwall.f1feed import (
     FeedRefusedError,
     FeedTooLargeError,
 )
+from pitwall.f1feed.errors import BAD_TIMESTAMP
 from pitwall.feedsource.mapping import (
     MapBook,
     book_from_state,
@@ -28,7 +30,7 @@ from pitwall.feedsource.mapping import (
     stints_from_state,
 )
 from pitwall.feedsource.notices import RESTARTING, notice_for
-from pitwall.openf1.models import SessionDriver, Stint
+from pitwall.openf1.models import MAX_DATE_YEAR, MIN_DATE_YEAR, SessionDriver, Stint
 from pitwall.openf1.replay import ReplayEvent, ReplayTick
 from pitwall.textsafe import without_control
 
@@ -112,6 +114,18 @@ def _name(value: object) -> str | None:
     return without_control(value[: _MAX_NAME_CHARS * 2]).strip()[:_MAX_NAME_CHARS] or None
 
 
+def _utc_stamp(stamp: datetime) -> datetime | None:
+    """Return an aware time as UTC, or None when it cannot convert or its UTC year is outside the model limits.
+
+    Invariant: a time outside MIN_DATE_YEAR to MAX_DATE_YEAR would overflow the UTC arithmetic of the screen.
+    """
+    try:
+        utc = stamp.astimezone(UTC)
+    except OverflowError:
+        return None
+    return utc if MIN_DATE_YEAR <= utc.year <= MAX_DATE_YEAR else None
+
+
 class FeedSource:
     """A TickSource that reads the free feed and gives one ReplayTick for each feed event.
 
@@ -171,6 +185,12 @@ class FeedSource:
             self._connection = event.connection
 
     def _tick(self, event: FeedEvent) -> ReplayTick:
+        # A change always has a time stamp (the client refuses one without it). Convert it before any state changes.
+        stamp = None if event.timestamp is None else _utc_stamp(event.timestamp)
+        malformed = event.kind == "change" and stamp is None
+        # The raise is outside any except block, so the error holds no context (iteration 22, criterion 30).
+        if malformed:
+            raise FeedProtocolError(BAD_TIMESTAMP)
         now = self._now()
         self._last_change_at = now
         events: list[ReplayEvent]
@@ -181,9 +201,8 @@ class FeedSource:
             events = snapshot_events(event.state, now)
             self._book = book_from_state(event.state)
         else:
-            # A change always has a time stamp. The client refuses a record without one.
-            playhead = event.timestamp or now
-            self._book, events = change_events(self._book, event)
+            playhead = stamp or now
+            self._book, events = change_events(self._book, dataclasses.replace(event, timestamp=playhead))
         self._refresh_people(event)
         self.data_head = playhead
         tick = ReplayTick(self._index, playhead, tuple(events))
