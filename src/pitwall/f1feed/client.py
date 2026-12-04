@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import dataclasses
 import json
+import math
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from datetime import datetime
@@ -64,9 +65,28 @@ PING = '{"type":6}' + RECORD_SEPARATOR
 HANDSHAKE = '{"protocol":"json","version":1}' + RECORD_SEPARATOR
 
 
+# FeedPolicy checks these fields at its door (U5). A count is an int of 1 or more. A time is a finite number above 0.
+_COUNT_FIELDS = ("max_attempts", "max_pings")
+_SECONDS_FIELDS = (
+    "backoff_base_s",
+    "backoff_cap_s",
+    "outage_timeout_s",
+    "ping_interval_s",
+    "connect_timeout_s",
+    "read_timeout_s",
+)
+_BAD_COUNT = "FeedPolicy.{name} must be an integer of 1 or more"
+_BAD_SECONDS = "FeedPolicy.{name} must be a finite number of seconds above 0"
+_BAD_BACKOFF = "FeedPolicy.backoff_base_s must be at most backoff_cap_s"
+
+
 @dataclasses.dataclass(frozen=True)
 class FeedPolicy:
-    """The bounds of the reconnect loop, the ping loop and the timeouts."""
+    """The bounds of the reconnect loop, the ping loop and the timeouts.
+
+    Raise ValueError for a count under 1, for a time that is not finite or not above 0, and for a backoff base
+    over the backoff cap. A bool is not a count and not a time.
+    """
 
     max_attempts: int = 5
     backoff_base_s: float = 2.0
@@ -76,6 +96,18 @@ class FeedPolicy:
     max_pings: int = 8_640
     connect_timeout_s: float = 20.0
     read_timeout_s: float = 60.0
+
+    def __post_init__(self) -> None:
+        for name in _COUNT_FIELDS:
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(_BAD_COUNT.format(name=name))
+        for name in _SECONDS_FIELDS:
+            value = getattr(self, name)
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                raise ValueError(_BAD_SECONDS.format(name=name))
+        if self.backoff_base_s > self.backoff_cap_s:
+            raise ValueError(_BAD_BACKOFF)
 
 
 @dataclasses.dataclass(frozen=True)

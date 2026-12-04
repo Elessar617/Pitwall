@@ -1,6 +1,7 @@
 """The feed client through updates(): negotiate, stream open, refusals, handshake, subscribe and events."""
 
 import asyncio
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,7 +9,7 @@ import httpx
 import pytest
 from f1feed_fakes import Collector, Conn, Harness, Raise, WaitFor, change_record, good_script, snapshot_record, sse
 
-from pitwall.f1feed.client import DEFAULT_TOPICS
+from pitwall.f1feed.client import DEFAULT_TOPICS, FeedPolicy
 from pitwall.f1feed.errors import FeedError, FeedProtocolError, FeedRefusedError, FeedTooLargeError
 from pitwall.f1feed.limits import MAX_ANSWER_BYTES, MAX_LINE_BYTES
 
@@ -485,3 +486,38 @@ async def test_feed_errors_have_no_cause_and_no_context(harness, name):
 
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
+
+
+COUNT_FIELDS = ("max_attempts", "max_pings")
+SECONDS_FIELDS = (
+    "backoff_base_s",
+    "backoff_cap_s",
+    "outage_timeout_s",
+    "ping_interval_s",
+    "connect_timeout_s",
+    "read_timeout_s",
+)
+BAD_COUNTS = [0, -1, True, False, 1.5, 5.0, "5", None]
+BAD_SECONDS = [0, 0.0, -1, -0.5, math.nan, math.inf, -math.inf, True, "2", None]
+BAD_POLICIES = [
+    *[(name, value) for name in COUNT_FIELDS for value in BAD_COUNTS],
+    *[(name, value) for name in SECONDS_FIELDS for value in BAD_SECONDS],
+]
+
+
+@pytest.mark.parametrize(("name", "value"), BAD_POLICIES, ids=lambda item: repr(item))
+def test_feed_policy_rejects_bad_values(name, value):
+    with pytest.raises(ValueError, match=name):
+        FeedPolicy(**{name: value})
+
+
+def test_feed_policy_rejects_a_backoff_base_over_the_cap():
+    with pytest.raises(ValueError, match="backoff_base_s"):
+        FeedPolicy(backoff_base_s=10.0, backoff_cap_s=5.0)
+
+
+def test_feed_policy_accepts_the_defaults_integers_and_a_base_equal_to_the_cap():
+    assert FeedPolicy() == FeedPolicy(max_attempts=5, backoff_base_s=2.0, backoff_cap_s=30.0)
+    assert FeedPolicy(ping_interval_s=3, max_pings=1, max_attempts=1).ping_interval_s == 3
+    assert FeedPolicy(backoff_base_s=5.0, backoff_cap_s=5.0).backoff_cap_s == 5.0
+    assert FeedPolicy(read_timeout_s=0.001).read_timeout_s == 0.001
