@@ -175,12 +175,18 @@ def _steps_using(text: str, action: str) -> list[str]:
     return [step for step in steps if f"uses: {action}@" in step]
 
 
-def test_each_uv_install_pins_the_version_and_uses_no_cache():
+# The SHA-256 of uv-x86_64-unknown-linux-gnu.tar.gz of uv 0.11.12. The pinned action knows no checksum of this version.
+UV_SHA256 = "9acdecddacba550ee616c02bb4616d894352022550c5977524556fd5077ce1d4"
+UV_INPUTS = ["with:", 'version: "0.11.12"', f'checksum: "{UV_SHA256}"', "enable-cache: false"]
+
+
+def test_each_uv_install_pins_the_version_and_the_checksum_and_uses_no_cache():
     installs = [step for job in JOBS.values() for step in _steps_using(job, "astral-sh/setup-uv")]
 
     assert len(installs) == 3
     for step in installs:
-        assert re.search(r'^\s+with:\n\s+version: "0\.11\.12"\n\s+enable-cache: false$', step, re.MULTILINE)
+        lines = [line.strip() for line in step.splitlines() if line.strip()]
+        assert lines[lines.index("with:") :] == UV_INPUTS
 
 
 # The full ref name: git reads a short name as a tag first, so a tag called origin/main would win.
@@ -226,6 +232,7 @@ PERMITTED_KEYS = {
     "environment",
     "with",
     "version",
+    "checksum",
     "enable-cache",
     "fetch-depth",
     "persist-credentials",
