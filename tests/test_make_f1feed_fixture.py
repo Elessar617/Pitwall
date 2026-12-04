@@ -56,6 +56,109 @@ def test_trim_drops_records_of_an_unknown_type_and_a_blank_line():
     assert mod.trim(lines) == [lines[0], lines[1], lines[5]]
 
 
+HANDSHAKE = "{}"
+SNAPSHOT = json.dumps({"type": 3, "invocationId": "0", "result": {"Heartbeat": {}}})
+
+
+@pytest.mark.parametrize(
+    "first_two",
+    [
+        ["SECRET_KEY=abc123", "OTHER=zzz"],
+        ["[]", SNAPSHOT],
+        ["5", SNAPSHOT],
+        [HANDSHAKE, "{}"],
+        [HANDSHAKE, "[]"],
+        [HANDSHAKE, '{"type":3,"result":[1]}'],
+        [HANDSHAKE, '{"type":3}'],
+        [HANDSHAKE, feed("Heartbeat", {})],
+        ['{"type":6}', SNAPSHOT],
+        ['{"error":"x"}', SNAPSHOT],
+        [SNAPSHOT, HANDSHAKE],
+        [HANDSHAKE],
+        [],
+    ],
+    ids=lambda lines: repr(lines)[:40],
+)
+def test_trim_rejects_first_lines_that_are_not_a_handshake_and_snapshot(tmp_path, capsys, first_two):
+    lines = [*first_two, feed("Heartbeat", {"n": 1}), '{"type":6}']
+    raw = tmp_path / "raw.txt"
+    raw.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out = tmp_path / "o.txt"
+
+    with pytest.raises(mod.SourceError):
+        mod.trim(lines)
+    assert mod.main([str(raw), "--out", str(out)]) == mod.EXIT_SOURCE
+
+    assert "first two lines" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("lines", [[], [HANDSHAKE]])
+def test_trim_rejects_an_input_with_fewer_than_two_lines(lines):
+    with pytest.raises(mod.SourceError):
+        mod.trim(lines)
+
+
+def test_trim_accepts_a_handshake_answer_and_a_snapshot_as_the_first_two_lines():
+    lines = [HANDSHAKE, SNAPSHOT, feed("Heartbeat", {})]
+
+    assert mod.trim(lines) == lines
+
+
+def test_trim_refuses_a_symlink_or_the_input_as_out(tmp_path, capsys):
+    raw = tmp_path / "raw.txt"
+    raw.write_text("\n".join(raw_lines()) + "\n", encoding="utf-8")
+    original = raw.read_bytes()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me\n", encoding="utf-8")
+    link = tmp_path / "link.txt"
+    link.symlink_to(victim)
+    dangling = tmp_path / "dangling.txt"
+    dangling.symlink_to(tmp_path / "missing.txt")
+    alias = tmp_path / "." / "raw.txt"
+    hard = tmp_path / "hard.txt"
+    hard.hardlink_to(raw)
+
+    for out in (link, dangling, raw, alias, hard):
+        assert mod.main([str(raw), "--out", str(out)]) == mod.EXIT_USAGE, out
+        assert "--out" in capsys.readouterr().err
+
+    assert victim.read_text(encoding="utf-8") == "keep me\n"
+    assert not (tmp_path / "missing.txt").exists()
+    assert raw.read_bytes() == original
+
+
+def test_the_verdict_mode_ignores_the_out_path_checks(tmp_path):
+    raw = tmp_path / "raw.txt"
+    raw.write_text("\n".join(raw_lines()) + "\n", encoding="utf-8")
+
+    assert mod.main([str(raw), "--out", str(raw), "--verdict"]) == mod.EXIT_MISMATCH
+
+
+MALFORMED_LINES = {
+    "a line nested past the recursion limit": "[" * 100_000,
+    "a feed record with no arguments": '{"type":1,"target":"feed"}',
+    "a feed record with empty arguments": '{"type":1,"target":"feed","arguments":[]}',
+    "a feed record whose arguments are no list": '{"type":1,"target":"feed","arguments":5}',
+    "a feed record whose arguments are null": '{"type":1,"target":"feed","arguments":null}',
+    "a line that is not JSON": "not json",
+}
+
+
+@pytest.mark.parametrize("name", list(MALFORMED_LINES))
+def test_trim_maps_a_malformed_line_to_exit_3(tmp_path, capsys, name):
+    lines = [HANDSHAKE, SNAPSHOT, feed("Heartbeat", {}), MALFORMED_LINES[name], feed("Heartbeat", {})]
+    raw = tmp_path / "raw.txt"
+    raw.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out = tmp_path / "o.txt"
+
+    assert mod.main([str(raw), "--out", str(out)]) == mod.EXIT_SOURCE
+    assert mod.main([str(raw), "--verdict"]) == mod.EXIT_SOURCE
+
+    assert "make_f1feed_fixture:" in capsys.readouterr().err
+    assert not out.exists()
+
+
 def test_trim_output_is_the_same_on_each_run(tmp_path):
     raw = tmp_path / "raw.txt"
     raw.write_text("\n".join(raw_lines()) + "\n", encoding="utf-8")

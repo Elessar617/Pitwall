@@ -8,7 +8,9 @@ RAW holds one record on each line (the output of the recorder in lab/04). The tr
 topic is not TimingData, and the first 200 type 1 TimingData records. The original order stays.
 The output is the same on each run. With --verdict the script writes no file. It replays the trimmed
 records with its own simple merge loop and prints each pinned value as expected and derived.
-Exit codes: 0 success, 1 a pinned value differs, 3 the input cannot be read.
+The script refuses an input whose first two lines are not a handshake answer and a type 3 snapshot with a dict
+result. It refuses an --out path that is a symlink or that is the input file.
+Exit codes: 0 success, 1 a pinned value differs, 2 the --out path is refused, 3 the input cannot be read or has a bad line.
 """
 
 import argparse
@@ -20,6 +22,7 @@ from typing import Any
 DEFAULT_OUT = Path("tests/fixtures/f1feed/practice-2-trimmed.txt")
 EXIT_OK = 0
 EXIT_MISMATCH = 1
+EXIT_USAGE = 2
 EXIT_SOURCE = 3
 PREFIX = "make_f1feed_fixture: "
 
@@ -39,27 +42,65 @@ EXPECTED = {
 }
 
 
+BAD_LINE = "a line of the input is not JSON, or has no type"
+BAD_HEADER = "the first two lines of the input are not a handshake answer and a snapshot"
+BAD_OUT = "--out must not be a symlink or the input file"
+
+
 class SourceError(Exception):
-    """The input has a line that the script cannot read."""
+    """The input has a line, or a header, that the script cannot read. The text of the error says which."""
+
+
+def _load(line: str, reason: str = BAD_LINE) -> Any:
+    """Return the parsed JSON of a line. Raise SourceError(reason) for text that json refuses, also a text nested too deep.
+
+    The raise is after the except block, so the error holds no context.
+    """
+    failed = False
+    value: Any = None
+    try:
+        value = json.loads(line)
+    except (ValueError, RecursionError):
+        failed = True
+    if failed:
+        raise SourceError(reason)
+    return value
 
 
 def classify(line: str) -> tuple[int | None, str | None]:
-    """Return the record type of a line, and the topic of a type 1 record (None for other types)."""
-    try:
-        record = json.loads(line)
-    except ValueError:
-        raise SourceError from None
+    """Return the record type of a line, and the topic of a type 1 record (None for other types).
+
+    Raise SourceError for a line that is not JSON, and for a feed record that has no topic.
+    """
+    record = _load(line)
     if not isinstance(record, dict):
         return None, None
     kind = record.get("type")
-    if kind == 1 and record.get("target") == "feed":
-        return 1, str(record["arguments"][0])
-    return kind, None
+    if kind != 1 or record.get("target") != "feed":
+        return kind, None
+    arguments = record.get("arguments")
+    if not isinstance(arguments, list) or not arguments:
+        raise SourceError(BAD_LINE)
+    return 1, str(arguments[0])
+
+
+def check_header(lines: list[str]) -> None:
+    """Raise SourceError unless line 1 is a handshake answer and line 2 is a type 3 record with a dict result."""
+    if len(lines) < HEADER_LINES:
+        raise SourceError(BAD_HEADER)
+    handshake, snapshot = _load(lines[0], BAD_HEADER), _load(lines[1], BAD_HEADER)
+    if not isinstance(handshake, dict) or "type" in handshake or "error" in handshake:
+        raise SourceError(BAD_HEADER)
+    if classify(lines[1])[0] != 3 or not isinstance(snapshot.get("result"), dict):
+        raise SourceError(BAD_HEADER)
 
 
 def trim(lines: list[str]) -> list[str]:
     """Return the lines that the trim rule keeps, in their original order.
 
+    The pass classifies every line after the first two, so a bad body line is reported first. Then the first two
+    lines are checked. Raise SourceError for a line that cannot be read or a header that is not a handshake answer
+    and a snapshot.
     Bound: one pass over the finite list.
     """
     kept = list(lines[:HEADER_LINES])
@@ -75,6 +116,7 @@ def trim(lines: list[str]) -> list[str]:
         else:
             continue
         kept.append(line)
+    check_header(lines)
     return kept
 
 
@@ -132,6 +174,11 @@ def verdict(lines: list[str]) -> tuple[list[str], bool]:
     return report, matched
 
 
+def _out_is_refused(raw: Path, out: Path) -> bool:
+    """Return True when out is a symlink (also a dangling one) or the same file as the input, by path or hard link."""
+    return out.is_symlink() or (out.exists() and out.samefile(raw))
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Trim a raw feed recording into the test fixture.")
     parser.add_argument("raw", type=Path)
@@ -144,13 +191,16 @@ def main(argv: list[str]) -> int:
     except (OSError, UnicodeDecodeError):
         print(f"{PREFIX}cannot read the input file", file=sys.stderr)
         return EXIT_SOURCE
-    except SourceError:
-        print(f"{PREFIX}a line of the input is not JSON, or has no type", file=sys.stderr)
+    except SourceError as error:
+        print(f"{PREFIX}{error}", file=sys.stderr)
         return EXIT_SOURCE
     if args.verdict:
         report, matched = verdict(trimmed)
         print("\n".join(report))
         return EXIT_OK if matched else EXIT_MISMATCH
+    if _out_is_refused(args.raw, args.out):
+        print(f"{PREFIX}{BAD_OUT}", file=sys.stderr)
+        return EXIT_USAGE
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text("".join(f"{line}\n" for line in trimmed), encoding="utf-8")
     return EXIT_OK
