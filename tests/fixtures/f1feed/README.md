@@ -16,7 +16,7 @@ The script `scripts/make_f1feed_fixture.py` keeps these lines and drops all othe
 
 ## How to make the file again
 
-The full recording is not in the repository. It is in the ignored folder `data/live-validation`. Run this command:
+The full recording is not in the repository. It is in a folder that git ignores, under `data`. Run this command:
 
 ```
 uv run python scripts/make_f1feed_fixture.py <path to the raw recording>
