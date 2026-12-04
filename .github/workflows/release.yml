@@ -4,8 +4,8 @@
 # Security note: no field of the event goes into a `run:` command. The tag name
 # reaches one script only through the shell variable GITHUB_REF_NAME, in double quotes.
 #
-# Job gates checks the tag and runs every gate. Job publish builds again from the same
-# commit and uploads with trusted publishing. Only job publish may ask for an identity.
+# Job gates checks the tag and the commit and runs every gate, job build makes the two
+# archives, and only job publish holds the identity and runs no code of the project.
 
 name: Release
 
@@ -47,15 +47,13 @@ jobs:
       - name: Wheel check
         run: uv run python scripts/check_wheel.py --verbose
 
-  publish:
-    name: Build and publish
+  build:
+    name: Build distribution
     needs: gates
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: pypi
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -64,6 +62,31 @@ jobs:
 
       - name: Build distribution
         run: uv build
+
+      - name: Keep the archives
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+
+      - name: Get the archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist/
 
       - name: Publish with trusted publishing
         run: uv publish --trusted-publishing always

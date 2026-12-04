@@ -25,8 +25,8 @@ def _pytest_line(text: str) -> str:
     return next(line for line in run_lines(text) if line.startswith("uv run pytest"))
 
 
-def test_release_has_the_two_jobs():
-    assert list(JOBS) == ["gates", "publish"]
+def test_release_has_the_three_jobs():
+    assert list(JOBS) == ["gates", "build", "publish"]
 
 
 def test_release_runs_only_on_a_v_tag():
@@ -43,6 +43,7 @@ def test_only_the_publish_job_has_id_token_write():
     assert "id-token: write" in JOBS["publish"]
     assert "contents: read" in JOBS["gates"]
     assert "id-token" not in JOBS["gates"]
+    assert "id-token" not in JOBS["build"]
 
 
 def test_only_the_publish_job_uses_the_pypi_environment():
@@ -50,18 +51,35 @@ def test_only_the_publish_job_uses_the_pypi_environment():
     assert "environment: pypi" in JOBS["publish"]
 
 
-def test_publish_needs_the_gates_job():
-    assert re.search(r"^    needs: gates$", JOBS["publish"], re.MULTILINE)
+def test_build_needs_gates_and_publish_needs_build():
+    assert re.search(r"^    needs: gates$", JOBS["build"], re.MULTILINE)
+    assert re.search(r"^    needs: build$", JOBS["publish"], re.MULTILINE)
+    assert "needs:" not in JOBS["gates"]
 
 
-def test_publish_builds_then_publishes_with_trusted_publishing():
-    publish, gates = run_lines(JOBS["publish"]), run_lines(JOBS["gates"])
+def test_the_build_job_builds_and_the_publish_job_only_uploads():
+    assert run_lines(JOBS["build"]) == ["uv build"]
+    assert run_lines(JOBS["publish"]) == [PUBLISH]
+    assert not any(line.startswith(("uv build", "uv publish")) for line in run_lines(JOBS["gates"]))
 
-    assert _line_of(publish, "uv build") < _line_of(publish, PUBLISH)
-    assert not any(line.startswith(("uv build", "uv publish")) for line in gates)
+
+def test_the_publish_job_has_no_checkout():
+    assert "actions/checkout" not in JOBS["publish"]
+    assert "actions/checkout" in JOBS["build"]
 
 
-def test_both_jobs_check_out_the_commit_of_the_tag():
+def test_the_archives_move_as_one_artifact():
+    upload, download = JOBS["build"], JOBS["publish"]
+
+    assert "actions/upload-artifact@" in upload
+    assert "actions/download-artifact@" in download
+    for text in (upload, download):
+        assert re.search(r"^\s+name: dist$", text, re.MULTILINE)
+        assert re.search(r"^\s+path: dist/$", text, re.MULTILINE)
+    assert re.search(r"^\s+if-no-files-found: error$", upload, re.MULTILINE)
+
+
+def test_each_checkout_takes_the_commit_of_the_tag():
     assert not re.search(r"^\s*(?:- )?ref:", RELEASE, re.MULTILINE)
 
 
@@ -98,7 +116,7 @@ def test_no_expression_inside_a_run_command():
 def test_every_action_is_pinned_to_a_full_sha():
     uses = [line for line in RELEASE.splitlines() if "uses:" in line]
 
-    assert len(uses) == 4
+    assert len(uses) == 7
     assert all(PINNED_USES.match(line) for line in uses)
 
 
@@ -113,9 +131,10 @@ def test_the_first_comment_states_the_rules():
     assert "no field of the event" in text
     assert "only the Pitwall application" in text
     assert "github.event" not in text
+    assert "only job publish holds the identity and runs no code of the project" in text
 
 
-@pytest.mark.parametrize(("job", "minutes"), [("gates", "15"), ("publish", "10")])
+@pytest.mark.parametrize(("job", "minutes"), [("gates", "15"), ("build", "10"), ("publish", "10")])
 def test_each_job_has_a_timeout(job, minutes):
     values = timeout_values(JOBS[job])
 
