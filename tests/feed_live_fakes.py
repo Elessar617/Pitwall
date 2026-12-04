@@ -281,9 +281,8 @@ def make_screen_rig(
     sleep, clock, now = ManualSleep(), FakeClock(), FakeNow(NOW0)
     options = FeedOptions(transport=transport, sleep=sleep, monotonic=clock, policy=FeedPolicy(**policy))
     the_store = store or FakeStore(open_races() if races is None else races)
-    app = PitwallApp(AppConfig(season=2026, live=True), store=the_store, now=now)  # ty: ignore[invalid-argument-type] - FakeStore has the three methods of SeasonStore
-    app.uninstall_screen("live")
-    app.install_screen(FeedLiveScreen(options), "live")
+    config = AppConfig(season=2026, live=True, live_source="feed")
+    app = PitwallApp(config, store=the_store, now=now, feed_options=options)  # ty: ignore[invalid-argument-type] - FakeStore has the three methods of SeasonStore
     return ScreenRig(app, fake, sleep, clock, now, transport, the_store)
 
 

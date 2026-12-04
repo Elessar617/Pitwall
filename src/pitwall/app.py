@@ -15,6 +15,7 @@ from pitwall.cache.db import connect, init_schema
 from pitwall.cache.store import SeasonStore
 from pitwall.config import AppConfig
 from pitwall.errors import JolpicaError
+from pitwall.feedsource import FeedOptions
 from pitwall.openf1.auth import OpenF1Credentials
 from pitwall.openf1.pacer import RequestPacer
 from pitwall.screens import (
@@ -26,6 +27,7 @@ from pitwall.screens import (
     StrategyScreen,
 )
 from pitwall.screens.cells import without_control
+from pitwall.screens.feed_live import FeedLiveScreen
 from pitwall.workers.season import (
     SeasonLoaded,
     SeasonLoadFailed,
@@ -71,6 +73,7 @@ class PitwallApp(App[None]):
         openf1_credentials: OpenF1Credentials | None = None,
         openf1_sleep: Callable[[float], Awaitable[None]] | None = None,
         openf1_pacer: RequestPacer | None = None,
+        feed_options: FeedOptions | None = None,
     ) -> None:
         # Ownership: an injected store's resources belong to the caller; when no
         # store is given the app builds and later closes its own conn + client.
@@ -87,6 +90,11 @@ class PitwallApp(App[None]):
         self.openf1_sleep: Callable[[float], Awaitable[None]] = openf1_sleep or asyncio.sleep
         # One pacer for the life of the app, so a restart of the live worker keeps the same request budget.
         self.openf1_pacer = openf1_pacer or RequestPacer()
+        # None means the real transport and the real clocks. The feed screen reads this once, when it builds its source.
+        self.feed_options = feed_options
+        if config.live_source == "feed":
+            self.uninstall_screen("live")
+            self.install_screen(FeedLiveScreen(feed_options), "live")
         self._owned_conn: sqlite3.Connection | None = None
         self._owned_client: JolpicaClient | None = None
 
