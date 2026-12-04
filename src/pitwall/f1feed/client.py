@@ -1,26 +1,32 @@
 """The free F1 live-timing feed client: negotiate, open the stream, and yield merged events."""
 
 import asyncio
+import contextlib
 import dataclasses
+import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import httpx
 
 from pitwall import __version__
 from pitwall.f1feed.errors import (
     BAD_CODING,
+    BAD_RECORD,
+    BAD_TIMESTAMP,
     BAD_UTF8,
     NO_CONNECTION_ID,
+    SERVER_ERROR,
     FeedProtocolError,
     FeedRefusedError,
     FeedTooLargeError,
 )
 from pitwall.f1feed.limits import MAX_ANSWER_BYTES
-from pitwall.f1feed.merge import FeedState
+from pitwall.f1feed.merge import FeedState, apply_change, start_state
 from pitwall.f1feed.records import parse_record
+from pitwall.f1feed.stream import iter_records
 from pitwall.http_cap import read_capped, require_bounded_coding
 
 BASE_URL = "https://livetiming.formula1.com/signalrcore"
@@ -45,6 +51,11 @@ DEFAULT_TOPICS = (
 )
 # A retry can change the result for these statuses. Every other status outside 2xx is a refusal.
 _TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
+_TYPE_INVOCATION = 1
+_TYPE_COMPLETION = 3
+_TYPE_PING = 6
+RECORD_SEPARATOR = "\x1e"
+HANDSHAKE = '{"protocol":"json","version":1}' + RECORD_SEPARATOR
 
 
 @dataclasses.dataclass(frozen=True)
@@ -84,6 +95,71 @@ def _check_status(status: int) -> None:
     if status in _TRANSIENT_STATUSES:
         raise _ConnectionLost
     raise FeedRefusedError(status)
+
+
+def _subscribe_message(topics: Sequence[str]) -> str:
+    call = {"type": 1, "invocationId": "0", "target": "Subscribe", "arguments": [list(topics)]}
+    return json.dumps(call, separators=(",", ":")) + RECORD_SEPARATOR
+
+
+async def _chunks(response: httpx.Response) -> AsyncGenerator[bytes]:
+    """Yield the decoded chunks of the stream. A decode failure becomes FeedProtocolError."""
+    # httpx declares an AsyncIterator, and the object is an async generator that has aclose().
+    decoded = cast(AsyncGenerator[bytes], response.aiter_bytes())
+    try:
+        async with contextlib.aclosing(decoded) as stream:
+            async for chunk in stream:
+                yield chunk
+    except httpx.DecodingError:
+        raise FeedProtocolError(BAD_CODING) from None
+
+
+def _parse_timestamp(value: Any) -> datetime:
+    """Return the aware time of a change. Python 3.13 reads 0 to 7 fraction digits."""
+    try:
+        stamp = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        raise FeedProtocolError(BAD_TIMESTAMP) from None
+    if stamp.tzinfo is None:
+        raise FeedProtocolError(BAD_TIMESTAMP)
+    return stamp
+
+
+def _snapshot_event(record: dict[str, Any], topics: Sequence[str], number: int) -> FeedEvent:
+    result = record.get("result")
+    if "error" in record or not isinstance(result, dict):
+        raise FeedProtocolError(SERVER_ERROR if "error" in record else BAD_RECORD)
+    return FeedEvent("snapshot", number, None, result, None, start_state(result, topics))
+
+
+def _change_event(record: dict[str, Any], state: FeedState | None, number: int) -> FeedEvent | None:
+    """Return the change event of a feed record, or None for a record with another target."""
+    if record.get("target") != "feed":
+        return None
+    arguments = record.get("arguments")
+    if state is None or not isinstance(arguments, list) or len(arguments) != 3 or not isinstance(arguments[0], str):
+        raise FeedProtocolError(BAD_RECORD)
+    topic, change, stamp = arguments
+    timestamp = _parse_timestamp(stamp)
+    return FeedEvent("change", number, topic, change, timestamp, apply_change(state, topic, change))
+
+
+def _interpret(record: dict[str, Any], state: FeedState | None, topics: Sequence[str], number: int) -> FeedEvent | None:
+    """Return the event of one record, or None for a record that gives no event (a ping or an empty answer)."""
+    if "type" not in record:
+        if "error" in record:
+            raise FeedProtocolError(SERVER_ERROR)
+        if record:
+            raise FeedProtocolError(BAD_RECORD)
+        return None
+    kind = record["type"]
+    if kind == _TYPE_PING:
+        return None
+    if kind == _TYPE_COMPLETION:
+        return _snapshot_event(record, topics, number)
+    if kind == _TYPE_INVOCATION:
+        return _change_event(record, state, number)
+    raise FeedProtocolError(BAD_RECORD)
 
 
 class FeedClient:
@@ -156,10 +232,41 @@ class FeedClient:
             raise
         return response
 
-    async def updates(self) -> AsyncIterator[FeedEvent]:
-        """Yield the events of one connection. The step ends when the stream opens."""
+    async def _post(self, token: str, body: str) -> None:
+        """Send one protocol message on the connection. Raise a typed error for a bad status or answer."""
+        timeout = httpx.Timeout(self._policy.connect_timeout_s)
+        request = self._request(
+            "POST",
+            url=BASE_URL,
+            params={"id": token},
+            content=body.encode(),
+            headers={"Content-Type": "text/plain;charset=UTF-8"},
+            timeout=timeout,
+        )
+        await self._send_capped(request)
+
+    async def _session(self, number: int) -> AsyncGenerator[FeedEvent]:
+        """Run one connection: negotiate, open the stream, send the handshake and Subscribe, then yield events.
+
+        Bound: the read loop ends with the stream. The exit stack closes the response on each exit.
+        """
         token = await self._negotiate()
-        response = await self._open_stream(token)
-        await response.aclose()
-        return
-        yield
+        async with contextlib.AsyncExitStack() as stack:
+            response = await self._open_stream(token)
+            stack.push_async_callback(response.aclose)
+            await self._post(token, HANDSHAKE)
+            await self._post(token, _subscribe_message(self._topics))
+            chunks = await stack.enter_async_context(contextlib.aclosing(_chunks(response)))
+            records = await stack.enter_async_context(contextlib.aclosing(iter_records(chunks)))
+            state: FeedState | None = None
+            async for record in records:
+                event = _interpret(record, state, self._topics, number)
+                if event is not None:
+                    state = event.state
+                    yield event
+
+    async def updates(self) -> AsyncGenerator[FeedEvent]:
+        """Yield the events of one connection. A later step adds the reconnect rules."""
+        async with contextlib.aclosing(self._session(1)) as session:
+            async for event in session:
+                yield event

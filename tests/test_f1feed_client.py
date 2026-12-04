@@ -1,10 +1,15 @@
 """The feed client through updates(): negotiate, stream open, refusals, handshake, subscribe and events."""
 
-import pytest
-from f1feed_fakes import Collector, Conn, Harness
+import asyncio
+import json
+from datetime import UTC, datetime
 
+import pytest
+from f1feed_fakes import Collector, Conn, Harness, WaitFor, change_record, good_script, snapshot_record, sse
+
+from pitwall.f1feed.client import DEFAULT_TOPICS
 from pitwall.f1feed.errors import FeedProtocolError, FeedRefusedError, FeedTooLargeError
-from pitwall.f1feed.limits import MAX_ANSWER_BYTES
+from pitwall.f1feed.limits import MAX_ANSWER_BYTES, MAX_LINE_BYTES
 
 BASE = "https://livetiming.formula1.com/signalrcore"
 
@@ -123,3 +128,179 @@ async def test_unbounded_content_encoding_raises_protocol_error(harness, encodin
     with pytest.raises(FeedProtocolError):
         await Collector(client.updates()).next()
     assert all(stream.closed for stream in fake.streams)
+
+
+HANDSHAKE_BODY = b'{"protocol":"json","version":1}\x1e'
+
+
+def subscribe_body(topics=DEFAULT_TOPICS):
+    call = {"type": 1, "invocationId": "0", "target": "Subscribe", "arguments": [list(topics)]}
+    return json.dumps(call, separators=(",", ":")).encode() + b"\x1e"
+
+
+async def test_handshake_then_subscribe_bodies_are_exact_and_in_order(harness):
+    fake, client = harness.build(Conn(conn_id="tok/1"))
+    collector = Collector(client.updates())
+
+    await collector.next()
+    await collector.stop()
+
+    assert fake.posted == [HANDSHAKE_BODY, subscribe_body()]
+    posts = [
+        request for request in fake.requests if request.method == "POST" and not request.url.path.endswith("negotiate")
+    ]
+    assert [request.url.params["id"] for request in posts] == ["tok/1", "tok/1"]
+    assert all(request.headers["content-type"] == "text/plain;charset=UTF-8" for request in posts)
+    assert fake.requests.index(posts[0]) > [r.method for r in fake.requests].index("GET")
+
+
+async def test_default_topics_are_the_15_free_topics():
+    assert len(DEFAULT_TOPICS) == 15
+    assert len(set(DEFAULT_TOPICS)) == 15
+    assert "LapCount" in DEFAULT_TOPICS
+    assert not {"CarData.z", "Position.z", "ChampionshipPrediction"} & set(DEFAULT_TOPICS)
+    assert {"Heartbeat", "TimingData", "DriverList", "PitLaneTimeCollection", "RaceControlMessages"} <= set(
+        DEFAULT_TOPICS
+    )
+
+
+@pytest.mark.parametrize("statuses", [[401], [202, 403], [404]])
+async def test_post_refusal_raises_refused_error(harness, statuses):
+    fake, client = harness.build(Conn(post_statuses=statuses), Conn())
+    collector = Collector(client.updates())
+
+    with pytest.raises(FeedRefusedError) as caught:
+        await collector.next()
+    await collector.task
+
+    assert caught.value.status == statuses[-1]
+    assert fake.negotiates == 1
+    assert all(stream.closed for stream in fake.streams)
+
+
+async def test_updates_yield_a_snapshot_then_change_events_with_merged_state(harness):
+    script = good_script(
+        sse(change_record("TimingData", {"Lines": {"1": {"Position": "2"}}}, "2026-12-04T13:45:05.11Z")),
+        sse(
+            change_record("TimingData", {"Lines": {"1": {"Gap": "+1"}}}, "2026-12-04T13:45:06.5Z"),
+            change_record("LapCount", {"CurrentLap": 2}, "2026-12-04T13:45:07Z"),
+        ),
+        WaitFor(asyncio.Event()),
+    )
+    _, client = harness.build(Conn(script=script))
+    collector = Collector(client.updates())
+
+    snapshot, first, second, third = [await collector.next() for _ in range(4)]
+    await collector.stop()
+
+    assert (snapshot.kind, snapshot.connection, snapshot.topic, snapshot.timestamp) == ("snapshot", 1, None, None)
+    assert snapshot.state.topics["TimingData"] == {"Lines": {}}
+    assert snapshot.change == snapshot_record()["result"]
+    assert (first.kind, first.topic, first.change) == ("change", "TimingData", {"Lines": {"1": {"Position": "2"}}})
+    assert first.timestamp == datetime(2026, 12, 4, 13, 45, 5, 110000, tzinfo=UTC)
+    assert first.state.topics["TimingData"] == {"Lines": {"1": {"Position": "2"}}}
+    assert second.state.topics["TimingData"] == {"Lines": {"1": {"Position": "2", "Gap": "+1"}}}
+    assert second.timestamp == datetime(2026, 12, 4, 13, 45, 6, 500000, tzinfo=UTC)
+    assert third.topic == "LapCount"
+    assert third.state.topics["LapCount"] == {"CurrentLap": 2}
+    assert snapshot.state.topics["TimingData"] == {"Lines": {}}
+    assert first.connection == second.connection == third.connection == 1
+
+
+@pytest.mark.parametrize(
+    ("stamp", "microsecond"),
+    [
+        ("2026-12-04T13:45:05Z", 0),
+        ("2026-12-04T13:45:05.1Z", 100000),
+        ("2026-12-04T13:45:05.11Z", 110000),
+        ("2026-12-04T13:45:05.111Z", 111000),
+        ("2026-12-04T13:45:05.11111Z", 111110),
+        ("2026-12-04T13:45:05.1111111Z", 111111),
+        ("2026-12-04T13:45:05.123+00:00", 123000),
+    ],
+)
+async def test_timestamps_with_every_fraction_form_parse(harness, stamp, microsecond):
+    script = good_script(sse(change_record("LapCount", {"CurrentLap": 1}, stamp)), WaitFor(asyncio.Event()))
+    _, client = harness.build(Conn(script=script))
+    collector = Collector(client.updates())
+
+    await collector.next()
+    event = await collector.next()
+    await collector.stop()
+
+    assert event.timestamp == datetime(2026, 12, 4, 13, 45, 5, microsecond, tzinfo=UTC)
+
+
+async def test_pings_and_empty_handshake_answer_give_no_event(harness):
+    script = [
+        sse({}),
+        sse({"type": 6}),
+        sse(snapshot_record()),
+        sse({"type": 6}),
+        sse(change_record("LapCount", {"CurrentLap": 1})),
+        WaitFor(asyncio.Event()),
+    ]
+    _, client = harness.build(Conn(script=script))
+    collector = Collector(client.updates())
+
+    kinds = [(await collector.next()).kind for _ in range(2)]
+    await collector.stop()
+
+    assert kinds == ["snapshot", "change"]
+    assert collector.queue.empty()
+
+
+async def test_other_targets_are_ignored(harness):
+    other = {"type": 1, "target": "other", "arguments": ["LapCount", {"CurrentLap": 9}, "2026-12-04T13:45:05Z"]}
+    script = good_script(sse(other), sse(change_record("LapCount", {"CurrentLap": 1})), WaitFor(asyncio.Event()))
+    _, client = harness.build(Conn(script=script))
+    collector = Collector(client.updates())
+
+    await collector.next()
+    event = await collector.next()
+    await collector.stop()
+
+    assert event.change == {"CurrentLap": 1}
+
+
+BAD_RECORDS = {
+    "bad time stamp": good_script(sse(change_record("LapCount", {}, "garbage"))),
+    "time stamp that is no text": good_script(sse(change_record("LapCount", {}, 5))),
+    "time stamp with no zone": good_script(sse(change_record("LapCount", {}, "2026-12-04T13:45:05"))),
+    "unknown type": good_script(sse({"type": 99})),
+    "no type": good_script(sse({"foo": 1})),
+    "handshake error": [sse({"error": "bad protocol"})],
+    "snapshot error": [sse({}), sse({"type": 3, "invocationId": "0", "error": "boom"})],
+    "snapshot result that is no object": [sse({}), sse({"type": 3, "result": [1]})],
+    "change with two arguments": good_script(sse({"type": 1, "target": "feed", "arguments": ["LapCount", {}]})),
+    "change with a topic that is no text": good_script(
+        sse({"type": 1, "target": "feed", "arguments": [5, {}, "2026-12-04T13:45:05Z"]})
+    ),
+    "change before the snapshot": [sse({}), sse(change_record("LapCount", {}))],
+}
+
+
+@pytest.mark.parametrize("name", list(BAD_RECORDS))
+async def test_bad_timestamp_unknown_type_and_error_records_raise_protocol_error(harness, name):
+    _, client = harness.build(Conn(script=BAD_RECORDS[name]))
+    collector = Collector(client.updates())
+
+    with pytest.raises(FeedProtocolError):
+        for _ in range(3):
+            await collector.next()
+
+
+async def test_protocol_and_size_errors_are_not_retried(harness):
+    too_large = [sse({}), b"x" * (MAX_LINE_BYTES + 1) + b"\n"]
+    for script, error in ((BAD_RECORDS["unknown type"], FeedProtocolError), (too_large, FeedTooLargeError)):
+        fake, client = harness.build(Conn(script=script), Conn())
+        collector = Collector(client.updates())
+
+        with pytest.raises(error):
+            for _ in range(3):
+                await collector.next()
+        await collector.task
+
+        assert fake.negotiates == 1
+        assert harness.sleep.delays == []
+        assert all(stream.closed for stream in fake.streams)

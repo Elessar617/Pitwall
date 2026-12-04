@@ -48,7 +48,7 @@ def snapshot_record(result: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
-def change_record(topic: str, change: Any, stamp: str = "2026-12-04T13:45:05.11Z") -> dict[str, Any]:
+def change_record(topic: str, change: Any, stamp: Any = "2026-12-04T13:45:05.11Z") -> dict[str, Any]:
     return {"type": 1, "target": "feed", "arguments": [topic, change, stamp]}
 
 

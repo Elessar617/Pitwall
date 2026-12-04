@@ -1,6 +1,6 @@
 """Turn event-stream bytes into parsed feed records, with a cap on the size of one line."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
 from pitwall.f1feed.errors import BAD_UTF8, FeedProtocolError, FeedTooLargeError
@@ -28,7 +28,7 @@ def _line_records(line: bytes) -> list[dict[str, Any]]:
     return [parse_record(part) for part in text.strip().split(_RECORD_SEPARATOR) if part.strip()]
 
 
-async def iter_records(chunks: AsyncIterator[bytes]) -> AsyncIterator[dict[str, Any]]:
+async def iter_records(chunks: AsyncIterator[bytes]) -> AsyncGenerator[dict[str, Any]]:
     """Yield each record of the stream in order, for any split of the bytes into chunks.
 
     Bound: the buffer holds one unfinished line. The function raises FeedTooLargeError as soon as that line
