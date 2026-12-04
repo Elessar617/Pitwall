@@ -6,10 +6,17 @@ _CUT_MARK = "..."
 
 
 def _clip_value(text: str) -> str:
-    """Return the text, or its first 197 characters and three dots when it has more than MAX_VALUE_CHARS."""
-    if len(text) <= MAX_VALUE_CHARS:
-        return text
-    return text[: MAX_VALUE_CHARS - len(_CUT_MARK)] + _CUT_MARK
+    """Return the text as it is, or its escaped form when it is not printable, cut to MAX_VALUE_CHARS characters.
+
+    A cut text has its first 197 characters and three dots. The escape looks at the first 201 characters only,
+    so the cost does not grow with the value, and no control character of a network value reaches a log.
+    """
+    head = text[: MAX_VALUE_CHARS + 1]
+    if not head.isprintable():
+        head = repr(head)
+    if len(head) <= MAX_VALUE_CHARS:
+        return head
+    return head[: MAX_VALUE_CHARS - len(_CUT_MARK)] + _CUT_MARK
 
 
 class JolpicaError(Exception):

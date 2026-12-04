@@ -160,3 +160,47 @@ def test_a_date_of_birth_that_is_not_text_is_a_short_data_parse_error(dob: str) 
 
     assert str(raised.value).startswith("Malformed dateOfBirth: '")
     assert len(str(raised.value)) <= MAX_TEXT
+
+
+# A value with a control character, a line break or a lone surrogate cannot be written to a terminal as it is.
+UNPRINTABLE_VALUES = {
+    "escape": "a\x1b[31mb",
+    "bell": "a\x07b",
+    "c1": "a\x9b31mb",
+    "line_break": "a\nb",
+    "carriage_return": "a\rb",
+    "no_break_space": "a\xa0b",
+    "lone_surrogate": "a\ud800b",
+}
+# passes-by-design: the builder "required_string" writes repr(value) before the clip, so its texts are printable today.
+
+
+@pytest.mark.parametrize("builder", sorted(BUILDERS))
+@pytest.mark.parametrize("kind", sorted(UNPRINTABLE_VALUES))
+def test_a_value_that_is_not_printable_shows_in_its_escaped_form(builder: str, kind: str) -> None:
+    make, head, tail = BUILDERS[builder]
+    value = UNPRINTABLE_VALUES[kind]
+    text = str(make(value))
+
+    assert text == head + repr(value) + tail
+    assert text.isprintable()
+    assert len(text) <= MAX_TEXT
+
+
+@pytest.mark.parametrize("builder", sorted(BUILDERS))
+def test_an_escape_after_199_characters_gives_a_printable_text_of_at_most_300_characters(builder: str) -> None:
+    value = "v" * 199 + "\x1b"
+    text = str(BUILDERS[builder][0](value))
+
+    assert text.isprintable()
+    assert len(text) <= MAX_TEXT
+    assert "\x1b" not in text
+
+
+@pytest.mark.parametrize("builder", sorted(BUILDERS))
+def test_an_accent_and_an_emoji_stay_as_they_are(builder: str) -> None:
+    make, head, tail = BUILDERS[builder]
+    value = "Pérez 🏎"
+    text = str(make(value))
+
+    assert text == head + shown(builder, value) + tail
