@@ -294,7 +294,11 @@ def _interpret(record: dict[str, Any], reading: _Reading) -> FeedEvent | None:
 class FeedClient:
     """Read the free F1 live-timing feed.
 
-    The caller owns the httpx client and runs `async with contextlib.aclosing(client.updates()) as events`.
+    The caller gives FeedClient an `httpx.AsyncClient` of its own, shared with no other source, and owns it.
+    FeedClient sends no login header and no cookie of that client, it follows no redirect, and it keeps the
+    cookies that the feed host sets within one connection in a jar of its own. (httpx still stores them in the
+    jar of the client, and FeedClient never sends that jar.)
+    The caller runs `async with contextlib.aclosing(client.updates()) as events`.
     A caller that does not use aclosing leaves the clean-up to the garbage collector.
     """
 
@@ -313,13 +317,26 @@ class FeedClient:
         self._sleep = sleep
         self._clock = clock
 
-    def _request(self, method: str, **kwargs: Any) -> httpx.Request:
+    def _request(self, method: str, jar: httpx.Cookies, **kwargs: Any) -> httpx.Request:
+        """Build a request of one connection. It carries the cookies of that connection and no login header."""
         headers = {"User-Agent": f"pitwall/{__version__}", **kwargs.pop("headers", {})}
-        return self._http.build_request(method, **kwargs, headers=headers)
+        request = self._http.build_request(method, **kwargs, headers=headers)
+        # build_request merges the defaults of the caller's client. The Authorization header and the Cookie header
+        # of that client must not reach the feed host, so both go. The jar of the connection then sets the Cookie.
+        request.headers.pop("authorization", None)
+        request.headers.pop("cookie", None)
+        jar.set_cookie_header(request)
+        return request
 
-    async def _read_answer(self, request: httpx.Request) -> httpx.Response:
+    async def _send(self, request: httpx.Request, jar: httpx.Cookies) -> httpx.Response:
+        """Send a request with no auth and no redirect, and keep the cookies of the answer in the jar of the connection."""
+        response = await self._http.send(request, stream=True, auth=None, follow_redirects=False)
+        jar.extract_cookies(response)
+        return response
+
+    async def _read_answer(self, request: httpx.Request, jar: httpx.Cookies) -> httpx.Response:
         """Send a request and read its answer with a size cap. Raise a typed error for a bad status or answer."""
-        response = await self._http.send(request, stream=True)
+        response = await self._send(request, jar)
         capped = await _read_capped_or_none(response, request)
         if capped is None:
             raise FeedProtocolError(BAD_CODING)
@@ -329,24 +346,26 @@ class FeedClient:
             raise FeedTooLargeError
         return answer
 
-    async def _send_capped(self, request: httpx.Request) -> httpx.Response:
+    async def _send_capped(self, request: httpx.Request, jar: httpx.Cookies) -> httpx.Response:
         """Return the answer to a negotiate or a POST. The status and the capped body come within answer_deadline_s.
 
         Past the deadline the attempt fails like a transport error (_ConnectionLost), and the reconnect rules apply.
         """
         try:
             async with asyncio.timeout(self._policy.answer_deadline_s):
-                return await self._read_answer(request)
+                return await self._read_answer(request, jar)
         except TimeoutError:
             # The deadline ended the wait. The raise below is outside this block, so the error holds no context.
             pass
         raise _ConnectionLost
 
-    async def _negotiate(self) -> str:
+    async def _negotiate(self, jar: httpx.Cookies) -> str:
         """Return the connection id that the server gives."""
         timeout = httpx.Timeout(self._policy.connect_timeout_s)
-        request = self._request("POST", url=f"{BASE_URL}/negotiate", params={"negotiateVersion": "1"}, timeout=timeout)
-        answer = await self._send_capped(request)
+        request = self._request(
+            "POST", jar, url=f"{BASE_URL}/negotiate", params={"negotiateVersion": "1"}, timeout=timeout
+        )
+        answer = await self._send_capped(request, jar)
         text: str | None
         try:
             text = answer.content.decode("utf-8")
@@ -359,13 +378,13 @@ class FeedClient:
             raise FeedProtocolError(NO_CONNECTION_ID)
         return token
 
-    async def _open_stream(self, token: str) -> httpx.Response:
+    async def _open_stream(self, token: str, jar: httpx.Cookies) -> httpx.Response:
         """Open the event stream. The caller closes the response."""
         timeout = httpx.Timeout(self._policy.connect_timeout_s, read=self._policy.read_timeout_s)
         request = self._request(
-            "GET", url=BASE_URL, params={"id": token}, headers={"Accept": "text/event-stream"}, timeout=timeout
+            "GET", jar, url=BASE_URL, params={"id": token}, headers={"Accept": "text/event-stream"}, timeout=timeout
         )
-        response = await self._http.send(request, stream=True)
+        response = await self._send(request, jar)
         try:
             if _has_unbounded_coding(response, request):
                 raise FeedProtocolError(BAD_CODING)
@@ -375,20 +394,21 @@ class FeedClient:
             raise
         return response
 
-    async def _post(self, token: str, body: str) -> None:
+    async def _post(self, token: str, body: str, jar: httpx.Cookies) -> None:
         """Send one protocol message on the connection. Raise a typed error for a bad status or answer."""
         timeout = httpx.Timeout(self._policy.connect_timeout_s)
         request = self._request(
             "POST",
+            jar,
             url=BASE_URL,
             params={"id": token},
             content=body.encode(),
             headers={"Content-Type": "text/plain;charset=UTF-8"},
             timeout=timeout,
         )
-        await self._send_capped(request)
+        await self._send_capped(request, jar)
 
-    async def _ping_loop(self, token: str) -> None:
+    async def _ping_loop(self, token: str, jar: httpx.Cookies) -> None:
         """Send a ping for each interval. A failed ping raises _ConnectionLost.
 
         Bound: the loop runs max_pings times, and each pass waits one interval.
@@ -396,7 +416,7 @@ class FeedClient:
         for _ in range(self._policy.max_pings):
             await self._sleep(self._policy.ping_interval_s)
             try:
-                await self._post(token, PING)
+                await self._post(token, PING, jar)
             except (FeedError, httpx.HTTPError, OSError):
                 raise _ConnectionLost from None
 
@@ -405,13 +425,15 @@ class FeedClient:
 
         Bound: the read loop ends with the stream. The exit stack stops the ping task and closes the response on each exit.
         """
-        token = await self._negotiate()
+        # The jar starts empty on each connection, so it holds only the cookies that the feed host sets in this one.
+        jar = httpx.Cookies()
+        token = await self._negotiate(jar)
         async with contextlib.AsyncExitStack() as stack:
-            response = await self._open_stream(token)
+            response = await self._open_stream(token, jar)
             stack.push_async_callback(response.aclose)
-            await self._post(token, HANDSHAKE)
-            await self._post(token, _subscribe_message(self._topics))
-            ping = asyncio.create_task(self._ping_loop(token))
+            await self._post(token, HANDSHAKE, jar)
+            await self._post(token, _subscribe_message(self._topics), jar)
+            ping = asyncio.create_task(self._ping_loop(token, jar))
             stack.push_async_callback(_stop_task, ping)
             chunks = await stack.enter_async_context(contextlib.aclosing(_chunks(response, ping)))
             records = await stack.enter_async_context(contextlib.aclosing(iter_records(chunks)))

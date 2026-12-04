@@ -59,7 +59,10 @@ def good_script(*extra: Any) -> list[Any]:
     return [sse({}), sse(snapshot_record()), *extra]
 
 
-def _answer(status: int, body: bytes, headers: dict[str, str] | None = None) -> httpx.Response:
+Headers = dict[str, str] | list[tuple[str, str]]
+
+
+def _answer(status: int, body: bytes, headers: Headers | None = None) -> httpx.Response:
     """Build a response from a stream, so that httpx does not decode the body before the client reads it."""
     return httpx.Response(status, headers=headers, stream=httpx.ByteStream(body))
 
@@ -93,12 +96,14 @@ class Conn:
     negotiate_status: int = 200
     conn_id: str = "id-1"
     negotiate_body: bytes | None = None
-    negotiate_headers: dict[str, str] = field(default_factory=dict)
+    # A header list (not a dict) can hold the same name twice, such as two Set-Cookie headers.
+    negotiate_headers: Headers = field(default_factory=dict)
     stream_status: int = 200
-    stream_headers: dict[str, str] = field(default_factory=dict)
+    stream_headers: Headers = field(default_factory=dict)
     script: list[Any] = field(default_factory=lambda: good_script(WaitFor(asyncio.Event())))
     post_statuses: list[int] = field(default_factory=list)
     post_body: bytes = b""
+    post_headers: Headers = field(default_factory=dict)
     # The index of a POST maps to an exception that the fake raises instead of an answer.
     post_errors: dict[int, Exception] = field(default_factory=dict)
     # A name of a checkpoint (negotiate, stream, post0, post1, ...) maps to an event that never opens.
@@ -150,7 +155,7 @@ class FakeFeed:
         if index in conn.post_errors:
             raise conn.post_errors[index]
         status = conn.post_statuses[index] if index < len(conn.post_statuses) else 202
-        return _answer(status, conn.post_body)
+        return _answer(status, conn.post_body, conn.post_headers)
 
     async def _negotiate(self) -> httpx.Response:
         self.negotiates += 1
@@ -290,9 +295,12 @@ class Harness:
         for http in self._http_clients:
             await http.aclose()
 
-    def build(self, *connections: Conn, **policy: Any) -> tuple[FakeFeed, FeedClient]:
+    def build(
+        self, *connections: Conn, http_options: dict[str, Any] | None = None, **policy: Any
+    ) -> tuple[FakeFeed, FeedClient]:
+        """Build the client. `http_options` are for the caller's httpx client, and `policy` is for FeedPolicy."""
         fake = FakeFeed(*connections)
-        http = httpx.AsyncClient(transport=fake.transport())
+        http = httpx.AsyncClient(transport=fake.transport(), **(http_options or {}))
         self._http_clients.append(http)
         client = FeedClient(http, policy=FeedPolicy(**policy), sleep=self.sleep, clock=self.clock)
         return fake, client

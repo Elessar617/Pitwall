@@ -9,7 +9,7 @@ import httpx
 import pytest
 from f1feed_fakes import Collector, Conn, Harness, Raise, WaitFor, change_record, good_script, snapshot_record, sse
 
-from pitwall.f1feed.client import DEFAULT_TOPICS, FeedPolicy
+from pitwall.f1feed.client import DEFAULT_TOPICS, FeedClient, FeedPolicy
 from pitwall.f1feed.errors import FeedError, FeedProtocolError, FeedRefusedError, FeedTooLargeError
 from pitwall.f1feed.limits import MAX_ANSWER_BYTES, MAX_LINE_BYTES
 
@@ -38,20 +38,114 @@ async def test_negotiate_posts_the_signalrcore_url_and_reads_the_token(harness):
     assert opened.headers["accept"] == "text/event-stream"
 
 
-async def test_no_request_carries_a_login_header_or_uses_a_banned_path(harness):
-    fake, client = harness.build(Conn())
+# A client of the caller with a login header, a default auth, a Cookie header and a cookie in its jar.
+HOSTILE_CLIENT = {
+    "headers": {"Authorization": "Bearer caller-token", "Cookie": "header_cookie=1"},
+    "auth": ("user", "password"),
+    "cookies": {"jar_cookie": "2"},
+}
+
+
+@pytest.mark.parametrize("http_options", [{}, HOSTILE_CLIENT], ids=["plain client", "client with a login and cookies"])
+async def test_no_request_carries_a_login_header_or_uses_a_banned_path(harness, http_options):
+    fake, client = harness.build(Conn(), http_options=http_options)
     collector = Collector(client.updates())
 
     await fake.wait_reached("stream")
+    await harness.sleep.arrived(10.0)
     await collector.stop()
 
-    assert fake.requests
+    assert len(fake.requests) >= 4
     for request in fake.requests:
         assert "authorization" not in request.headers
         assert "cookie" not in request.headers
         assert not request.url.path.startswith("/signalr/")
         assert "/static/" not in request.url.path
         assert request.url.host == "livetiming.formula1.com"
+
+
+def cookie_pairs(request):
+    """Return the cookies of a request as a dict, or None when it has no Cookie header."""
+    header = request.headers.get("cookie")
+    return None if header is None else dict(part.split("=", 1) for part in header.split("; "))
+
+
+def feed_cookies(number, extra=()):
+    """The two cookies of the live feed (an AWS load balancer), with a value that names the connection."""
+    return [
+        ("set-cookie", f"AWSALB=a{number}; Expires=Fri, 11 Dec 2026 15:20:00 GMT; Path=/"),
+        ("set-cookie", f"AWSALBCORS=c{number}; Expires=Fri, 11 Dec 2026 15:20:00 GMT; Path=/; SameSite=None; Secure"),
+        *extra,
+    ]
+
+
+async def test_feed_cookies_come_back_within_one_connection_only(harness):
+    gate = asyncio.Event()
+    stream_cookie = [("set-cookie", "STREAMID=s1; Path=/")]
+    first = Conn(
+        script=good_script(WaitFor(gate)),
+        negotiate_headers=feed_cookies(1),
+        stream_headers=stream_cookie,
+    )
+    second = Conn(negotiate_headers=feed_cookies(2))
+    fake, client = harness.build(first, second, http_options={"cookies": {"jar_cookie": "preset"}})
+    collector = Collector(client.updates())
+
+    await collector.next()
+    (await harness.sleep.arrived(10.0)).release()
+    await fake.wait_reached("post2")
+    gate.set()
+    (await harness.sleep.arrived(2.0)).release()
+    again = await collector.next()
+    await fake.wait_reached("stream")
+    await collector.stop()
+
+    requests = fake.requests
+    negotiates = [i for i, request in enumerate(requests) if request.url.path.endswith("/negotiate")]
+    assert len(negotiates) == 2
+    first_connection, second_connection = requests[negotiates[0] : negotiates[1]], requests[negotiates[1] :]
+    both_first = {"AWSALB": "a1", "AWSALBCORS": "c1"}
+    # Each negotiate starts with no cookie, and no request carries the cookie of the caller's jar.
+    assert cookie_pairs(first_connection[0]) is None
+    assert cookie_pairs(second_connection[0]) is None
+    # The stream open and each POST of connection 1 send back the two cookies of its negotiate answer, and no other.
+    assert [request.method for request in first_connection] == ["POST", "GET", "POST", "POST", "POST"]
+    assert cookie_pairs(first_connection[1]) == both_first
+    assert [cookie_pairs(request) for request in first_connection[2:]] == [{**both_first, "STREAMID": "s1"}] * 3
+    # A reconnect gets the cookies of its own negotiate answer only.
+    assert again.connection == 2
+    assert cookie_pairs(second_connection[1]) == {"AWSALB": "a2", "AWSALBCORS": "c2"}
+    assert all("c1" not in str(request.headers) for request in second_connection)
+
+
+@pytest.mark.parametrize(("where", "requests_sent"), [("negotiate", 1), ("stream", 2), ("post", 3)])
+async def test_redirect_is_refused_after_one_request(harness, where, requests_sent):
+    to_another_host = {"location": "http://other.example/signalr/negotiate"}
+    conn = {
+        "negotiate": Conn(negotiate_status=302, negotiate_headers=to_another_host),
+        "stream": Conn(stream_status=302, stream_headers=to_another_host),
+        "post": Conn(post_statuses=[302], post_headers=to_another_host),
+    }[where]
+    fake, client = harness.build(conn, Conn(), http_options={"follow_redirects": True})
+    collector = Collector(client.updates())
+
+    with pytest.raises(FeedRefusedError) as caught:
+        await collector.next()
+    await collector.task
+
+    assert caught.value.status == 302
+    assert len(fake.requests) == requests_sent
+    assert fake.negotiates == 1
+    assert {request.url.host for request in fake.requests} == {"livetiming.formula1.com"}
+    assert all(stream.closed for stream in fake.streams)
+
+
+def test_the_client_docstring_tells_the_caller_to_give_it_an_http_client_of_its_own():
+    doc = FeedClient.__doc__ or ""
+
+    assert "AsyncClient" in doc
+    assert "of its own" in doc
+    assert "shared with no other source" in doc
 
 
 @pytest.mark.parametrize("status", [401, 403, 404])
