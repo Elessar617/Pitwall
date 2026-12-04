@@ -68,6 +68,7 @@ HANDSHAKE = '{"protocol":"json","version":1}' + RECORD_SEPARATOR
 # FeedPolicy checks these fields at its door (U5). A count is an int of 1 or more. A time is a finite number above 0.
 _COUNT_FIELDS = ("max_attempts", "max_pings", "max_connections")
 _SECONDS_FIELDS = (
+    "answer_deadline_s",
     "healthy_after_s",
     "backoff_base_s",
     "backoff_cap_s",
@@ -90,7 +91,8 @@ class FeedPolicy:
 
     A connection is healthy when it delivered its snapshot and stayed open for `healthy_after_s` more. Only a
     healthy connection resets the failure count and the outage deadline. One `updates()` call opens at most
-    `max_connections` connections.
+    `max_connections` connections. Each negotiate and each POST gets its status and its capped body within
+    `answer_deadline_s`, or the attempt fails like a transport error.
     """
 
     max_attempts: int = 5
@@ -103,6 +105,7 @@ class FeedPolicy:
     read_timeout_s: float = 60.0
     healthy_after_s: float = 60.0
     max_connections: int = 1_000
+    answer_deadline_s: float = 30.0
 
     def __post_init__(self) -> None:
         for name in _COUNT_FIELDS:
@@ -314,7 +317,7 @@ class FeedClient:
         headers = {"User-Agent": f"pitwall/{__version__}", **kwargs.pop("headers", {})}
         return self._http.build_request(method, **kwargs, headers=headers)
 
-    async def _send_capped(self, request: httpx.Request) -> httpx.Response:
+    async def _read_answer(self, request: httpx.Request) -> httpx.Response:
         """Send a request and read its answer with a size cap. Raise a typed error for a bad status or answer."""
         response = await self._http.send(request, stream=True)
         capped = await _read_capped_or_none(response, request)
@@ -325,6 +328,19 @@ class FeedClient:
         if over:
             raise FeedTooLargeError
         return answer
+
+    async def _send_capped(self, request: httpx.Request) -> httpx.Response:
+        """Return the answer to a negotiate or a POST. The status and the capped body come within answer_deadline_s.
+
+        Past the deadline the attempt fails like a transport error (_ConnectionLost), and the reconnect rules apply.
+        """
+        try:
+            async with asyncio.timeout(self._policy.answer_deadline_s):
+                return await self._read_answer(request)
+        except TimeoutError:
+            # The deadline ended the wait. The raise below is outside this block, so the error holds no context.
+            pass
+        raise _ConnectionLost
 
     async def _negotiate(self) -> str:
         """Return the connection id that the server gives."""

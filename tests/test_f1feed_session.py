@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+import time
 
 import httpx
 import pytest
@@ -19,6 +20,7 @@ from f1feed_fakes import (
     wait_for_task,
 )
 
+from pitwall.f1feed.client import FeedPolicy
 from pitwall.f1feed.errors import FeedDroppedError, FeedRefusedError
 
 PING_BODY = b'{"type":6}\x1e'
@@ -481,3 +483,50 @@ async def test_ping_that_raises_a_transport_error_ends_the_connection_and_reconn
     await collector.stop()
 
     assert again.connection == 2
+
+
+# The checkpoint at which the fake never answers: the negotiate, the handshake POST and the Subscribe POST.
+HELD_BEFORE_THE_STREAM_RUNS = ["negotiate", "post0", "post1"]
+
+
+@pytest.mark.parametrize("held", HELD_BEFORE_THE_STREAM_RUNS)
+async def test_slow_answer_fails_after_the_deadline(harness, held):
+    fake, client = harness.build(Conn(holds={held}), second_connection(), answer_deadline_s=0.05)
+    collector = Collector(client.updates())
+    started = time.monotonic()
+
+    await release(harness, 2.0)
+    again = await collector.next()
+    await collector.stop()
+
+    # The fake answer never ends, so only the deadline can end the wait. The deadline is 0.05 s.
+    assert time.monotonic() - started < 1.0
+    assert (again.kind, again.connection) == ("snapshot", 1)
+    assert fake.negotiates == 2
+    assert fake.reached(held).is_set()
+
+
+async def test_slow_ping_answer_fails_after_the_deadline_and_reconnects(harness):
+    gate = asyncio.Event()
+    first = Conn(script=good_script(WaitFor(gate), sse(change_record("LapCount", {"CurrentLap": 1}))), holds={"post2"})
+    fake, client = harness.build(first, second_connection(), answer_deadline_s=0.05)
+    collector = Collector(client.updates())
+    await collector.next()
+    started = time.monotonic()
+
+    await release(harness, 10.0)
+    await fake.wait_reached("post2")
+    await wait_for_task("_ping_loop")
+    gate.set()
+    await release(harness, 2.0)
+    again = await collector.next()
+    await collector.stop()
+
+    assert time.monotonic() - started < 1.0
+    assert again.connection == 2
+    assert fake.negotiates == 2
+    assert fake.streams[0].closed
+
+
+async def test_answer_deadline_is_30_seconds_by_default():
+    assert FeedPolicy().answer_deadline_s == 30.0

@@ -490,6 +490,7 @@ async def test_feed_errors_have_no_cause_and_no_context(harness, name):
 
 COUNT_FIELDS = ("max_attempts", "max_pings", "max_connections")
 SECONDS_FIELDS = (
+    "answer_deadline_s",
     "healthy_after_s",
     "backoff_base_s",
     "backoff_cap_s",
