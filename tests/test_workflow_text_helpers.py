@@ -1,7 +1,15 @@
 """The text helpers for workflow files can fail: each test gives them a sample that has the shape they look for."""
 
 import pytest
-from workflow_text import jobs_without_timeout, key_names, permission_blocks, run_lines, split_jobs, timeout_values
+from workflow_text import (
+    jobs_without_timeout,
+    key_names,
+    lines_out_of_form,
+    permission_blocks,
+    run_lines,
+    split_jobs,
+    timeout_values,
+)
 
 SAMPLE = """# A comment
 name: Sample
@@ -136,3 +144,80 @@ def test_permission_blocks_find_a_key_outside_the_jobs():
     text = "permissions: write-all\n" + _job("permissions:", "  contents: read")
 
     assert [indent for indent, _, _ in permission_blocks(text)] == [0, 4]
+
+
+def test_key_helpers_accept_spaces_between_the_key_and_the_colon():
+    text = _job(
+        "if : always()", "env : {X: 1}", "steps:", "  - run : x", "permissions : write-all", "timeout-minutes : 5"
+    )
+
+    assert key_names(text) == [
+        "jobs",
+        "a",
+        "runs-on",
+        "if",
+        "env",
+        "X",
+        "steps",
+        "run",
+        "permissions",
+        "timeout-minutes",
+    ]
+    assert run_lines(text) == ["x"]
+    assert permission_blocks(text) == [(4, "write-all", [])]
+    assert timeout_values(text) == ["5"]
+    assert list(split_jobs("jobs :\n  a :\n    runs-on: x\n")) == ["a"]
+
+
+PLAIN_FORM = """# a comment
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  gates:
+    steps:
+      - uses: actions/checkout@abc # v4
+        with:
+          version: "0.11.12"
+          fetch-depth: 0
+      - name: Run it
+        run: uv run ruff check .
+"""
+
+
+def test_lines_out_of_form_accepts_the_plain_form():
+    assert lines_out_of_form(PLAIN_FORM) == []
+
+
+OTHER_FORMS = {
+    "space before the colon": "if : always()",
+    "run with a space": "run : x",
+    "uses with a space": "uses : x@v1",
+    "double quoted key": '"if": always()',
+    "single quoted key": "'if': always()",
+    "complex key": "? if",
+    "block scalar": "run: |",
+    "folded scalar": "run: >-",
+    "flow mapping": "env: {X: 1}",
+    "flow sequence": "needs: [gates]",
+    "merge key": "<<: *base",
+    "anchor": "name: &a x",
+    "tag": "name: !!str x",
+    "open quote": 'name: "open',
+    "escape in quotes": 'name: "a\\x41"',
+    "document start": "---",
+    "list item without key": "- main",
+    "capital key": "If: x",
+    "tab": "name:\tx",
+    "trailing space": "name: x ",
+    "line separator": "name: a\u2028b",
+    "continuation line": "  more text",
+    "odd indent": " name: x",
+}
+
+
+@pytest.mark.parametrize("line", OTHER_FORMS.values(), ids=OTHER_FORMS.keys())
+def test_lines_out_of_form_flags_each_other_form(line):
+    assert lines_out_of_form(PLAIN_FORM + line + "\n") == [line]

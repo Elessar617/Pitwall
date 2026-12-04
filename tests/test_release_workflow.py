@@ -4,7 +4,15 @@ import re
 from pathlib import Path
 
 import pytest
-from workflow_text import jobs_without_timeout, key_names, permission_blocks, run_lines, split_jobs, timeout_values
+from workflow_text import (
+    jobs_without_timeout,
+    key_names,
+    lines_out_of_form,
+    permission_blocks,
+    run_lines,
+    split_jobs,
+    timeout_values,
+)
 
 FOLDER = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 RELEASE = (FOLDER / "release.yml").read_text(encoding="utf-8")
@@ -223,3 +231,7 @@ def test_each_job_has_exactly_these_permissions(job):
 
 def test_no_permissions_key_stands_outside_the_jobs():
     assert len(permission_blocks(RELEASE)) == len(EXPECTED_PERMISSIONS)
+
+
+def test_each_line_of_the_workflow_has_the_plain_form():
+    assert lines_out_of_form(RELEASE) == []

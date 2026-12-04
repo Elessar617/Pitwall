@@ -6,9 +6,9 @@ the workflow files of this repo: a job key at two spaces under `jobs:`, and a ke
 
 import re
 
-JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
-RUN_KEY = re.compile(r"^(\s*)(?:- )?run:\s*(.*)$")
-TIMEOUT_KEY = re.compile(r"^\s*timeout-minutes:\s*(\S+)\s*$")
+JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+)\s*:\s*$")
+RUN_KEY = re.compile(r"^(\s*)(?:- )?run\s*:\s*(.*)$")
+TIMEOUT_KEY = re.compile(r"^\s*timeout-minutes\s*:\s*(\S+)\s*$")
 BLOCK_MARKS = ("|", ">", "|-", ">-", "|+", ">+")
 
 
@@ -19,7 +19,7 @@ def split_jobs(text: str) -> dict[str, str]:
     in_jobs = False
     for line in text.splitlines():
         if not in_jobs:
-            in_jobs = line.rstrip() == "jobs:"
+            in_jobs = re.fullmatch(r"jobs\s*:\s*", line) is not None
             continue
         if line and not line.startswith(" "):
             break
@@ -70,8 +70,8 @@ def jobs_without_timeout(text: str) -> list[str]:
     return [name for name, job in split_jobs(text).items() if not timeout_values(job)]
 
 
-KEY_LINE = re.compile(r"^(\s*)(?:- )?(\S+?):(?:\s+(.*))?$")
-PERMISSIONS_KEY = re.compile(r"""^(\s*)["']?permissions["']?:\s*(.*)$""")
+KEY_LINE = re.compile(r"^(\s*)(?:- )?(\S+?)\s*:(?:\s+(.*))?$")
+PERMISSIONS_KEY = re.compile(r"""^(\s*)["']?permissions["']?\s*:\s*(.*)$""")
 FLOW_KEY = re.compile(r"([^\s{},:]+):")
 
 
@@ -121,3 +121,23 @@ def permission_blocks(text: str) -> list[tuple[int, str, list[str]]]:
                 below.append(later.strip())
         blocks.append((indent, match.group(2).strip(), below))
     return blocks
+
+
+# The one plain form of a line of a workflow file: a key line has an even indent, an optional dash, a lower case key and the
+# colon right after the key. A value is a plain text that starts with a letter or a digit, a double quoted text with no
+# escape, or the exact list ["v*"]. Each other YAML form is out of form, so that no parser has to know it.
+PLAIN_KEY_LINE = re.compile(r'(?:  )*(?:- )?[a-z][a-z-]*:(?: ([A-Za-z0-9].*|"[^"\\]*"|\["v\*"\]))?')
+
+
+def lines_out_of_form(text: str) -> list[str]:
+    """Return each line that is not an empty line, a comment line or a key line of the plain form."""
+    out = []
+    for line in text.split("\n"):
+        if not line or (
+            line.isprintable()
+            and line == line.rstrip()
+            and (line.lstrip(" ").startswith("#") or PLAIN_KEY_LINE.fullmatch(line))
+        ):
+            continue
+        out.append(line)
+    return out
