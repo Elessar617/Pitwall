@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
-from workflow_text import jobs_without_timeout, run_lines, split_jobs, timeout_values
+from workflow_text import jobs_without_timeout, key_names, permission_blocks, run_lines, split_jobs, timeout_values
 
 FOLDER = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 RELEASE = (FOLDER / "release.yml").read_text(encoding="utf-8")
@@ -176,3 +176,48 @@ def test_gates_check_that_the_commit_is_on_main():
 
     assert _line_of(lines, TAG_CHECK) < _line_of(lines, ON_MAIN) < lines.index(_pytest_line(JOBS["gates"]))
     assert "name: Commit is on main" in JOBS["gates"]
+
+
+PERMITTED_KEYS = {
+    "name",
+    "on",
+    "push",
+    "tags",
+    "jobs",
+    "gates",
+    "build",
+    "publish",
+    "runs-on",
+    "timeout-minutes",
+    "permissions",
+    "contents",
+    "id-token",
+    "steps",
+    "uses",
+    "run",
+    "needs",
+    "environment",
+    "with",
+    "version",
+    "enable-cache",
+    "fetch-depth",
+    "persist-credentials",
+    "path",
+    "if-no-files-found",
+}
+EXPECTED_PERMISSIONS = {"gates": ["contents: read"], "build": ["contents: read"], "publish": ["id-token: write"]}
+
+
+def test_the_workflow_uses_only_the_listed_keys():
+    assert sorted(set(key_names(RELEASE)) - PERMITTED_KEYS) == []
+
+
+@pytest.mark.parametrize("job", sorted(EXPECTED_PERMISSIONS))
+def test_each_job_has_exactly_these_permissions(job):
+    blocks = permission_blocks(JOBS[job])
+
+    assert blocks == [(4, "", EXPECTED_PERMISSIONS[job])]
+
+
+def test_no_permissions_key_stands_outside_the_jobs():
+    assert len(permission_blocks(RELEASE)) == len(EXPECTED_PERMISSIONS)

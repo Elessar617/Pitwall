@@ -68,3 +68,56 @@ def timeout_values(job_text: str) -> list[str]:
 def jobs_without_timeout(text: str) -> list[str]:
     """Return the name of each job that has no `timeout-minutes:` line."""
     return [name for name, job in split_jobs(text).items() if not timeout_values(job)]
+
+
+KEY_LINE = re.compile(r"^(\s*)(?:- )?(\S+?):(?:\s+(.*))?$")
+PERMISSIONS_KEY = re.compile(r"""^(\s*)["']?permissions["']?:\s*(.*)$""")
+FLOW_KEY = re.compile(r"([^\s{},:]+):")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def key_names(text: str) -> list[str]:
+    """Return each mapping key outside comments and outside block scalars, in order.
+
+    A quoted key keeps its quotes, and a key inside a flow mapping (`{a: b}`) counts as a key, so that
+    a test shows each form that a plain reader would miss.
+    """
+    lines = text.splitlines()
+    keys: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        match = KEY_LINE.match(line)
+        if line.lstrip().startswith("#") or not match:
+            continue
+        value = match.group(3) or ""
+        keys.append(match.group(2))
+        if value.startswith("{"):
+            keys.extend(FLOW_KEY.findall(value))
+        if value in BLOCK_MARKS:
+            key_column = _key_indent(match, line)
+            while index < len(lines) and (not lines[index].strip() or _indent(lines[index]) > key_column):
+                index += 1
+    return keys
+
+
+def permission_blocks(text: str) -> list[tuple[int, str, list[str]]]:
+    """Return (indent, value on the key line, lines below the key) for each `permissions` key of the text."""
+    lines = text.splitlines()
+    blocks = []
+    for number, line in enumerate(lines):
+        match = PERMISSIONS_KEY.match(line)
+        if not match:
+            continue
+        indent, below = len(match.group(1)), []
+        for later in lines[number + 1 :]:
+            if later.strip() and _indent(later) <= indent:
+                break
+            if later.strip() and not later.lstrip().startswith("#"):
+                below.append(later.strip())
+        blocks.append((indent, match.group(2).strip(), below))
+    return blocks
