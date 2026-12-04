@@ -1,0 +1,93 @@
+# Release checklist
+
+Use this list for a release of the package `pitwall-f1`. The owner does each step that needs an account, a setting or a push. The workflow `.github/workflows/release.yml` does the build and the upload.
+
+## One time, before the first release
+
+1. Open <https://pypi.org/simple/pitwall-f1/>. The page must not exist. If it exists, another person owns the name. Then stop, and select a new name. Do this step again on the day of the release.
+2. Make a PyPI account, and turn on two-factor authentication.
+3. In the PyPI account, add a pending trusted publisher with these values:
+
+   | Field | Value |
+   |---|---|
+   | PyPI project name | `pitwall-f1` |
+   | Owner | `Elessar617` |
+   | Repository name | `Pitwall` |
+   | Workflow name | `release.yml` |
+   | Environment name | `pypi` |
+
+4. In the settings of the GitHub repository, make the environment `pypi`. Add yourself as a required reviewer. Permit only tags that start with `v`.
+5. In the same settings, add a ruleset for the tags that start with `v`. The ruleset blocks an update and a deletion. It does not block a creation, because each release makes a new tag.
+
+## Each release
+
+1. Merge the release into `main`, and push `main` to GitHub. CI must pass on that commit. The release stops when the commit is not on `main`.
+2. Make sure that `pyproject.toml`, `src/pitwall/__init__.py` and `ship/changelog/v0.4.0.md` give the same version.
+3. In a clean checkout of `main`, run the package check. It must end with exit code 0.
+
+   ```bash
+   uv run python scripts/check_wheel.py
+   ```
+
+4. Run the dependency audit. It must end with exit code 0. The record of the last audit is `ship/docs/2026-12-03-dependency-audit.md`.
+
+   ```bash
+   uv audit --frozen --no-group docs --preview-features audit
+   ```
+
+5. Make the tag.
+
+   ```bash
+   git tag -a v0.4.0 -m "v0.4.0"
+   ```
+
+6. Push the tag.
+
+   ```bash
+   git push origin v0.4.0
+   ```
+
+7. Open the run of `release.yml` on GitHub. It runs the job `gates`, then the job `build`, then the job `publish`. When GitHub asks for a review, approve the job `publish`.
+8. Start the published package. It must print `pitwall 0.4.0`.
+
+   ```bash
+   uvx pitwall-f1@0.4.0 --version
+   ```
+
+9. Open <https://pypi.org/project/pitwall-f1/>. The text and the images of the README must show.
+10. On GitHub, make a release from the tag. Use the text of `ship/changelog/v0.4.0.md`.
+
+## If a job of the release fails
+
+1. Read the log of the job.
+2. If the job `publish` reports a wrong trusted publisher, correct the values on PyPI. Then run the failed job again.
+3. If the cause is in the code, correct the code on `main` and raise the version. `tests/test_release_checklist.py` fails until this list and the changelog use the new version. Then start again at "Each release".
+4. Do not move a tag that is on GitHub. PyPI does not accept the same file name two times.
+
+## If you change the release workflow
+
+1. For a new release of an action, read the commit of its tag. Change the name and the tag in this command.
+
+   ```bash
+   gh api repos/actions/checkout/commits/v4 --jq .sha
+   ```
+
+2. For a new release of uv, read the SHA-256 of its Linux archive. Change the version in this command.
+
+   ```bash
+   gh api repos/astral-sh/uv/releases/tags/0.11.12 --jq '.assets[] | select(.name == "uv-x86_64-unknown-linux-gnu.tar.gz") | .digest'
+   ```
+
+3. Change `.github/workflows/release.yml` and the values in `tests/test_release_workflow.py`.
+4. Get a review of the change. Then set `REVIEWED_SHA256` to the value that the failed test prints.
+
+## After the first release
+
+1. In `README.md`, `www/index.md` and `www/getting-started.md`, add the command `uvx pitwall-f1`.
+2. In `ROADMAP.md`, change the row "PyPI release".
+3. Do the three steps of the section "Before the next build of the site" in `ship/docs/2026-12-03-dependency-audit.md`.
+4. Publish the site from `main` to the branch `gh-pages`. GitHub Pages shows this branch.
+
+   ```bash
+   uv run --group docs mkdocs gh-deploy
+   ```
