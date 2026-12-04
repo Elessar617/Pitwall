@@ -13,6 +13,8 @@ from pitwall.f1feed.client import FeedClient, FeedPolicy
 from pitwall.f1feed.errors import FeedError
 
 RS = "\x1e"
+# A guard against a hung test. A passing test never waits for it.
+GUARD_S = 5.0
 NO_SLEEP = "no sleep call with the delay arrived"
 ENDED = "the iterator ended"
 
@@ -119,6 +121,11 @@ class FakeFeed:
     def reached(self, name: str) -> asyncio.Event:
         return self._reached.setdefault(name, asyncio.Event())
 
+    async def wait_reached(self, name: str) -> None:
+        """Wait until a request reaches the checkpoint. The guard fails the test and never decides its result."""
+        async with asyncio.timeout(GUARD_S):
+            await self.reached(name).wait()
+
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self._handle)
 
@@ -192,7 +199,8 @@ class ManualSleep:
     async def arrived(self, delay: float | None = None) -> Sleeper:
         """Return the next call (with this delay, when given). The test bound is 200 calls."""
         for _ in range(200):
-            sleeper = await self._arrivals.get()
+            async with asyncio.timeout(GUARD_S):
+                sleeper = await self._arrivals.get()
             if delay is None or sleeper.delay == delay:
                 return sleeper
         raise AssertionError(NO_SLEEP)
@@ -234,7 +242,8 @@ class Collector:
 
     async def next(self) -> Any:
         """Return the next event. Raise the error that ended the iterator. Fail when the iterator ended."""
-        item = await self.queue.get()
+        async with asyncio.timeout(GUARD_S):
+            item = await self.queue.get()
         if isinstance(item, Exception):
             raise item
         if item is _END:

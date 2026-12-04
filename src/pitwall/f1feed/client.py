@@ -19,6 +19,7 @@ from pitwall.f1feed.errors import (
     BAD_UTF8,
     NO_CONNECTION_ID,
     SERVER_ERROR,
+    FeedError,
     FeedProtocolError,
     FeedRefusedError,
     FeedTooLargeError,
@@ -55,6 +56,7 @@ _TYPE_INVOCATION = 1
 _TYPE_COMPLETION = 3
 _TYPE_PING = 6
 RECORD_SEPARATOR = "\x1e"
+PING = '{"type":6}' + RECORD_SEPARATOR
 HANDSHAKE = '{"protocol":"json","version":1}' + RECORD_SEPARATOR
 
 
@@ -102,13 +104,34 @@ def _subscribe_message(topics: Sequence[str]) -> str:
     return json.dumps(call, separators=(",", ":")) + RECORD_SEPARATOR
 
 
-async def _chunks(response: httpx.Response) -> AsyncGenerator[bytes]:
-    """Yield the decoded chunks of the stream. A decode failure becomes FeedProtocolError."""
+def _check_ping(ping: "asyncio.Task[None]") -> None:
+    """Raise _ConnectionLost when the ping task failed or used all its pings. Return while the task runs."""
+    if not ping.done():
+        return
+    ping.result()
+    raise _ConnectionLost
+
+
+async def _stop_task(task: "asyncio.Task[None]") -> None:
+    """Cancel a task and wait until it ends. The wait raises nothing for the task, so a cancel cannot leave it behind."""
+    task.cancel()
+    await asyncio.wait({task})
+    if not task.cancelled():
+        # A ping that failed is already handled by the reader, so the reader or this call retrieves its error once.
+        task.exception()
+
+
+async def _chunks(response: httpx.Response, ping: "asyncio.Task[None]") -> AsyncGenerator[bytes]:
+    """Yield the decoded chunks of the stream. A decode failure becomes FeedProtocolError.
+
+    The ping task is checked after each chunk, so a failed ping ends the connection at the next chunk.
+    """
     # httpx declares an AsyncIterator, and the object is an async generator that has aclose().
     decoded = cast(AsyncGenerator[bytes], response.aiter_bytes())
     try:
         async with contextlib.aclosing(decoded) as stream:
             async for chunk in stream:
+                _check_ping(ping)
                 yield chunk
     except httpx.DecodingError:
         raise FeedProtocolError(BAD_CODING) from None
@@ -245,10 +268,22 @@ class FeedClient:
         )
         await self._send_capped(request)
 
+    async def _ping_loop(self, token: str) -> None:
+        """Send a ping for each interval. A failed ping raises _ConnectionLost.
+
+        Bound: the loop runs max_pings times, and each pass waits one interval.
+        """
+        for _ in range(self._policy.max_pings):
+            await self._sleep(self._policy.ping_interval_s)
+            try:
+                await self._post(token, PING)
+            except (FeedError, httpx.HTTPError, OSError):
+                raise _ConnectionLost from None
+
     async def _session(self, number: int) -> AsyncGenerator[FeedEvent]:
         """Run one connection: negotiate, open the stream, send the handshake and Subscribe, then yield events.
 
-        Bound: the read loop ends with the stream. The exit stack closes the response on each exit.
+        Bound: the read loop ends with the stream. The exit stack stops the ping task and closes the response on each exit.
         """
         token = await self._negotiate()
         async with contextlib.AsyncExitStack() as stack:
@@ -256,7 +291,9 @@ class FeedClient:
             stack.push_async_callback(response.aclose)
             await self._post(token, HANDSHAKE)
             await self._post(token, _subscribe_message(self._topics))
-            chunks = await stack.enter_async_context(contextlib.aclosing(_chunks(response)))
+            ping = asyncio.create_task(self._ping_loop(token))
+            stack.push_async_callback(_stop_task, ping)
+            chunks = await stack.enter_async_context(contextlib.aclosing(_chunks(response, ping)))
             records = await stack.enter_async_context(contextlib.aclosing(iter_records(chunks)))
             state: FeedState | None = None
             async for record in records:

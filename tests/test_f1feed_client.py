@@ -24,7 +24,7 @@ async def test_negotiate_posts_the_signalrcore_url_and_reads_the_token(harness):
     fake, client = harness.build(Conn(conn_id="ab/c+1"))
     collector = Collector(client.updates())
 
-    await fake.reached("stream").wait()
+    await fake.wait_reached("stream")
     await collector.stop()
 
     negotiate, opened = fake.requests[0], fake.requests[1]
@@ -40,7 +40,7 @@ async def test_no_request_carries_a_login_header_or_uses_a_banned_path(harness):
     fake, client = harness.build(Conn())
     collector = Collector(client.updates())
 
-    await fake.reached("stream").wait()
+    await fake.wait_reached("stream")
     await collector.stop()
 
     assert fake.requests
