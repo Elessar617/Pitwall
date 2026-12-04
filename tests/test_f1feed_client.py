@@ -1,7 +1,6 @@
 """The feed client through updates(): negotiate, stream open, refusals, handshake, subscribe and events."""
 
 import asyncio
-import json
 from datetime import UTC, datetime
 
 import httpx
@@ -134,9 +133,12 @@ async def test_unbounded_content_encoding_raises_protocol_error(harness, encodin
 HANDSHAKE_BODY = b'{"protocol":"json","version":1}\x1e'
 
 
-def subscribe_body(topics=DEFAULT_TOPICS):
-    call = {"type": 1, "invocationId": "0", "target": "Subscribe", "arguments": [list(topics)]}
-    return json.dumps(call, separators=(",", ":")).encode() + b"\x1e"
+# A literal body, so a wrong topic name in DEFAULT_TOPICS cannot change both sides of the comparison.
+SUBSCRIBE_BODY = (
+    b'{"type":1,"invocationId":"0","target":"Subscribe","arguments":[["Heartbeat","ExtrapolatedClock","TopThree",'
+    b'"TimingStats","TimingAppData","WeatherData","TrackStatus","DriverList","RaceControlMessages","SessionInfo",'
+    b'"SessionData","LapCount","TimingData","TeamRadio","PitLaneTimeCollection"]]}\x1e'
+)
 
 
 async def test_handshake_then_subscribe_bodies_are_exact_and_in_order(harness):
@@ -146,7 +148,7 @@ async def test_handshake_then_subscribe_bodies_are_exact_and_in_order(harness):
     await collector.next()
     await collector.stop()
 
-    assert fake.posted == [HANDSHAKE_BODY, subscribe_body()]
+    assert fake.posted == [HANDSHAKE_BODY, SUBSCRIBE_BODY]
     posts = [
         request for request in fake.requests if request.method == "POST" and not request.url.path.endswith("negotiate")
     ]
@@ -156,6 +158,23 @@ async def test_handshake_then_subscribe_bodies_are_exact_and_in_order(harness):
 
 
 async def test_default_topics_are_the_15_free_topics():
+    assert DEFAULT_TOPICS == (
+        "Heartbeat",
+        "ExtrapolatedClock",
+        "TopThree",
+        "TimingStats",
+        "TimingAppData",
+        "WeatherData",
+        "TrackStatus",
+        "DriverList",
+        "RaceControlMessages",
+        "SessionInfo",
+        "SessionData",
+        "LapCount",
+        "TimingData",
+        "TeamRadio",
+        "PitLaneTimeCollection",
+    )
     assert len(DEFAULT_TOPICS) == 15
     assert len(set(DEFAULT_TOPICS)) == 15
     assert "LapCount" in DEFAULT_TOPICS
