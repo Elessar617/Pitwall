@@ -7,6 +7,7 @@ and prints what an installed package would print. No test starts a process or bu
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -172,15 +173,27 @@ BREAKS = {
 }
 
 
+# The full reason of each failure line, as a pattern. Only the cache file has a path of the temporary folder.
+REASONS = {
+    "wheel-layout": r"missing from the wheel: pitwall/demo_data/1285_11291_excerpt/pit\.json",
+    "sdist-layout": r"not allowed in the source archive: CLAUDE\.md",
+    "metadata": r"metadata has no line: Name: pitwall-f1",
+    "version-pitwall": r"expected 'pitwall 0\.4\.0' as the only line, got 'pitwall 0\.0\.0\\n'",
+    "version-pitwall-f1": r"expected 'pitwall 0\.4\.0' as the only line, got 'pitwall 0\.0\.0\\n'",
+    "import-path": r"pitwall came from /elsewhere/pitwall/__init__\.py, not from the new environment",
+    "demo-rows": r"the live table had 0 rows",
+    "cache-file": r"no cache file at /\S+/home/missing\.db below the home folder of the run",
+    "working-folder": r"the run left 1 entries in the empty folder",
+}
+
+
 @pytest.mark.parametrize("check", CHECKS)
 def test_a_failed_check_exits_1_names_it_and_runs_the_other_checks(capsys, check):
     code, out, err, runner = _run(capsys, **BREAKS[check])
 
     assert code == 1
     assert out == ""
-    lines = err.splitlines()
-    assert len(lines) == 1
-    assert lines[0].startswith(f"check_wheel: FAIL {check}: ")
+    assert re.fullmatch(f"check_wheel: FAIL {check}: {REASONS[check]}\n", err)
     assert [call.step for call in runner.calls] == list(STEPS)
 
 

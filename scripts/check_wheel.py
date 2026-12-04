@@ -193,7 +193,7 @@ def check_version_output(text: str, version: str) -> list[str]:
     expected = [f"pitwall {version}"]
     if text.splitlines() == expected:
         return []
-    return [f"expected {expected[0]!r} as the only line, got {_printable(text)[:MAX_REASON_CHARS]!r}"]
+    return [f"expected {expected[0]!r} as the only line, got {text[:MAX_REASON_CHARS]!r}"]
 
 
 def parse_probe_line(text: str) -> tuple[Probe | None, list[str]]:
