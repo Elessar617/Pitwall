@@ -102,9 +102,9 @@ Author: Pitwall contributors
 License-Expression: MIT
 License-File: LICENSE
 Requires-Python: >=3.13
-Requires-Dist: httpx>=0.28
+Requires-Dist: httpx>=0.28.1
 Requires-Dist: platformdirs>=4.10
-Requires-Dist: textual>=3.0
+Requires-Dist: textual>=8.2.7
 Description-Content-Type: text/markdown
 
 # Pitwall

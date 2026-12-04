@@ -47,7 +47,7 @@ RECORDING_FILES = tuple(
 SDIST_TOP_FILES = (".gitignore", "LICENSE", "README.md", "pyproject.toml", "PKG-INFO")
 # The header lines of METADATA that the check pins. Each line must occur once, byte for byte.
 HEADER_AUTHOR = "Author: Pitwall contributors"
-REQUIRED_DEPENDENCIES = ("httpx>=0.28", "platformdirs>=4.10", "textual>=3.0")
+REQUIRED_DEPENDENCIES = ("httpx>=0.28.1", "platformdirs>=4.10", "textual>=8.2.7")
 CHECKS = (
     "wheel-layout",
     "sdist-layout",
