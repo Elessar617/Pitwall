@@ -78,6 +78,19 @@ def test_a_value_of_201_characters_is_cut_to_197_and_three_dots(builder: str) ->
     assert text == head + shown(builder, value)[:197] + "..." + tail
 
 
+@pytest.mark.parametrize(
+    ("value", "start"),
+    [
+        pytest.param("v" * 200 + "\x1b", "'" + "v" * 196, id="the_201st_character_counts"),
+        pytest.param("v" * 201 + "\x1b", "v" * 197, id="the_202nd_character_does_not_count"),
+    ],
+)
+def test_only_the_first_201_characters_decide_if_a_value_is_escaped(value: str, start: str) -> None:
+    make, head, tail = BUILDERS["coercion"]
+
+    assert str(make(value)) == head + start + "..." + tail
+
+
 @pytest.mark.parametrize("builder", ["coercion", "datetime", "falsey_session", "required_string"])
 def test_a_value_nested_9000_levels_gives_a_text_of_at_most_300_characters(builder: str) -> None:
     make = BUILDERS[builder][0]
