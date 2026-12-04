@@ -1,12 +1,15 @@
 """The Live screen on the free feed. It replaces the live worker and the map pane of LiveTimingScreen and nothing else."""
 
 import contextlib
+import sqlite3
+from datetime import UTC
 from typing import Any
 
 from textual import work
 from textual.widgets import DataTable, Static
 
-from pitwall.feedsource import FeedOptions, FeedSource, notices
+from pitwall.errors import JolpicaError
+from pitwall.feedsource import FeedOptions, FeedSource, SessionChoice, choose_session, notices
 from pitwall.openf1.replay import ReplayTick
 from pitwall.screens.cells import plain_text
 from pitwall.screens.live_timing import LiveTimingScreen, fold_events
@@ -29,21 +32,54 @@ class FeedLiveScreen(LiveTimingScreen):
         super().__init__(*args, **kwargs)
         self._options = options or FeedOptions()
 
+    def _show_text(self, text: str, status: Static, table: DataTable, map_widget: Static) -> None:
+        """Show a text in the status line and hide the table and the map."""
+        status.update(plain_text(text))
+        table.display = False
+        map_widget.display = False
+
+    def _upcoming_text(self, choice: SessionChoice) -> str:
+        if choice.state != "upcoming" or choice.start is None:
+            return notices.NO_SESSION
+        start = f"{choice.start.astimezone(UTC):%Y-%m-%d %H:%M}"
+        return notices.UPCOMING.format(label=choice.label, race_name=choice.race_name, start=start)
+
+    async def _choose_session(self, status: Static, table: DataTable, map_widget: Static) -> SessionChoice | None:
+        """Return the session to follow, or None after the screen showed why it cannot follow one."""
+        store = self.app.store
+        if store is None:
+            self._show_text(notices.NO_SCHEDULE, status, table, map_widget)
+            return None
+        try:
+            result = await store.get_schedule(self.app.config.season)
+        except (JolpicaError, sqlite3.Error) as exc:
+            self._show_text(notices.NO_SCHEDULE, status, table, map_widget)
+            self.app.show_error(str(exc))
+            return None
+        return choose_session(result.data, self.app.clock())
+
     @work(exclusive=True, group="live-replay")
     async def _live_worker(self) -> None:
         status = self.query_one("#live-status", Static)
         table = self.query_one("#live-table", DataTable)
         map_widget = self.query_one("#live-map", Static)
         status.update(plain_text(notices.CONNECTING))
-        await self._follow(table, map_widget)
+        choice = await self._choose_session(status, table, map_widget)
+        if choice is None:
+            return
+        if choice.state != "open":
+            self._show_text(self._upcoming_text(choice), status, table, map_widget)
+            return
+        await self._follow(choice, status, table, map_widget)
 
-    async def _follow(self, table: DataTable, map_widget: Static) -> None:
-        """Follow the feed until it ends or until the worker is cancelled."""
+    async def _follow(self, choice: SessionChoice, status: Static, table: DataTable, map_widget: Static) -> None:
+        """Follow the feed until it ends, and show the stop text when the source stopped."""
         source = FeedSource(self._options, now=self.app.clock)
         self._init_table(table)
         self._has_map = False
         self._drivers, self._stints, self._styles = [], [], {}
         self._state = fold_events([])
+        status.update(plain_text(notices.WAITING.format(session_name=choice.label)))
         # Bound: the loop ends with the stream of the source, which stops after its own bounds, or at a cancel.
         async with contextlib.aclosing(source.ticks()) as ticks:
             async for tick in ticks:
