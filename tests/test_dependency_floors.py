@@ -29,6 +29,8 @@ def test_the_locked_release_is_not_older_than_the_first_fixed_release(name: str)
 
 
 def test_each_floor_of_a_dependency_is_the_release_that_the_tests_use() -> None:
+    # A lock update of one of these packages also changes pyproject.toml, scripts/check_wheel.py
+    # and tests/test_check_wheel.py, so one commit holds the four files.
     dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
     floors = {name: release(floor) for name, floor in (line.split(">=") for line in dependencies)}
 
