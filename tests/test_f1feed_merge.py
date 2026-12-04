@@ -177,6 +177,27 @@ def test_dict_keys_over_the_cap_are_dropped_and_counted():
     assert after.dropped == 1
 
 
+def test_deleted_runs_before_new_keys_at_the_dict_cap():
+    full = {str(number): number for number in range(MAX_DICT_KEYS)}
+    state = state_of(TimingData={"Lines": full})
+
+    after = apply_change(state, "TimingData", {"Lines": {"_deleted": ["5"], "new": 1}})
+
+    lines = after.topics["TimingData"]["Lines"]
+    assert len(lines) == MAX_DICT_KEYS
+    assert lines["new"] == 1
+    assert "5" not in lines
+    assert after.dropped == 0
+
+
+def test_a_key_that_a_change_deletes_and_sets_ends_with_the_new_value():
+    state = state_of(PitLaneTimeCollection={"PitTimes": {"6": {"a": 6, "old": 1}}})
+
+    after = apply_change(state, "PitLaneTimeCollection", {"PitTimes": {"_deleted": ["6"], "6": {"a": 7}}})
+
+    assert after.topics["PitLaneTimeCollection"]["PitTimes"] == {"6": {"a": 7}}
+
+
 def nest(levels: int, leaf):
     value = leaf
     for _ in range(levels - 1):

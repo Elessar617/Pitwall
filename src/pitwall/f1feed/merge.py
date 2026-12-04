@@ -83,11 +83,15 @@ def _deleted_keys(change: Mapping[str, Any]) -> list[str]:
 
 
 def _merge_dict(old: Mapping[str, Any], change: Mapping[str, Any], level: int, scratch: _Scratch) -> dict[str, Any]:
-    """Return a copy of the dict with the change merged in, then with each `_deleted` key removed.
+    """Return a copy of the dict with each `_deleted` key removed first, and then the change merged in.
 
-    Bound: the loop runs once for each key of the change. A new key over MAX_DICT_KEYS keys is dropped.
+    The deletes run first, so a change that frees a key at the cap can add a new key.
+    Bound: each loop runs once for each key of the change. A new key over MAX_DICT_KEYS keys is dropped.
     """
     merged = dict(old)
+    if _DELETED in change:
+        for key in _deleted_keys(change):
+            merged.pop(key, None)
     for key, value in change.items():
         if key == _DELETED:
             continue
@@ -95,9 +99,6 @@ def _merge_dict(old: Mapping[str, Any], change: Mapping[str, Any], level: int, s
             scratch.dropped += 1
             continue
         merged[key] = _merge(merged.get(key), value, level + 1, scratch)
-    if _DELETED in change:
-        for key in _deleted_keys(change):
-            merged.pop(key, None)
     return merged
 
 
