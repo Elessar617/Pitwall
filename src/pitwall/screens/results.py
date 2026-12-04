@@ -1,7 +1,6 @@
 import datetime
 import sqlite3
 
-import rich.text
 from textual import work
 from textual.app import ComposeResult
 from textual.widgets import DataTable, Static
@@ -10,7 +9,7 @@ from pitwall.cache.store import Source
 from pitwall.errors import JolpicaError
 from pitwall.models import Race, RaceResult
 from pitwall.screens.base import PitwallScreen, StoreNotInitializedError
-from pitwall.screens.cells import EM_DASH, format_points, safe_row
+from pitwall.screens.cells import EM_DASH, format_points, plain_text, safe_row
 from pitwall.workers.season import SeasonSnapshot
 
 
@@ -151,7 +150,7 @@ class ResultsScreen(PitwallScreen):
         race_name = next((race.race_name for race in self._races if race.round == round_val), f"Round {round_val}")
 
         detail_title = self.query_one("#results-detail-title", Static)
-        detail_title.update(rich.text.Text(f"Round {round_val} {EM_DASH} {race_name}"))
+        detail_title.update(plain_text(f"Round {round_val} {EM_DASH} {race_name}"))
         detail_title.display = True
 
         detail_status = self.query_one("#results-detail-status", Static)

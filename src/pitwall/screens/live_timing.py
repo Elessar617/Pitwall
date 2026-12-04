@@ -31,6 +31,7 @@ from pitwall.openf1.errors import OpenF1AccessDeniedError, OpenF1LoginError
 from pitwall.openf1.live import session_window
 from pitwall.screens import live_status
 from pitwall.screens.base import PitwallScreen
+from pitwall.screens.cells import plain_text
 from pitwall.screens.live_views import (
     VIEWS,
     build_view_rows,
@@ -269,8 +270,8 @@ class LiveTimingScreen(PitwallScreen):
         # via Text so no field is interpreted as Rich markup.
         view = VIEWS[self.view_index]
         if not self._is_data_bearing(base_status) or view.key == "all":
-            return rich.text.Text(base_status)
-        return rich.text.Text(f"{base_status} · view: {view.label}")
+            return plain_text(base_status)
+        return plain_text(f"{base_status} · view: {view.label}")
 
     def _refresh_display(self) -> None:
         """Shared render logic for LiveTimingScreen using instance context."""
@@ -324,9 +325,7 @@ class LiveTimingScreen(PitwallScreen):
                 title = "Track"
                 # Invariant: the time comes from the data-bearing status, so status and map never drift apart.
                 # Text keeps a label from the network from being read as markup.
-                subtitle = rich.text.Text(
-                    live_status.map_caption(getattr(self, "_status_base", ""), self._circuit_label)
-                )
+                subtitle = plain_text(live_status.map_caption(getattr(self, "_status_base", ""), self._circuit_label))
             map_widget.border_title = title
             map_widget.border_subtitle = subtitle
 
@@ -427,11 +426,11 @@ class LiveTimingScreen(PitwallScreen):
         map_widget.display = False
         if window == "upcoming":
             start_str = session.date_start.strftime("%H:%M")
-            status.update(rich.text.Text(f"Live: {session.session_name} has not started — begins {start_str} UTC."))
+            status.update(plain_text(f"Live: {session.session_name} has not started — begins {start_str} UTC."))
         else:
             end_str = session.date_end.strftime("%H:%M")
             status.update(
-                rich.text.Text(f"Live unavailable — latest session ({session.session_name}) ended {end_str} UTC.")
+                plain_text(f"Live unavailable — latest session ({session.session_name}) ended {end_str} UTC.")
             )
 
     async def _run_live_loop(
@@ -444,7 +443,7 @@ class LiveTimingScreen(PitwallScreen):
             clock=self.app.clock,
         )
         self._init_table(table)
-        status.update(rich.text.Text(f"Live: {session.session_name} — waiting for data…"))
+        status.update(plain_text(f"Live: {session.session_name} — waiting for data…"))
         state = fold_events([])
         self._has_map = False
         self._circuit_label = session.circuit_label

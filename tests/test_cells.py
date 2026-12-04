@@ -46,3 +46,10 @@ def test_without_control_removes_each_control_character_and_keeps_the_rest(code_
 @pytest.mark.parametrize("text", KEPT, ids=lambda text: ascii(text))
 def test_without_control_keeps_tab_line_feed_and_printable_text(text):
     assert cells.without_control(text) == text
+
+
+def test_plain_text_keeps_the_style():
+    text = cells.plain_text("Mon\x1b[31mza", style="bold red")
+
+    assert text.plain == "Mon[31mza"
+    assert text.style == "bold red"

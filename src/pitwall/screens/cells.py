@@ -1,5 +1,7 @@
 """Shared cell formatting primitives."""
 
+import rich.text
+
 EM_DASH = "—"
 
 # Invariant: this table lists each code point that a terminal can read as a command.
@@ -23,11 +25,17 @@ def without_control(text: str) -> str:
     return text.translate(_CONTROL_CODE_POINTS)
 
 
+def plain_text(value: str, style: str = "") -> rich.text.Text:
+    """Return a rich Text of the value without control characters, so it is never read as markup or as a command.
+
+    This is the only place in the screens that builds a rich Text from a text.
+    """
+    return rich.text.Text(without_control(value), style=style)
+
+
 def safe_row(row: tuple) -> tuple:
-    """Wrap string cells in rich Text so API data never parses as markup (SEC-1).
+    """Wrap string cells in plain_text so API data never parses as markup (SEC-1).
 
     Text stringifies to the plain value, so pinned str(cell) contracts survive.
     """
-    import rich.text
-
-    return tuple(rich.text.Text(cell) if isinstance(cell, str) else cell for cell in row)
+    return tuple(plain_text(cell) if isinstance(cell, str) else cell for cell in row)

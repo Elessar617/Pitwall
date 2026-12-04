@@ -4,6 +4,8 @@ from typing import Protocol
 
 import rich.text
 
+from pitwall.screens.cells import plain_text
+
 MAP_GRID_WIDTH = 56
 MAP_GRID_HEIGHT = 32
 MARKER_GLYPH = "●"
@@ -142,7 +144,7 @@ def render_map(
 ) -> rich.text.Text:
     """Render track map with active driver position markers, returning a styled rich.text.Text."""
     plain_overlay = overlay_markers(outline, markers, proj)
-    text = rich.text.Text(plain_overlay)
+    text = plain_text(plain_overlay)
     cells = marker_cells(markers, proj)
     for (row, col), driver_number in cells.items():
         style = styles.get(driver_number, "")

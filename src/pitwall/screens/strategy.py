@@ -4,7 +4,6 @@ import asyncio
 from collections import deque
 from pathlib import Path
 
-import rich.text
 from textual import work
 from textual.app import ComposeResult
 from textual.widgets import Static
@@ -16,6 +15,7 @@ from pitwall.game.wizard import PlanDraft, draft_plan, draft_press, new_draft, r
 from pitwall.openf1.errors import ReplayDataError
 from pitwall.openf1.replay import TICK_INTERVAL_S, ReplayEngine, ReplaySession, load_session, merge_events
 from pitwall.screens.base import PitwallScreen
+from pitwall.screens.cells import plain_text
 from pitwall.screens.live_timing import format_speed
 
 NO_REPLAY_TEXT = "Strategy game requires a replay — start pitwall with --replay <fixtures-dir>."
@@ -88,7 +88,7 @@ class StrategyScreen(PitwallScreen):
         self._draft = new_draft(drivers)
         self.query_one("#game-status", Static).update(COMMIT_TEXT)
         form = self.query_one("#game-form", Static)
-        form.update(rich.text.Text(render_draft(self._draft)))
+        form.update(plain_text(render_draft(self._draft)))
         form.display = True
 
     def _reset_game(self, session: ReplaySession) -> None:
@@ -116,7 +116,7 @@ class StrategyScreen(PitwallScreen):
         if plan is not None:
             self._commit(plan)
         else:
-            self.query_one("#game-form", Static).update(rich.text.Text(render_draft(self._draft)))
+            self.query_one("#game-form", Static).update(plain_text(render_draft(self._draft)))
 
     def _commit(self, plan: StrategyPlan) -> None:
         self._plan = plan
@@ -127,10 +127,10 @@ class StrategyScreen(PitwallScreen):
         self._acronym = dict(draft.drivers)[plan.driver_number]
         self.query_one("#game-form", Static).display = False
         plan_widget = self.query_one("#game-plan", Static)
-        plan_widget.update(rich.text.Text(render_plan(plan, self._acronym)))
+        plan_widget.update(plain_text(render_plan(plan, self._acronym)))
         plan_widget.display = True
         self.query_one("#game-status", Static).update(
-            rich.text.Text(f"Game {format_speed(self.app.config.replay_speed)} · {self._acronym} · starting…")
+            plain_text(f"Game {format_speed(self.app.config.replay_speed)} · {self._acronym} · starting…")
         )
         self._racing = True
         self._race_worker()
@@ -186,15 +186,15 @@ class StrategyScreen(PitwallScreen):
                         else "(no planned stop nearby)."
                     )
                     widget = self.query_one("#game-event", Static)
-                    widget.update(rich.text.Text(f"{self._acronym} pitted — lap {prompt.lap} {where}"))
+                    widget.update(plain_text(f"{self._acronym} pitted — lap {prompt.lap} {where}"))
                     widget.display = True
-            status.update(rich.text.Text(f"Game {speed} · {self._acronym} · {tick.playhead:%H:%M:%S} UTC"))
+            status.update(plain_text(f"Game {speed} · {self._acronym} · {tick.playhead:%H:%M:%S} UTC"))
         outcome = actual_outcome(session.stints, self._state, plan.driver_number)
         breakdown = score_plan(plan, outcome, decisions=tuple(self._decisions), prompts_total=len(self._state.prompted))
         score_widget = self.query_one("#game-score", Static)
-        score_widget.update(rich.text.Text(render_score(plan, outcome, breakdown)))
+        score_widget.update(plain_text(render_score(plan, outcome, breakdown)))
         score_widget.display = True
-        status.update(rich.text.Text(f"Game over · {self._acronym} · final score {breakdown.total}"))
+        status.update(plain_text(f"Game over · {self._acronym} · final score {breakdown.total}"))
         self._racing = False
 
     def on_screen_suspend(self) -> None:

@@ -3,9 +3,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import rich.text
-
 from pitwall.openf1.models import LocationPoint, SessionDriver, Stint
+from pitwall.screens.cells import plain_text
 
 
 @dataclass(frozen=True)
@@ -155,15 +154,15 @@ def build_view_rows(
         if not admitted:
             continue
 
-        drv_text = rich.text.Text(driver.name_acronym, style=styles.get(drv_num, ""))
+        drv_text = plain_text(driver.name_acronym, style=styles.get(drv_num, ""))
         # SEC-1: every string cell wraps in Text so no API field parses as markup.
         cells = (
-            rich.text.Text(pos_str),
+            plain_text(pos_str),
             drv_text,
-            rich.text.Text(int_str),
-            rich.text.Text(gap_str),
-            rich.text.Text(last_str),
-            rich.text.Text(tyre),
+            plain_text(int_str),
+            plain_text(gap_str),
+            plain_text(last_str),
+            plain_text(tyre),
         )
         rows.append((pos_val, drv_num, cells))
 
