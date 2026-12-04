@@ -51,6 +51,13 @@ def test_parse_record_removes_control_characters_from_keys_and_values():
     assert record == {"k[0m": ["va", {"inner": "xy"}], "n": 1, "t": True}
 
 
+def test_parse_record_removes_a_lone_surrogate_from_an_escape():
+    record = parse_record(r'{"a\ud800b": ["x\udfffy", "\u202ez"]}')
+
+    assert record == {"ab": ["xy", "z"]}
+    record["ab"][0].encode("utf-8")
+
+
 def test_parse_record_keeps_tab_and_line_feed():
     assert parse_record(json.dumps({"a\tb": "c\nd"})) == {"a\tb": "c\nd"}
 

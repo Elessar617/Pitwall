@@ -31,7 +31,7 @@ def test_em_dash_value_is_unicode_em_dash():
 
 # Each code point that a terminal may read as a command: C0 without tab and line feed, DEL, and C1.
 CONTROL_CODE_POINTS = [*range(0x00, 0x09), *range(0x0B, 0x20), *range(0x7F, 0xA0)]
-KEPT = ["\t", "\n", "plain text", "Pérez", "\U0001f3ce", "\ud800", "[bold]x[/bold]", " ", "\xa0", "\xa1"]
+KEPT = ["\t", "\n", "plain text", "Pérez", "\U0001f3ce", "[bold]x[/bold]", " ", "\xa0", "\xa1"]
 
 
 def test_there_are_63_control_code_points():
@@ -41,6 +41,11 @@ def test_there_are_63_control_code_points():
 @pytest.mark.parametrize("code_point", CONTROL_CODE_POINTS, ids=lambda cp: f"U+{cp:04X}")
 def test_without_control_removes_each_control_character_and_keeps_the_rest(code_point):
     assert cells.without_control(f"a{chr(code_point)}b") == "ab"
+
+
+def test_without_control_removes_a_lone_surrogate():
+    # The old table kept U+D800 (it was in KEPT). It breaks a UTF-8 write, so the table now removes it.
+    assert cells.without_control("a\ud800b") == "ab"
 
 
 @pytest.mark.parametrize("text", KEPT, ids=lambda text: ascii(text))
