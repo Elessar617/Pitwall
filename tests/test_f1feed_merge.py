@@ -102,6 +102,33 @@ def test_list_index_that_is_not_a_number_raises_protocol_error(key):
         apply_change(messages("a"), "RaceControlMessages", {"Messages": {key: {"Message": "x"}}})
 
 
+def test_kf_in_a_list_change_is_ignored():
+    state = messages("a", "b")
+
+    only_marker = apply_change(state, "RaceControlMessages", {"Messages": {"_kf": True}})
+    with_marker = apply_change(state, "RaceControlMessages", {"Messages": {"_kf": True, "1": {"Flag": "RED"}, "2": 5}})
+
+    assert only_marker.topics == state.topics
+    assert only_marker.dropped == 0
+    assert with_marker.topics["RaceControlMessages"]["Messages"] == [
+        {"Message": "a"},
+        {"Message": "b", "Flag": "RED"},
+        5,
+    ]
+    assert with_marker.dropped == 0
+
+
+def test_kf_in_a_dict_change_stays_a_plain_key():
+    after = apply_change(state_of(LapCount={"CurrentLap": 1}), "LapCount", {"_kf": True})
+
+    assert after.topics["LapCount"] == {"CurrentLap": 1, "_kf": True}
+
+
+def test_deleted_in_a_list_change_still_raises_protocol_error():
+    with pytest.raises(FeedProtocolError):
+        apply_change(messages("a"), "RaceControlMessages", {"Messages": {"_kf": True, "_deleted": ["0"]}})
+
+
 def pit_state():
     return state_of(PitLaneTimeCollection={"PitTimes": {"1": {"a": 1}, "6": {"a": 6}, "14": {"a": 14}}})
 

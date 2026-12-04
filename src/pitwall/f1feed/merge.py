@@ -8,6 +8,8 @@ from pitwall.f1feed.errors import BAD_DELETED, BAD_INDEX, TOO_DEEP, FeedProtocol
 from pitwall.f1feed.limits import MAX_DEPTH, MAX_DICT_KEYS, MAX_LIST_ITEMS
 
 _DELETED = "_deleted"
+# `_kf` is a marker with no data. A change for a stored list ignores it.
+_KEY_FRAME = "_kf"
 # A decimal index with more digits than this is over MAX_LIST_ITEMS, so the code never builds a huge int.
 _MAX_INDEX_DIGITS = 9
 
@@ -58,12 +60,12 @@ def _list_index(key: str) -> int:
 
 
 def _merge_list(old: list[Any], change: Mapping[str, Any], level: int, scratch: _Scratch) -> list[Any]:
-    """Return a copy of the list with the indexed changes applied in number order.
+    """Return a copy of the list with the indexed changes applied in number order. A `_kf` key is ignored.
 
     Bound: the loop runs once for each key of the change. The list never passes MAX_LIST_ITEMS items.
     """
     merged = list(old)
-    for index, key in sorted((_list_index(key), key) for key in change):
+    for index, key in sorted((_list_index(key), key) for key in change if key != _KEY_FRAME):
         if index >= MAX_LIST_ITEMS:
             scratch.dropped += 1
             continue
