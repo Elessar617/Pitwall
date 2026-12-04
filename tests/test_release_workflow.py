@@ -1,5 +1,6 @@
 """The release workflow is a text contract: trigger, permissions, order of the steps and pinned actions."""
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -279,3 +280,15 @@ def test_each_job_runs_on_a_hosted_runner():
     runners = [re.findall(r"^    runs-on: (.+)$", text, re.MULTILINE) for text in JOBS.values()]
 
     assert runners == [["ubuntu-latest"]] * 3
+
+
+# The SHA-256 of the bytes of release.yml after a person reviewed the text. Each change of the file needs a new review.
+REVIEWED_SHA256 = "a367a977542144bed7454e995d5e754039b575fa0ab166254a5ea2516f8bed6b"
+
+
+def test_the_text_of_the_workflow_is_the_reviewed_text():
+    found = hashlib.sha256((FOLDER / "release.yml").read_bytes()).hexdigest()
+
+    assert found == REVIEWED_SHA256, (
+        f"release.yml changed. Get a review of the change, then set REVIEWED_SHA256 to {found}."
+    )
