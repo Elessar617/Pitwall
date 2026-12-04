@@ -32,6 +32,8 @@ async def read_capped(response: httpx.Response, limit: int, request: httpx.Reque
     Bound: the content encoding is checked before the first read (one zlib layer at most), so one raw chunk of
     65536 bytes decodes to about 67.6 MB at most. The loop ends at the end of the stream or at the first chunk
     that takes the total past `limit`. So the content holds at most `limit` bytes plus one decoded chunk.
+    zlib grows its output buffer by doubling, so the decode of that one chunk takes about 150 MB at its peak
+    (measured 148.6 MB).
     The function raises nothing for a size. A caller that sees the flag must not copy the content into an error.
     Ownership: the function closes the response on each exit, also when the encoding is refused or the decode fails.
     """

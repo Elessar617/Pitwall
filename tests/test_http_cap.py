@@ -2,6 +2,7 @@
 
 import gzip
 import zlib
+from collections.abc import AsyncIterator
 
 import httpx
 import httpx._decoders
@@ -104,6 +105,32 @@ async def test_read_capped_closes_the_stream_when_it_stops_early():
     await read_capped(response, 25, REQUEST)
 
     assert stream.closed >= 1
+
+
+class FlaggedResponse(httpx.Response):
+    """A response whose decoded stream is an async generator. The flag shows that the generator itself was closed."""
+
+    decoded_stream_closed = False
+
+    def aiter_bytes(self, chunk_size: int | None = None) -> AsyncIterator[bytes]:
+        async def decoded() -> AsyncIterator[bytes]:
+            try:
+                for _ in range(100):
+                    yield b"x" * 10
+            finally:
+                self.decoded_stream_closed = True
+
+        return decoded()
+
+
+async def test_an_early_stop_closes_the_decoded_stream():
+    response = FlaggedResponse(200, stream=CountingStream([]))
+
+    _, over = await read_capped(response, 25, REQUEST)
+
+    # No garbage collection runs before this check, so only an explicit close can set the flag.
+    assert over is True
+    assert response.decoded_stream_closed is True
 
 
 TWO_GZIP = gzip.compress(gzip.compress(b"[]"))
