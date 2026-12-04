@@ -27,6 +27,11 @@ def test_readme_has_no_relative_link_or_image():
     assert relative_targets(README.read_text(encoding="utf-8")) == []
 
 
+def test_readme_makes_no_claim_about_the_release_state():
+    # PyPI shows the README of a release for all time, so a sentence such as "Not yet on PyPI" turns false there.
+    assert "on PyPI" not in " ".join(README.read_text(encoding="utf-8").split())
+
+
 @pytest.mark.parametrize(
     ("sample", "target"),
     [

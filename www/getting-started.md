@@ -1,7 +1,7 @@
 # Getting started
 
-Pitwall is a Python app built on [Textual](https://textual.textualize.io/). It
-is not on PyPI yet — run it straight from GitHub.
+Pitwall is a Python app built on [Textual](https://textual.textualize.io/). Run
+the newest code straight from GitHub.
 
 ## Run it
 
@@ -47,11 +47,19 @@ $ pitwall --demo
 Add `--replay-speed 10` to slow the demo relative to the default ×60 playback.
 To play another recording, use `pitwall --replay DIR`.
 
-**Live mode.** Follow an in-progress session from the OpenF1 live API:
+**Live mode.** Follow an in-progress session from the OpenF1 live API. Live data
+needs an OpenF1 subscription. Set the two login variables before you start
+Pitwall:
 
 ```console
+$ export OPENF1_USERNAME=<your OpenF1 username>
+$ export OPENF1_PASSWORD=<your OpenF1 password>
 $ pitwall --live
 ```
+
+Set both or neither. Without a login, OpenF1 refuses Pitwall during a session,
+and the screen shows `Live unavailable — OpenF1 refused access (HTTP 401).` with
+the names of the two variables.
 
 Outside a session you'll get an honest status line instead of a spinner — for
 example `Live unavailable — latest session (Race) ended 15:00 UTC.`

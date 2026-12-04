@@ -7,7 +7,7 @@ import pytest
 from pitwall.cli import parse_args
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCUMENTS = ["README.md", "www/getting-started.md", "www/features/live.md"]
+DOCUMENTS = ["README.md", "www/getting-started.md", "www/features/live.md", "www/dev-log.md"]
 HELP_EXAMPLES = [
     "  pitwall",
     "  pitwall --demo",

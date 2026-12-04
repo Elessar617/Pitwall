@@ -285,19 +285,22 @@ played back at a configurable speed (default ×60). Because it is deterministic
 and offline, the *entire* live experience is testable against committed
 fixtures — no network, no wall clock.
 
-The repo ships one such fixture: a short excerpt of the 2026 Canadian Grand Prix
-at Circuit Gilles Villeneuve. It is the fastest way to see the app do its thing:
+The package ships one such recording: a short excerpt of the 2026 Canadian Grand
+Prix at Circuit Gilles Villeneuve. It is the fastest way to see the app do its
+thing:
 
 ```console
-$ pitwall --replay tests/fixtures/openf1/1285_11291_excerpt --replay-speed 10
+$ pitwall --demo --replay-speed 10
 ```
 
 Genuinely-live mode (`--live`) discovers the latest session, polls each stream
-under one request per second with per-stream cursors and dedupe, and contains
+inside the OpenF1 rate limits with per-stream cursors and dedupe, and contains
 failures *per stream* — one bad poll yields an empty tick and bumps a failure
 counter rather than killing the screen. Because live behaviour cannot be
 exercised deterministically in CI, it ships with an operator-run validation
-checklist instead.
+checklist instead. Since v0.4.0 a probe can run that checklist with no person
+present, and live mode logs in to OpenF1, because OpenF1 refuses a client with
+no login during a session.
 
 `v0.2.0` was fixed-width at first (an 80×24 split). Responsive widths were
 deferred on purpose — a note for later, not a blocker for shipping.

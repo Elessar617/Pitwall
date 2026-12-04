@@ -30,8 +30,8 @@ recorded race.
   beside a circuit outline **drawn from the cars' own telemetry** via
   [OpenF1](https://openf1.org/), rendered in braille at terminal resolution —
   every car a marker in its team colour. Battle views (`v`) focus the lead
-  fight, the podium, or the points battle. Works live (`--live`) or against a
-  recorded replay that ships in this repo.
+  fight, the podium, or the points battle. Works live (`--live`, with an OpenF1
+  subscription) or against a recorded replay that ships in the package.
 - **Strategy mini-game** — commit a tyre + pit plan before lights out, answer
   pit-window prompts mid-race, get scored against what the driver actually did.
   The game plays on a recorded replay. Play during a live session is on the
@@ -39,7 +39,7 @@ recorded race.
 
 ## Run it
 
-Not yet on PyPI — run straight from GitHub with [uv](https://docs.astral.sh/uv/):
+Run the newest code straight from GitHub with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uvx --from git+https://github.com/Elessar617/Pitwall pitwall

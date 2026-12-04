@@ -30,8 +30,8 @@ $ uvx --from git+https://github.com/Elessar617/Pitwall pitwall
 - **Live timing & track map** — a timing tower and a track outline drawn from
   [OpenF1](https://openf1.org/) car telemetry, in braille characters at terminal
   resolution — every car a marker in its team colour, with battle views that
-  focus the lead fight, the podium, or the points. Works live or against a
-  recorded replay that ships in the repo.
+  focus the lead fight, the podium, or the points. Works live, with an OpenF1
+  subscription, or against a recorded replay that ships in the package.
 - **Strategy mini-game** — commit a tyre + pit plan before lights out, answer
   pit-window prompts as the race unfolds, and get scored against what the
   driver actually did. The game plays on a recorded replay.
@@ -41,7 +41,7 @@ $ uvx --from git+https://github.com/Elessar617/Pitwall pitwall
 - **It is honest about data.** Everything renders from real public telemetry and
   timing APIs. When data lags (OpenF1 location data can trail a session), the
   app says so instead of pretending.
-- **It is tested like it matters.** More than 380 offline-deterministic tests
+- **It is tested like it matters.** More than 2,000 offline-deterministic tests
   cover the app. Every feature shipped through an adversarial review gate.
 - **It is a terminal app.** Starts in about a second, runs over SSH, and the
   track map is drawn in braille glyphs.

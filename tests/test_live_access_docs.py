@@ -110,6 +110,32 @@ def test_readme_states_the_subscription_the_login_and_the_request_rate():
     assert "30 requests per minute and 3 requests per second" in README
 
 
+def _page(name: str) -> str:
+    """The text of a tracked page with each run of white space as one space, so a line break hides no sentence."""
+    return " ".join((ROOT / name).read_text(encoding="utf-8").split())
+
+
+@pytest.mark.parametrize("name", ["www/getting-started.md", "www/features/live.md"])
+def test_each_site_page_about_live_mode_states_the_subscription_and_the_login(name):
+    text = _page(name)
+
+    assert "Live data needs an OpenF1 subscription" in text
+    assert "OPENF1_USERNAME" in text
+    assert "OPENF1_PASSWORD" in text
+
+
+@pytest.mark.parametrize("name", ["www/features/live.md", "www/reference/credits.md"])
+def test_each_site_page_about_the_request_rate_states_the_interval(name):
+    assert "once every 15 seconds" in _page(name)
+
+
+def test_no_public_page_states_the_old_request_rate():
+    pages = ["README.md", *sorted(str(path.relative_to(ROOT)) for path in (ROOT / "www").rglob("*.md"))]
+
+    assert len(pages) >= 8
+    assert [name for name in pages if "one request per second" in _page(name)] == []
+
+
 def _utf8_sentences(text: str) -> list[str]:
     """Each sentence of the text that names UTF-8."""
     return [s for s in re.split(r"(?<=\.)\s+", text) if "UTF-8" in s]

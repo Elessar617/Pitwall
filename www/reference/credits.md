@@ -8,8 +8,9 @@
 - **[OpenF1](https://openf1.org/)** — live and historical telemetry: laps,
   intervals, positions, stints, pit stops, race control, and car location.
 
-Pitwall caches season data locally (SQLite) and polls live data at under one
-request per second.
+Pitwall caches season data locally (SQLite) and polls live data once every 15
+seconds, below the OpenF1 limits of 30 requests per minute and 3 requests per
+second.
 
 ## Built with
 
