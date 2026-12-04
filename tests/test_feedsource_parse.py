@@ -1,0 +1,124 @@
+"""Read feed values: lists, gaps, lap times and positions (SPEC 23, criteria 1 to 3)."""
+
+import math
+
+import pytest
+
+from pitwall.feedsource.mapping import MAX_LIST_ITEMS, as_items, parse_gap, parse_lap_time, parse_position
+
+
+def test_as_items_returns_a_list_as_is_with_none_items():
+    assert as_items([{"a": 1}, None, 3]) == [{"a": 1}, None, 3]
+
+
+def test_as_items_reads_a_dict_with_digit_keys_in_index_order():
+    value = {"2": "c", "0": "a", "4": "e"}
+
+    assert as_items(value) == ["a", None, "c", None, "e"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [{"٣": "x"}, {"_kf": True}, {"-1": "x"}, {"1.5": "x"}, {" 1": "x"}, {}, None, "text", 7, True, 1.5],
+)
+def test_as_items_ignores_non_ascii_digit_keys_and_other_values(value):
+    assert as_items(value) == []
+
+
+def test_as_items_ignores_a_bad_key_next_to_good_keys():
+    assert as_items({"٣": "x", "0": "a", "_kf": True}) == ["a"]
+
+
+def test_as_items_stops_at_the_item_cap():
+    assert MAX_LIST_ITEMS == 2_000
+    assert len(as_items(list(range(2_500)))) == MAX_LIST_ITEMS
+    assert len(as_items({"1999": "x"})) == MAX_LIST_ITEMS
+    assert as_items({"2000": "x"}) == []
+    assert as_items({"9" * 400: "x"}) == []
+
+
+def test_as_items_does_not_change_its_input():
+    source = [1, None]
+    result = as_items(source)
+    result.append(2)
+
+    assert source == [1, None]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("+0.141", 0.141), ("+12.3", 12.3), ("1", 1.0), ("+0.000", 0.0), ("-0.5", -0.5), (" +1.5 ", 1.5)],
+)
+def test_parse_gap_reads_a_plus_number_as_a_float(text, expected):
+    assert parse_gap(text) == expected
+    assert isinstance(parse_gap(text), float)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("1 LAP", "1 LAP"), ("+1 LAP", "+1 LAP"), ("LAP", "LAP"), ("a" * 16, "a" * 16), ("1\x00 L\x1bAP", "1 LAP")],
+)
+def test_parse_gap_keeps_a_short_text(text, expected):
+    assert parse_gap(text) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", None, 5, 1.5, True, [], {}, "nan", "inf", "-inf", "Infinity", "a" * 17, "9" * 400, "\x00\x01", "\ud800"],
+)
+def test_parse_gap_drops_empty_long_and_non_finite_values(value):
+    assert parse_gap(value) is None
+
+
+def test_parse_gap_never_returns_a_non_finite_float():
+    for text in ("1e999", "+1e5", "0x10", "1_0"):
+        result = parse_gap(text)
+        assert result is None or isinstance(result, str) or math.isfinite(result)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("1:29.510", 89.51), ("6:25.327", 385.327), ("59.900", 59.9), ("1:00.000", 60.0), ("0:59.999", 59.999)],
+)
+def test_parse_lap_time_reads_minutes_and_seconds(text, expected):
+    assert parse_lap_time(text) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        None,
+        89.5,
+        True,
+        "abc",
+        "1:2:3",
+        "1:29",
+        "1:29.5555",
+        ":29.5",
+        "-1:29.510",
+        "1:75.000",
+        "٣:29.510",
+        "24:00:01",
+        "1440:01.000",
+        "99999:00.000",
+    ],
+)
+def test_parse_lap_time_rejects_bad_shapes(value):
+    assert parse_lap_time(value) is None
+
+
+def test_parse_lap_time_rejects_a_value_over_one_day():
+    assert parse_lap_time("1440:00.000") == 86_400.0
+    assert parse_lap_time("1440:00.001") is None
+
+
+@pytest.mark.parametrize(("text", "expected"), [("1", 1), ("22", 22), ("99", 99), ("07", 7)])
+def test_parse_position_accepts_one_to_ninety_nine_only(text, expected):
+    assert parse_position(text) == expected
+    assert type(parse_position(text)) is int
+
+
+@pytest.mark.parametrize("value", ["0", "100", "٣", "", "1.0", "-1", " 1", True, False, None, 3, 3.0, [], "00"])
+def test_parse_position_rejects_everything_else(value):
+    assert parse_position(value) is None
