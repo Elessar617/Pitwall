@@ -190,10 +190,10 @@ def check_metadata_text(text: str, version: str) -> list[str]:
 
 def check_version_output(text: str, version: str) -> list[str]:
     """Return a finding when the output of `--version` is not the one line `pitwall <version>`."""
-    expected = [f"pitwall {version}"]
-    if text.splitlines() == expected:
+    expected = f"pitwall {version}"
+    if text == f"{expected}\n":
         return []
-    return [f"expected {expected[0]!r} as the only line, got {text[:MAX_REASON_CHARS]!r}"]
+    return [f"expected {expected!r} as the only line, got {text[:MAX_REASON_CHARS]!r}"]
 
 
 def parse_probe_line(text: str) -> tuple[Probe | None, list[str]]:

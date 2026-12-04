@@ -249,8 +249,16 @@ def test_version_check_accepts_the_expected_line():
 
 @pytest.mark.parametrize(
     "text",
-    ["pitwall 0.3.0\n", "", "pitwall 0.4.0\nsecond line\n", "pitwall-f1 0.4.0\n"],
-    ids=["pitwall 0.3.0", "empty", "pitwall 0.4.0 plus a second line", "pitwall-f1 0.4.0"],
+    [
+        pytest.param("pitwall 0.3.0\n", id="pitwall 0.3.0"),
+        pytest.param("", id="empty"),
+        pytest.param("pitwall 0.4.0\nsecond line\n", id="pitwall 0.4.0 plus a second line"),
+        pytest.param("pitwall-f1 0.4.0\n", id="pitwall-f1 0.4.0"),
+        pytest.param("pitwall 0.4.0\x85", id="pitwall 0.4.0 plus a next line mark"),
+        pytest.param("pitwall 0.4.0\x0c", id="pitwall 0.4.0 plus a form feed"),
+        pytest.param("pitwall 0.4.0\x1c", id="pitwall 0.4.0 plus a file separator"),
+        pytest.param("pitwall 0.4.0", id="pitwall 0.4.0 with no line feed"),
+    ],
 )
 def test_version_check_flags_a_wrong_or_empty_output(text):
     assert len(check_version_output(text, VERSION)) == 1
