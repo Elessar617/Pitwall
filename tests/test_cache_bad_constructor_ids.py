@@ -20,7 +20,10 @@ DRIVER = Driver("max", 1, "VER", "https://example.test/max", "Max", "Verstappen"
 STANDING = DriverStanding(position=1, position_text="1", points=25.0, wins=1, driver=DRIVER, constructors=[TEAM])
 # A valid list nested far past the depth that the JSON decoder accepts.
 DEEP_LIST = "[" * 20000 + "]" * 20000
-BAD_COLUMNS = ["not json", "", "5", "null", "{}", '"red_bull"', "[1]", "[[1]]", DEEP_LIST]
+# The column text is the six ASCII characters of the JSON escape. It decodes to a lone surrogate that UTF-8 cannot encode.
+LONE_SURROGATE = '["\\ud800"]'
+BAD_COLUMNS = ["not json", "", "5", "null", "{}", '"red_bull"', "[1]", "[[1]]", DEEP_LIST, LONE_SURROGATE]
+SPECIAL_IDS = {DEEP_LIST: "deep", LONE_SURROGATE: "lone_surrogate"}
 
 
 def seed_fresh_season(conn: sqlite3.Connection) -> None:
@@ -41,7 +44,7 @@ def set_constructor_ids(conn: sqlite3.Connection, raw: str) -> None:
     damage(conn, "UPDATE driver_standings SET constructor_ids = ?", (raw,))
 
 
-@pytest.mark.parametrize("raw", BAD_COLUMNS, ids=["deep" if raw == DEEP_LIST else repr(raw) for raw in BAD_COLUMNS])
+@pytest.mark.parametrize("raw", BAD_COLUMNS, ids=[SPECIAL_IDS.get(raw, repr(raw)) for raw in BAD_COLUMNS])
 def test_select_driver_standings_raises_data_error_for_a_bad_column(db_conn, raw):
     upsert_driver_standings(db_conn, SEASON, [STANDING])
     set_constructor_ids(db_conn, raw)

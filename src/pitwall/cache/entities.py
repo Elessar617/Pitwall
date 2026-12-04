@@ -421,6 +421,10 @@ def _constructor_ids(raw: str) -> list[str]:
     """
     try:
         decoded = json.loads(raw)
+        # SQLite stores text as UTF-8, so an item with a lone surrogate would fail later with a raw error.
+        for item in decoded if isinstance(decoded, list) else ():
+            if isinstance(item, str):
+                item.encode("utf-8")
     except (ValueError, TypeError, RecursionError):
         decoded = None
     if isinstance(decoded, list) and all(isinstance(item, str) for item in decoded):
