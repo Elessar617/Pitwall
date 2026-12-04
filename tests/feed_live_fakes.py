@@ -1,13 +1,21 @@
 """Shared fakes for the feed-source and live-feed screen tests. No test here opens a socket or reads data/."""
 
+import asyncio
+import contextlib
 import json
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from pitwall.f1feed import DEFAULT_TOPICS, FeedState
+import httpx
+from f1feed_fakes import GUARD_S, Conn, FakeClock, FakeFeed, ManualSleep, sse
+
+from pitwall.f1feed import DEFAULT_TOPICS, FeedError, FeedPolicy, FeedState
 from pitwall.f1feed.merge import start_state
+from pitwall.feedsource.source import FeedOptions, FeedSource
 from pitwall.models import Circuit, Race
+from pitwall.openf1.replay import ReplayTick
 
 FIXTURE = Path(__file__).parent / "fixtures" / "f1feed" / "practice-2-trimmed.txt"
 
@@ -92,3 +100,123 @@ def make_race(
         sprint=times["sprint"],
         sprint_qualifying=times["sprint_qualifying"],
     )
+
+
+def fixture_script(*tail: Any) -> list[Any]:
+    """Return the fixture as a fake-server script: one data line for each record, then the tail items."""
+    return [sse(record) for record in fixture_records()] + list(tail)
+
+
+class FakeNow:
+    """The injected wall clock of a source or a screen. It moves only when the test moves it."""
+
+    def __init__(self, start: datetime) -> None:
+        self.value = start
+
+    def __call__(self) -> datetime:
+        return self.value
+
+    def advance(self, seconds: float) -> None:
+        self.value += timedelta(seconds=seconds)
+
+
+class RecordingTransport(httpx.AsyncBaseTransport):
+    """A transport that wraps another one and counts its close."""
+
+    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
+        self.inner = inner
+        self.closed = 0
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self.inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        self.closed += 1
+        await self.inner.aclose()
+
+
+NOW0 = datetime(2026, 12, 4, 13, 50, tzinfo=UTC)
+
+
+@dataclass
+class Rig:
+    """A FeedSource on a fake server, with the manual sleep, the fake clocks and a recording transport."""
+
+    fake: FakeFeed
+    source: FeedSource
+    sleep: ManualSleep
+    clock: FakeClock
+    now: FakeNow
+    transport: RecordingTransport
+
+
+def make_rig(*connections: Conn, **policy: Any) -> Rig:
+    """Build a source. `policy` goes to FeedPolicy. No request leaves the process."""
+    fake = FakeFeed(*connections)
+    transport = RecordingTransport(fake.transport())
+    sleep, clock, now = ManualSleep(), FakeClock(), FakeNow(NOW0)
+    options = FeedOptions(
+        transport=transport,
+        sleep=sleep,
+        monotonic=clock,
+        policy=FeedPolicy(**policy),
+    )
+    return Rig(fake, FeedSource(options, now=now), sleep, clock, now, transport)
+
+
+async def take(source: FeedSource, count: int) -> list[ReplayTick]:
+    """Read `count` ticks, then close the iterator. The guard fails a hung test and decides nothing."""
+    got: list[ReplayTick] = []
+    async with asyncio.timeout(GUARD_S), contextlib.aclosing(source.ticks()) as ticks:
+        async for tick in ticks:
+            got.append(tick)
+            if len(got) == count:
+                break
+    return got
+
+
+async def drain(source: FeedSource) -> tuple[list[ReplayTick], FeedError | None]:
+    """Read ticks until the iterator ends. Return them with the feed error that escaped, or None."""
+    got: list[ReplayTick] = []
+    try:
+        async with asyncio.timeout(GUARD_S), contextlib.aclosing(source.ticks()) as ticks:
+            async for tick in ticks:
+                got.append(tick)
+    except FeedError as error:
+        return got, error
+    return got, None
+
+
+class TickPump:
+    """Run `source.ticks()` in a task, so that the source goes on while the test waits on a sleep or a gate."""
+
+    def __init__(self, source: FeedSource) -> None:
+        self.queue: asyncio.Queue[ReplayTick] = asyncio.Queue()
+        self._ended = asyncio.Event()
+        self.task = asyncio.create_task(self._run(source))
+
+    async def _run(self, source: FeedSource) -> None:
+        try:
+            async with contextlib.aclosing(source.ticks()) as ticks:
+                async for tick in ticks:
+                    self.queue.put_nowait(tick)
+        finally:
+            self._ended.set()
+
+    async def next(self) -> ReplayTick:
+        """Return the next tick. The guard fails a hung test and decides nothing."""
+        async with asyncio.timeout(GUARD_S):
+            return await self.queue.get()
+
+    async def finished(self) -> None:
+        """Wait until `ticks()` ends, and raise the exception that ended it."""
+        async with asyncio.timeout(GUARD_S):
+            await self._ended.wait()
+        self.task.result()
+
+    async def stop(self) -> None:
+        """Cancel the task and wait for it. A task that ended with an error raises that error here."""
+        self.task.cancel()
+        await asyncio.wait({self.task})
+        if not self.task.cancelled():
+            self.task.result()
