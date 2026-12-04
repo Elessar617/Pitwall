@@ -30,7 +30,7 @@ def _read_version(path: Path) -> str | None:
     """Return the project version, or None when the file is missing, is not TOML, or holds no version."""
     try:
         version = tomllib.loads(path.read_text(encoding="utf-8"))["project"]["version"]
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError):
         return None
     return version if isinstance(version, str) else None
 

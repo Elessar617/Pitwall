@@ -58,7 +58,18 @@ def test_no_argument_exits_2(capsys):
     assert "usage" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("body", [None, "[tool]\nx = 1\n", "[project]\nname = 'x'\n", "not toml ["])
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        "[tool]\nx = 1\n",
+        "[project]\nname = 'x'\n",
+        "not toml [",
+        'project = "x"\n',
+        "project = [1]\n",
+        "[project]\nversion = 4\n",
+    ],
+)
 def test_a_missing_version_exits_3(tmp_path, capsys, body):
     path = tmp_path / "pyproject.toml" if body is None else _project_file(tmp_path, body)
 
