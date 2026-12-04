@@ -1,35 +1,27 @@
 """Parse one feed record into a plain dict with a depth limit and no control characters."""
 
 import json
-import re
 from typing import Any
 
 from pitwall.f1feed.errors import BAD_JSON, NOT_AN_OBJECT, TOO_DEEP, FeedProtocolError
 from pitwall.f1feed.limits import MAX_DEPTH
 from pitwall.textsafe import without_control
 
-# A JSON string (with its escapes) or one bracket. The text of a string never counts as a bracket.
-_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[\[\]{}]', re.DOTALL)
-_OPENERS = frozenset("[{")
 
+def _check_depth(value: Any) -> None:
+    """Raise FeedProtocolError when a container of the value nests deeper than MAX_DEPTH levels.
 
-def _check_depth(text: str) -> None:
-    """Raise FeedProtocolError when the brackets of the text nest deeper than MAX_DEPTH.
-
-    Bound: the loop ends with the matches of the finite text, or at the first level over the limit.
-    The json module never sees a text that fails here, so its recursion stays under MAX_DEPTH levels.
+    Bound: an explicit stack replaces recursion. Each container is pushed once, so the work is linear in
+    the size of the value, and the stack holds at most the containers that the value has.
     """
-    depth = 0
-    for match in _TOKEN.finditer(text):
-        token = match.group()
-        if token[0] == '"':
+    stack = [(value, 1)]
+    while stack:
+        item, level = stack.pop()
+        if not isinstance(item, dict | list):
             continue
-        if token in _OPENERS:
-            depth += 1
-            if depth > MAX_DEPTH:
-                raise FeedProtocolError(TOO_DEEP)
-        else:
-            depth -= 1
+        if level > MAX_DEPTH:
+            raise FeedProtocolError(TOO_DEEP)
+        stack.extend((child, level + 1) for child in (item.values() if isinstance(item, dict) else item))
 
 
 def _clean(value: Any) -> Any:
@@ -47,12 +39,17 @@ def _clean(value: Any) -> Any:
 
 
 def parse_record(text: str) -> dict[str, Any]:
-    """Parse one record. Raise FeedProtocolError for invalid JSON, a value that is no object, or deep nesting."""
-    _check_depth(text)
+    """Parse one record. Raise FeedProtocolError for invalid JSON, a value that is no object, or deep nesting.
+
+    The json module runs first, because its scan is linear. A text that nests deeper than the interpreter
+    allows raises RecursionError, and the function maps that error to FeedProtocolError. A parsed value
+    that is deeper than MAX_DEPTH is refused before _clean runs.
+    """
     try:
         value = json.loads(text)
     except (ValueError, RecursionError):
         raise FeedProtocolError(BAD_JSON) from None
     if not isinstance(value, dict):
         raise FeedProtocolError(NOT_AN_OBJECT)
+    _check_depth(value)
     return _clean(value)

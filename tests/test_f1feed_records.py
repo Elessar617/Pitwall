@@ -1,6 +1,7 @@
 """Parse one feed record: a depth limit, control-character removal and fixed error texts."""
 
 import json
+import time
 
 import pytest
 
@@ -89,3 +90,13 @@ def test_feed_error_types_share_one_base_and_carry_their_numbers():
     assert "restricted" in str(FeedRefusedError(401))
     assert "restricted" in str(FeedRefusedError(403))
     assert "restricted" not in str(FeedRefusedError(404))
+
+
+def test_parse_record_checks_depth_in_linear_time_on_an_unclosed_string():
+    hostile = '"' + '\\"' * 32_000
+
+    started = time.perf_counter()
+    with pytest.raises(FeedProtocolError):
+        parse_record(hostile)
+
+    assert time.perf_counter() - started < 1.0
