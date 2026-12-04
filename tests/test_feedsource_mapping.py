@@ -78,6 +78,36 @@ def test_drivers_skip_bad_entries_and_count_them():
     assert result.skipped == 8
 
 
+def test_driver_keys_with_a_leading_zero_are_skipped():
+    def driver(tla):
+        return {"Tla": tla, "FullName": f"{tla} X", "TeamName": "T", "TeamColour": "112233"}
+
+    def stints(compound):
+        return {"Stints": [{"Compound": compound, "TotalLaps": 3, "StartLaps": 0}]}
+
+    def line(position):
+        return {"Position": position, "NumberOfLaps": 4, "NumberOfPitStops": 1}
+
+    state = state_of(
+        DriverList={"7": driver("AAA"), "007": driver("BBB")},
+        TimingAppData={"Lines": {"7": stints("SOFT"), "007": stints("HARD")}},
+        TimingData={"Lines": {"7": line("1"), "007": line("2")}},
+    )
+    event = FeedEvent(
+        "change", 1, "TimingData", {"Lines": {"007": {"Position": "5"}}}, datetime(2026, 12, 4, tzinfo=UTC), state
+    )
+
+    drivers, stints_, rows = drivers_from_state(state), stints_from_state(state), driver_rows(state)
+    _, events = change_events(book_from_state(state), event)
+
+    assert [(d.driver_number, d.name_acronym) for d in drivers.items] == [(7, "AAA")]
+    assert drivers.skipped == 1
+    assert _pins(stints_.items, 7) == [(1, "SOFT", 1, 3, 0)]
+    assert stints_.skipped == 1
+    assert {number: row.position for number, row in rows.items()} == {7: 1}
+    assert events == []
+
+
 def test_drivers_of_a_missing_or_wrong_topic_are_empty():
     assert drivers_from_state(state_of()).items == ()
     assert drivers_from_state(state_of(DriverList=[1, 2])).items == ()

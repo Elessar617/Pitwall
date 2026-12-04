@@ -143,11 +143,14 @@ class Mapped[T]:
 
 
 def _driver_number(key: Any) -> int | None:
-    """Return the driver number that a key names: 1 to 3 ASCII digits with a value of 1 to 999. Else None."""
+    """Return the driver number that a key names: 1 to 3 ASCII digits, no leading zero, value 1 to 999. Else None.
+
+    Invariant: the key text equals str(number), so two keys never name one driver ("7" and "007").
+    """
     if not isinstance(key, str) or not (key.isascii() and key.isdecimal()) or len(key) > _MAX_DRIVER_DIGITS:
         return None
     number = int(key)
-    return number if 1 <= number <= MAX_DRIVER_NUMBER else None
+    return number if 1 <= number <= MAX_DRIVER_NUMBER and key == str(number) else None
 
 
 def _text(value: Any, limit: int = MAX_TEXT_CHARS) -> str | None:
