@@ -22,7 +22,7 @@ from pitwall.config import (
     default_season,
 )
 from pitwall.demo import demo_dir
-from pitwall.openf1.auth import CredentialsError, OpenF1Credentials, credentials_from_env
+from pitwall.openf1.auth import OpenF1Credentials
 
 HELP_EPILOG = """examples:
   pitwall
@@ -71,7 +71,7 @@ def _add_mode_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--live",
         action="store_true",
-        help="Follow the current live session via OpenF1.",
+        help="Follow the current live session on the free F1 live-timing feed.",
     )
 
 
@@ -216,6 +216,7 @@ def build_app(args: argparse.Namespace, credentials: OpenF1Credentials | None = 
         replay_dir=args.replay,
         replay_speed=args.replay_speed,
         live=args.live,
+        live_source="feed" if args.live else "openf1",
     )
     return PitwallApp(config=config, openf1_credentials=credentials)
 
@@ -223,17 +224,11 @@ def build_app(args: argparse.Namespace, credentials: OpenF1Credentials | None = 
 def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None) -> int:
     """Run the command line interface.
 
-    The login comes from the environment only, and only with --live. This is the one
-    place in the package that reads the process environment.
+    `--live` needs no login: it reads the free feed, so the process environment is not read. The `environ`
+    argument stays so that callers keep working, and nothing here reads it. The legacy OpenF1 path still takes
+    a login through `build_app`, and iteration 25 removes it.
     """
     args = parse_args(argv)
-    credentials = None
-    if args.live:
-        try:
-            credentials = credentials_from_env(os.environ if environ is None else environ)
-        except CredentialsError as exc:
-            sys.stderr.write(f"pitwall: error: {exc}\n")
-            return 2
     db_path = _cache_path(args)
     try:
         _prepare_cache(db_path)
@@ -241,7 +236,7 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
         sys.stderr.write(f"pitwall: error: cannot open the cache database {_one_line(db_path)}: {_one_line(reason)}\n")
         return 2
-    app = build_app(args, credentials)
+    app = build_app(args, None)
     app.run()
     # Textual sets return_code to a nonzero value when an error stops the app.
     return app.return_code or 0

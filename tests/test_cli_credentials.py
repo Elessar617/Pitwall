@@ -3,9 +3,6 @@ import pytest
 from pitwall.cli import build_app, main, parse_args
 from pitwall.openf1.auth import OpenF1Credentials
 
-HALF_P = "OPENF1_PASSWORD is not set, but OPENF1_USERNAME is set. Set both or neither."
-HALF_U = "OPENF1_USERNAME is not set, but OPENF1_PASSWORD is set. Set both or neither."
-
 
 class SentinelApp:
     """Stands in for the app: run() returns at once, so no terminal opens."""
@@ -30,29 +27,34 @@ def built(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("environ", "message"),
+    "environ",
     [
-        ({"OPENF1_USERNAME": "u"}, HALF_P),
-        ({"OPENF1_PASSWORD": "pw-SECRET-1"}, HALF_U),
-        ({"OPENF1_USERNAME": "u", "OPENF1_PASSWORD": ""}, HALF_P),
+        {"OPENF1_USERNAME": "u"},
+        {"OPENF1_PASSWORD": "pw-SECRET-1"},
+        {"OPENF1_USERNAME": "u", "OPENF1_PASSWORD": ""},
     ],
 )
-def test_half_a_login_stops_the_app_with_exit_two_and_the_usage_error(built, capsys, environ, message):
+def test_half_a_login_does_not_stop_the_live_start(built, capsys, environ):
     code = main(["--live"], environ=environ)
 
     captured = capsys.readouterr()
-    assert code == 2
-    assert captured.err == f"pitwall: error: {message}\n"
+    assert code == 0
+    assert captured.err == ""
     assert captured.out == ""
-    assert built == []
+    ((args, credentials),) = built
+    assert credentials is None
+    assert args.live is True
 
 
-def test_a_full_login_reaches_build_app(built):
+def test_a_full_login_is_not_handed_to_build_app(built, capsys):
     code = main(["--live"], environ={"OPENF1_USERNAME": "u", "OPENF1_PASSWORD": "pw-SECRET-1"})
 
+    captured = capsys.readouterr()
     assert code == 0
-    ((_args, credentials),) = built
-    assert credentials == OpenF1Credentials(username="u", password="pw-SECRET-1")  # noqa: S106 - made-up test value
+    assert (captured.out, captured.err) == ("", "")
+    ((args, credentials),) = built
+    assert credentials is None
+    assert args.live is True
 
 
 def test_no_login_gives_none(built):
@@ -71,15 +73,17 @@ def test_without_live_the_environment_is_not_read(built, capsys):
     assert capsys.readouterr().err == ""
 
 
-def test_default_environment_is_the_process_environment(built, monkeypatch):
+def test_default_environment_is_not_read_for_live(built, monkeypatch, capsys):
     monkeypatch.setenv("OPENF1_USERNAME", "proc-user")
     monkeypatch.setenv("OPENF1_PASSWORD", "pw-SECRET-1")
 
-    main(["--live"])
+    code = main(["--live"])
 
+    captured = capsys.readouterr()
+    assert code == 0
+    assert (captured.out, captured.err) == ("", "")
     ((_args, credentials),) = built
-    assert credentials is not None
-    assert credentials.username == "proc-user"
+    assert credentials is None
 
 
 def test_build_app_hands_the_login_to_the_app():
