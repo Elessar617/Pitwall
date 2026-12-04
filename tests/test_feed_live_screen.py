@@ -1,0 +1,100 @@
+"""The feed screen: tower, map pane, race rule and text safety (SPEC 23, criteria 22 to 25)."""
+
+import asyncio
+
+import rich.text
+from f1feed_fakes import Conn, WaitFor, snapshot_record, sse
+from feed_live_fakes import cells, head_script, make_screen_rig, parts_of, race_state, show_tower
+
+from pitwall.feedsource import notices
+from pitwall.screens.feed_live import FeedLiveScreen
+
+
+async def test_live_key_shows_the_feed_screen_and_the_pinned_tower():
+    rig = make_screen_rig(Conn(script=head_script(WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 22)
+
+        assert isinstance(rig.app.screen, FeedLiveScreen)
+        assert table.display is True
+        assert [cells(table, row)[1] for row in range(3)] == ["NOR", "VER", "RUS"]
+        assert cells(table, 0)[0] == "1"
+
+
+async def test_tower_cells_for_gap_last_lap_and_tyre():
+    rig = make_screen_rig(Conn(script=head_script(WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 22)
+
+        assert cells(table, 0) == ["1", "NOR", "—", "—", "1:29.510", "S"]
+        assert cells(table, 1)[2:4] == ["+0.141", "+0.141"]
+        assert cells(table, 2)[3] == "+0.592"
+        ham = next(cells(table, row) for row in range(22) if cells(table, row)[1] == "HAM")
+        assert (ham[0], ham[5]) == ("8", "S")
+        status, _, _ = parts_of(rig)
+        assert str(status.content) == "Live · data to 13:50:00 UTC · last change 0 s ago"
+
+
+async def test_map_pane_shows_the_notice_at_width_120():
+    rig = make_screen_rig(Conn(script=head_script(WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        _, _, map_widget = parts_of(rig)
+
+        assert map_widget.display is True
+        assert map_widget.border_title == "Track"
+        assert str(map_widget.content) == notices.MAP_NOTICE
+
+
+async def test_map_pane_is_hidden_at_width_80():
+    rig = make_screen_rig(Conn(script=head_script(WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(80, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        _, _, map_widget = parts_of(rig)
+
+        assert map_widget.display is False
+        assert map_widget.border_title == ""
+
+
+def race_script():
+    return [sse({}), sse(snapshot_record(dict(race_state().topics))), WaitFor(asyncio.Event())]
+
+
+async def test_race_tower_shows_interval_and_gap_to_leader():
+    rig = make_screen_rig(Conn(script=race_script()))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 3)
+
+        assert cells(table, 0) == ["1", "NOR", "—", "—", "1:31.250", "M"]
+        assert cells(table, 1) == ["2", "VER", "+3.500", "+3.500", "1:31.900", "H"]
+        assert cells(table, 2) == ["3", "RUS", "+12.100", "1 LAP", "1:33.000", "S"]
+
+
+def hostile_race_topics():
+    topics = dict(race_state().topics)
+    drivers = dict(topics["DriverList"])
+    drivers["1"] = {**drivers["1"], "Tla": "[bold red]X[/]"}
+    topics["DriverList"] = drivers
+    lines = dict(topics["TimingData"]["Lines"])
+    lines["3"] = {**lines["3"], "GapToLeader": "+1\x1b[2J L"}
+    topics["TimingData"] = {"Lines": lines}
+    topics["RaceControlMessages"] = {"Messages": [{"Utc": "2026-12-06T13:05:10", "Message": "[red]STOP[/red]\x1b"}]}
+    return topics
+
+
+async def test_markup_and_control_characters_in_feed_text_render_as_plain_text():
+    script = [sse({}), sse(snapshot_record(hostile_race_topics())), WaitFor(asyncio.Event())]
+    rig = make_screen_rig(Conn(script=script))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 3)
+        status, _, map_widget = parts_of(rig)
+
+        assert cells(table, 0)[1] == "[bold red]X[/]"
+        assert cells(table, 1)[3] == "+1[2J L"
+        for cell in table.get_row_at(0) + table.get_row_at(1):
+            assert isinstance(cell, rich.text.Text)
+        assert table.get_row_at(0)[1].spans == []
+        assert isinstance(status.content, rich.text.Text)
+        assert status.content.spans == []
+        assert isinstance(map_widget.content, rich.text.Text)
+        assert map_widget.content.spans == []

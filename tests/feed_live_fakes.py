@@ -10,12 +10,19 @@ from typing import Any
 
 import httpx
 from f1feed_fakes import GUARD_S, Conn, FakeClock, FakeFeed, ManualSleep, sse
+from live_screen_fakes import wait_until
+from textual.widgets import DataTable, Static
 
+from pitwall.app import PitwallApp
+from pitwall.cache.store import Source, StoreResult
+from pitwall.config import AppConfig
+from pitwall.errors import JolpicaNetworkError
 from pitwall.f1feed import DEFAULT_TOPICS, FeedError, FeedPolicy, FeedState
 from pitwall.f1feed.merge import start_state
 from pitwall.feedsource.source import FeedOptions, FeedSource, RestartPolicy
 from pitwall.models import Circuit, Race
 from pitwall.openf1.replay import ReplayTick
+from pitwall.screens.feed_live import FeedLiveScreen
 
 FIXTURE = Path(__file__).parent / "fixtures" / "f1feed" / "practice-2-trimmed.txt"
 
@@ -221,3 +228,101 @@ class TickPump:
         await asyncio.wait({self.task})
         if not self.task.cancelled():
             self.task.result()
+
+
+@dataclass
+class ScreenRig:
+    """A PitwallApp with the feed screen on a fake server. `source` seams are the same as in Rig."""
+
+    app: PitwallApp
+    fake: FakeFeed
+    sleep: ManualSleep
+    clock: FakeClock
+    now: FakeNow
+    transport: RecordingTransport
+    store: "FakeStore"
+
+
+class FakeStore:
+    """A store with the three read methods that the app and the screen call. It serves a fixed schedule."""
+
+    def __init__(self, races: list[Race], *, fail_schedule_from_call: int | None = None) -> None:
+        self.races = races
+        self.schedule_calls = 0
+        self._fail_from = fail_schedule_from_call
+
+    def _result(self, data: list[Any]) -> StoreResult:
+        return StoreResult(data=data, fetched_at=NOW0, source=Source.CACHE)
+
+    async def get_schedule(self, season: int) -> StoreResult:
+        self.schedule_calls += 1
+        if self._fail_from is not None and self.schedule_calls >= self._fail_from:
+            raise JolpicaNetworkError("[bold]down[/bold]\x1b[2J")
+        return self._result(self.races)
+
+    async def get_driver_standings(self, season: int) -> StoreResult:
+        return self._result([])
+
+    async def get_constructor_standings(self, season: int) -> StoreResult:
+        return self._result([])
+
+
+def open_races(*, at: datetime = NOW0) -> list[Race]:
+    """Return a schedule where the Practice 2 session of `at` is open (it started 50 minutes before)."""
+    return [make_race(start=at + timedelta(days=2), sessions={"fp2": at - timedelta(minutes=50)})]
+
+
+def make_screen_rig(
+    *connections: Conn, races: list[Race] | None = None, store: FakeStore | None = None, **policy: Any
+) -> ScreenRig:
+    """Build the app with the feed screen as its `live` screen. No request leaves the process."""
+    fake = FakeFeed(*connections)
+    transport = RecordingTransport(fake.transport())
+    sleep, clock, now = ManualSleep(), FakeClock(), FakeNow(NOW0)
+    options = FeedOptions(transport=transport, sleep=sleep, monotonic=clock, policy=FeedPolicy(**policy))
+    the_store = store or FakeStore(open_races() if races is None else races)
+    app = PitwallApp(AppConfig(season=2026, live=True), store=the_store, now=now)  # ty: ignore[invalid-argument-type] - FakeStore has the three methods of SeasonStore
+    app.uninstall_screen("live")
+    app.install_screen(FeedLiveScreen(options), "live")
+    return ScreenRig(app, fake, sleep, clock, now, transport, the_store)
+
+
+async def open_feed_live(rig: ScreenRig, pilot: Any) -> None:
+    """Wait for the season load of the app, then press `l` to show the feed screen."""
+    await rig.app.workers.wait_for_complete()
+    await pilot.pause()
+    await pilot.press("l")
+    await pilot.pause()
+
+
+def head_script(*tail: Any) -> list[Any]:
+    """Return the handshake answer and the snapshot of the fixture, then the tail items."""
+    return fixture_script()[:2] + list(tail)
+
+
+def parts_of(rig: ScreenRig) -> tuple[Static, DataTable, Static]:
+    """Return the status line, the tower table and the map pane of the screen that shows."""
+    screen = rig.app.screen
+    return (
+        screen.query_one("#live-status", Static),
+        screen.query_one("#live-table", DataTable),
+        screen.query_one("#live-map", Static),
+    )
+
+
+def cells(table: DataTable, row: int) -> list[str]:
+    """Return the plain text of each cell of a tower row."""
+    return [cell.plain for cell in table.get_row_at(row)]
+
+
+async def wait_tower(rig: ScreenRig, pilot: Any, rows: int) -> DataTable:
+    """Wait until the tower shows `rows` rows."""
+    _, table, _ = parts_of(rig)
+    await wait_until(pilot, lambda: table.display and table.row_count == rows, "tower rows")
+    return table
+
+
+async def show_tower(rig: ScreenRig, pilot: Any, rows: int) -> DataTable:
+    """Show the feed screen and wait until the tower shows `rows` rows."""
+    await open_feed_live(rig, pilot)
+    return await wait_tower(rig, pilot, rows)
