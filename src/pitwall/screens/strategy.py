@@ -72,7 +72,7 @@ class StrategyScreen(PitwallScreen):
             # Not in a finally: a cancel must leave _loading true so that a return starts the load again.
             self._loading = False
             status.update(LOAD_FAILED_TEXT)
-            self.app.notify("Strategy replay data failed to load.", severity="error")
+            self.app.notify("Strategy replay data failed to load.", severity="error", markup=False)
             return
         self._loading = False
         events = tuple(merge_events(session))

@@ -143,7 +143,7 @@ class ProfilesScreen(PitwallScreen):
             store_res = await getter(store, season)
             if store_res.source == Source.STALE_CACHE:
                 as_of = f"{store_res.fetched_at:%H:%M}"
-                self.app.notify(f"Serving stale cached {noun} (as of {as_of} UTC).", severity="warning")
+                self.app.notify(f"Serving stale cached {noun} (as of {as_of} UTC).", severity="warning", markup=False)
         except (JolpicaError, sqlite3.Error):
             return False, None
         else:

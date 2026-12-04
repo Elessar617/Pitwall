@@ -188,7 +188,9 @@ class ResultsScreen(PitwallScreen):
             if store_res.source == Source.STALE_CACHE:
                 as_of = f"{store_res.fetched_at:%H:%M}"
                 self.app.notify(
-                    f"Serving stale cached results for round {round_val} (as of {as_of} UTC).", severity="warning"
+                    f"Serving stale cached results for round {round_val} (as of {as_of} UTC).",
+                    severity="warning",
+                    markup=False,
                 )
 
 

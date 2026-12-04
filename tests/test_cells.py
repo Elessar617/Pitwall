@@ -1,5 +1,8 @@
 """Tests for shared cell formatting primitives."""
 
+import pytest
+
+from pitwall.screens import cells
 from pitwall.screens.cells import EM_DASH, format_points
 
 
@@ -24,3 +27,22 @@ def test_em_dash_value_is_unicode_em_dash():
 
     # Assert
     assert val == "—"
+
+
+# Each code point that a terminal may read as a command: C0 without tab and line feed, DEL, and C1.
+CONTROL_CODE_POINTS = [*range(0x00, 0x09), *range(0x0B, 0x20), *range(0x7F, 0xA0)]
+KEPT = ["\t", "\n", "plain text", "Pérez", "\U0001f3ce", "\ud800", "[bold]x[/bold]", " ", "\xa0", "\xa1"]
+
+
+def test_there_are_63_control_code_points():
+    assert len(CONTROL_CODE_POINTS) == 63
+
+
+@pytest.mark.parametrize("code_point", CONTROL_CODE_POINTS, ids=lambda cp: f"U+{cp:04X}")
+def test_without_control_removes_each_control_character_and_keeps_the_rest(code_point):
+    assert cells.without_control(f"a{chr(code_point)}b") == "ab"
+
+
+@pytest.mark.parametrize("text", KEPT, ids=lambda text: ascii(text))
+def test_without_control_keeps_tab_line_feed_and_printable_text(text):
+    assert cells.without_control(text) == text

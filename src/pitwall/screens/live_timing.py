@@ -252,7 +252,7 @@ class LiveTimingScreen(PitwallScreen):
         table.display = False
         map_widget.display = False
         if exc is not None:
-            self.app.notify(str(exc), severity="error")
+            self.app.show_error(str(exc))
 
     def action_cycle_view(self) -> None:
         table = self.query_one("#live-table", DataTable)

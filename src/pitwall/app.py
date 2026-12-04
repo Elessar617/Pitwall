@@ -25,6 +25,7 @@ from pitwall.screens import (
     StandingsScreen,
     StrategyScreen,
 )
+from pitwall.screens.cells import without_control
 from pitwall.workers.season import (
     SeasonLoaded,
     SeasonLoadFailed,
@@ -152,13 +153,18 @@ class PitwallApp(App[None]):
             self.notify(
                 f"Serving stale cached data (as of {as_of} UTC).",
                 severity="warning",
+                markup=False,
             )
         self.sub_title = subtitle
 
     def on_season_load_failed(self, message: SeasonLoadFailed) -> None:
         self.load_error = message.error
         self.sub_title = f"season {self.config.season} · load failed"
-        self.notify(message.error, severity="error")
+        self.show_error(message.error)
+
+    def show_error(self, text: str) -> None:
+        """Show an error text in a toast as plain text, so that no tag or control character in it takes effect."""
+        self.notify(without_control(text), severity="error", markup=False)
 
     def action_show_screen(self, name: str) -> None:
         # No-op when the requested screen is already active (AC-7).
