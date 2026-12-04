@@ -68,6 +68,7 @@ def test_no_argument_exits_2(capsys):
         'project = "x"\n',
         "project = [1]\n",
         "[project]\nversion = 4\n",
+        pytest.param("x = " + "[" * 5000 + "]" * 5000, id="nested too deep"),
     ],
 )
 def test_a_missing_version_exits_3(tmp_path, capsys, body):
