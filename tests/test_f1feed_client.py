@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -72,15 +73,22 @@ def cookie_pairs(request):
 
 
 def feed_cookies(number, extra=()):
-    """The two cookies of the live feed (an AWS load balancer), with a value that names the connection."""
+    """The two cookies of the live feed (an AWS load balancer), with a value that names the connection.
+
+    A cookie lives for a relative time (Max-Age). An absolute date would make the test depend on the wall clock.
+    """
     return [
-        ("set-cookie", f"AWSALB=a{number}; Expires=Fri, 11 Dec 2026 15:20:00 GMT; Path=/"),
-        ("set-cookie", f"AWSALBCORS=c{number}; Expires=Fri, 11 Dec 2026 15:20:00 GMT; Path=/; SameSite=None; Secure"),
+        ("set-cookie", f"AWSALB=a{number}; Max-Age=3600; Path=/"),
+        ("set-cookie", f"AWSALBCORS=c{number}; Max-Age=3600; Path=/; SameSite=None; Secure"),
         *extra,
     ]
 
 
-async def test_feed_cookies_come_back_within_one_connection_only(harness):
+# Wall clock offsets in seconds: now, and 10 years ahead. A cookie with a fixed date fails under the second.
+@pytest.mark.parametrize("clock_offset_s", [0, 10 * 365 * 86_400])
+async def test_feed_cookies_come_back_within_one_connection_only(harness, monkeypatch, clock_offset_s):
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + clock_offset_s)
     gate = asyncio.Event()
     stream_cookie = [("set-cookie", "STREAMID=s1; Path=/")]
     first = Conn(
