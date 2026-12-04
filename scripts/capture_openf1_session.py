@@ -314,8 +314,10 @@ def fetch_locations(
 
 def driver_numbers(rows: list[dict]) -> list[int]:
     """Return the sorted driver numbers of the rows. A row without a whole number is skipped."""
-    numbers = {row.get("driver_number") for row in rows}
-    return sorted(n for n in numbers if isinstance(n, int) and not isinstance(n, bool))[:MAX_DRIVERS_CAP]
+    # The filter runs before the set is built: a list or an object is not hashable and would raise TypeError.
+    candidates = (row.get("driver_number") for row in rows)
+    numbers = {n for n in candidates if isinstance(n, int) and not isinstance(n, bool)}
+    return sorted(numbers)[:MAX_DRIVERS_CAP]
 
 
 def location_order(point: dict) -> tuple[str, int]:

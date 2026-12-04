@@ -74,3 +74,34 @@ def test_a_session_of_exactly_the_window_cap_is_complete(tmp_path):
     assert code == cap.EXIT_OK
     manifest = read_manifest(tmp_path)
     assert (manifest["complete"], manifest["gaps"]) == (True, [])
+
+
+NOT_WHOLE_NUMBERS = {
+    "list": [1],
+    "object": {"a": 1},
+    "null": None,
+    "text": "3",
+    "float": 1.5,
+    "bool": True,
+    "missing": ...,
+}
+# passes-by-design: these values are hashable, so the old code skipped them already. Only list and object raise.
+PASSES_BY_DESIGN = {"null", "text", "float", "bool", "missing"}
+
+
+def drivers_with(value):
+    row = {} if value is ... else {"driver_number": value}
+    return lambda url, _i: ok([row, {"driver_number": 3}]) if "/drivers?" in url else None
+
+
+@pytest.mark.parametrize("case", NOT_WHOLE_NUMBERS)
+def test_a_driver_number_that_is_not_a_whole_number_is_skipped_and_the_manifest_is_written(tmp_path, case):
+    world = FakeWorld(drivers_with(NOT_WHOLE_NUMBERS[case]))
+
+    code = run(world, tmp_path)
+
+    assert code == cap.EXIT_OK
+    manifest = read_manifest(tmp_path)
+    assert (manifest["driver_count"], manifest["gaps"], manifest["complete"]) == (1, [], True)
+    assert all("driver_number=3" in url for url in world.urls_for("/location?"))
+    assert world.urls_for("/location?")
