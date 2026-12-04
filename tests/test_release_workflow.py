@@ -282,7 +282,7 @@ def test_each_job_runs_on_a_hosted_runner():
     assert runners == [["ubuntu-latest"]] * 3
 
 
-# The SHA-256 of the bytes of release.yml after a person reviewed the text. Each change of the file needs a new review.
+# The SHA-256 of the bytes of release.yml at its last review. Each change of the file needs a new review.
 REVIEWED_SHA256 = "a367a977542144bed7454e995d5e754039b575fa0ab166254a5ea2516f8bed6b"
 
 
