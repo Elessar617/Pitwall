@@ -8,7 +8,9 @@ import pytest
 PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
 
-@pytest.mark.parametrize("script", ["wheel_demo_probe.py", "check_wheel.py", "check_release_tag.py"])
+@pytest.mark.parametrize(
+    "script", ["wheel_demo_probe.py", "check_wheel.py", "check_release_tag.py", "derive_circuit_lines.py"]
+)
 def test_ty_include_names_the_script(script):
     include = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["ty"]["src"]["include"]
 

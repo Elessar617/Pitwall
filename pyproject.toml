@@ -124,6 +124,7 @@ include = [
     "scripts/make_openf1_excerpt.py",
     "scripts/make_f1feed_fixture.py",
     "scripts/derive_feed_live_literals.py",
+    "scripts/derive_circuit_lines.py",
     "scripts/wheel_demo_probe.py",
     "scripts/check_wheel.py",
     "scripts/check_release_tag.py",
