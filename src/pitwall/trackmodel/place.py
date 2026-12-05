@@ -48,16 +48,16 @@ def point_at(track: TrackModel, distance_m: float) -> MapPoint:
 def draw_points(track: TrackModel) -> tuple[MapPoint, ...]:
     """Return the vertices and the points between them, so that no gap passes 1/DRAW_POINT_BUDGET of the closed length.
 
-    A segment of length L gives k = max(1, ceil(L / h)) points, with h the closed length over DRAW_POINT_BUDGET:
-    its start, and the points at j / k of its length for j from 1 to k - 1. The result holds fewer than
+    A segment of length L gives k = max(1, ceil(L / total * DRAW_POINT_BUDGET)) points, with total the closed length:
+    its start, and the points at j / k of its length for j from 1 to k - 1. The result holds at most
     len(outline) + DRAW_POINT_BUDGET points.
     """
     segments = _segments(track)
-    step = sum(length for _, _, length in segments) / DRAW_POINT_BUDGET
+    total = sum(length for _, _, length in segments)
     points: list[MapPoint] = []
-    # Bound: one pass over the segments, and the pieces of all segments sum to less than DRAW_POINT_BUDGET + len(outline).
+    # Bound: one pass over the segments, and the pieces of all segments sum to at most DRAW_POINT_BUDGET + len(outline).
     for (x0, y0), (x1, y1), length in segments:
-        pieces = max(1, math.ceil(length / step))
+        pieces = max(1, math.ceil(length / total * DRAW_POINT_BUDGET))
         points.append(MapPoint(x0, y0))
         points.extend(MapPoint(x0 + (x1 - x0) * j / pieces, y0 + (y1 - y0) * j / pieces) for j in range(1, pieces))
     return tuple(points)

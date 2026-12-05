@@ -113,6 +113,15 @@ def test_draw_points_keep_every_vertex_and_cap_the_gap():
         assert max(_gaps(points)) <= limit * (1 + 1e-9)
 
 
+def test_draw_points_keep_the_bound_for_a_subnormal_outline():
+    tiny = 1e-321
+    track = parse_track(valid_track_dict() | {"outline": [[tiny, 0], [0, tiny], [-tiny, 0], [0, -tiny]]})
+
+    points = draw_points(track)
+
+    assert len(points) <= len(track.outline) + data.DRAW_POINT_BUDGET
+
+
 def test_draw_points_of_a_square_are_the_250_points_of_each_side():
     points = draw_points(_square())
 
