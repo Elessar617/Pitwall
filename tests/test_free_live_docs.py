@@ -30,11 +30,65 @@ OLD_LOGIN_PATTERN = re.compile(
 )
 # The one sentence of a public page that may name a login or an account: it says that Pitwall needs neither.
 NO_LOGIN = "Pitwall needs no account and no login."
-# A word that asks a user to log in, to hold an account or to pay.
+# A word that asks a user to log in, to hold an account, to give a key or a token, or to pay.
+# A word list cannot catch each phrasing, so the exact-string checks (FORBIDDEN, OLD_LOGIN_PATTERN) stay.
+# A false hit, for example "pay attention", fails the test loudly. Then give the page a new phrasing.
 LOGIN_OR_PAYMENT = re.compile(
-    r"\blog(ged)? ?ins?\b|\bsign ?(in|up)\b|\baccounts?\b|\bpasswords?\b|\bcredentials?\b|\bsubscri|\bpaid\b"
-    r"|\bpay(ments?)?\b",
+    r"\blog(ged|ging)?[- ]?(in|into|on)s?\b|\bsign(ed|ing)?[- ]?(in|into|on|up)s?\b|\baccounts?\b|\bpasswords?\b"
+    r"|\bcredentials?\b|\bsubscri\w*|\bpa(id|ying|ys?|yments?|ywalls?)\b|\bbuy(s|ing)?\b|\bpurchas\w*"
+    r"|\bapi[- ]?keys?\b|\btokens?\b|\bpremium\b",
     re.IGNORECASE,
+)
+# Each phrasing that asks a user for a login, a key or a payment, and the words that the guard must find in it.
+ASKS: dict[str, list[str]] = {
+    "Log in to see the timing.": ["Log in"],
+    "Use the log-in page.": ["log-in"],
+    "Stay logged in.": ["logged in"],
+    "After logging in, open the map.": ["logging in"],
+    "Log into the service.": ["Log into"],
+    "Log on to the service.": ["Log on"],
+    "Pitwall needs a login.": ["login"],
+    "The logins expire.": ["logins"],
+    "Sign in first.": ["Sign in"],
+    "Sign-in is required.": ["Sign-in"],
+    "Sign into Pitwall.": ["Sign into"],
+    "Sign on with your name.": ["Sign on"],
+    "Sign up for free.": ["Sign up"],
+    "Stay signed in.": ["signed in"],
+    "After signing up, open the app.": ["signing up"],
+    "Open the signup page.": ["signup"],
+    "The sign-ups close at noon.": ["sign-ups"],
+    "Make an account.": ["account"],
+    "Enter your password.": ["password"],
+    "Store your credentials.": ["credentials"],
+    "Start a subscription.": ["subscription"],
+    "This is a paid feature.": ["paid"],
+    "You pay once.": ["pay"],
+    "It pays for the server.": ["pays"],
+    "After paying, start the app.": ["paying"],
+    "Add a payment method.": ["payment"],
+    "Two payments a year.": ["payments"],
+    "The data is behind a paywall.": ["paywall"],
+    "Buy a licence.": ["Buy"],
+    "After buying a pass, open the app.": ["buying"],
+    "Purchase the live data.": ["Purchase"],
+    "Enter your API key.": ["API key"],
+    "Set the api-key value.": ["api-key"],
+    "Use your token.": ["token"],
+    "Premium tier only.": ["Premium"],
+}
+# The approved sentence, and plain sentences that share letters with a guarded word. The guard must find no word.
+PLAIN = (
+    NO_LOGIN,
+    "The log interval is 5 s.",
+    "A catalog in JSON.",
+    "Pitwall is free. License: MIT.",
+    "The design of the map.",
+    "Each design in this list.",
+    "The signal of the car.",
+    "A sign inside the garage.",
+    "Each pit stop and each pair of cars.",
+    "The payload of a message.",
 )
 LIVE_PAGES = ("www/getting-started.md", "www/features/live.md")
 CHECKLIST_NAME = "ship/live-validation-checklist.md"
@@ -193,17 +247,28 @@ def test_no_public_page_names_the_old_login():
     assert [name for name in pages if OLD_LOGIN_PATTERN.search(_read(name))] == []
 
 
+def _login_or_payment_words(text: str) -> list[str]:
+    """Return each word of the text that asks for a login, a key or a payment, outside the approved sentence."""
+    return [match.group(0) for match in LOGIN_OR_PAYMENT.finditer(text.replace(NO_LOGIN, ""))]
+
+
 def test_no_public_page_asks_for_a_login_or_a_payment():
     pages = _public_pages()
 
-    found = [
-        f"{name}: {match.group(0)}"
-        for name in pages
-        for match in LOGIN_OR_PAYMENT.finditer(_page(name).replace(NO_LOGIN, ""))
-    ]
+    found = [f"{name}: {word}" for name in pages for word in _login_or_payment_words(_page(name))]
 
     assert len(pages) >= 9
     assert found == []
+
+
+@pytest.mark.parametrize(("sentence", "words"), ASKS.items(), ids=list(ASKS))
+def test_the_guard_finds_each_word_that_asks_for_a_login_or_a_payment(sentence, words):
+    assert _login_or_payment_words(sentence) == words
+
+
+@pytest.mark.parametrize("sentence", PLAIN)
+def test_the_guard_finds_no_word_in_a_plain_sentence(sentence):
+    assert _login_or_payment_words(sentence) == []
 
 
 def test_no_public_page_states_the_old_request_rate():
