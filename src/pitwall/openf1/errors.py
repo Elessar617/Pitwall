@@ -17,21 +17,6 @@ class OpenF1HttpError(OpenF1Error):
         self.status = status
 
 
-class OpenF1RateLimitedError(OpenF1Error):
-    """Exception raised when the client is rate-limited (HTTP 429) after retries are exhausted."""
-
-    def __init__(self, message: str = "Rate limit exceeded after maximum retry attempts.") -> None:
-        super().__init__(message)
-
-
-class OpenF1NetworkError(OpenF1Error):
-    """Exception raised for transport-level errors when communicating with the OpenF1 API."""
-
-    def __init__(self, cause: Exception | str | None = None) -> None:
-        suffix = f": {cause}" if cause else ""
-        super().__init__(f"Transport error communicating with OpenF1 API{suffix}")
-
-
 class OpenF1DataError(DataParseError, OpenF1Error):
     """Parse failure in an OpenF1 payload — a member of BOTH error taxonomies.
 
@@ -68,14 +53,3 @@ class OpenF1LoginError(OpenF1HttpError):
         200 body may pass on the next try.
         """
         return 400 <= self.status < 500 and self.status != 429
-
-
-class OpenF1UnexpectedError(OpenF1Error):
-    """A request failed in a way the client did not expect.
-
-    The text holds the class name of the first error only: never its message,
-    its arguments or its module. Those could hold a login or a token.
-    """
-
-    def __init__(self, class_name: str) -> None:
-        super().__init__(f"OpenF1 request failed unexpectedly ({class_name})")

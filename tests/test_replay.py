@@ -543,43 +543,13 @@ def test_manifest_containment(excerpt_dir, tmp_path):
     assert session.replay_start is None
 
 
-@pytest.mark.asyncio
-async def test_tick_source_protocol_isinstance() -> None:
-    # AC-3: TickSource runtime_checkable protocol; isinstance checks for ReplayEngine.
-    # Use conftest wrap_transport + recorders.
-    from pitwall.openf1.client import OpenF1Client
+def test_tick_source_protocol_isinstance() -> None:
+    # TickSource is a runtime_checkable protocol: the replay engine and the feed source both satisfy it.
+    from pitwall.feedsource.source import FeedSource
     from pitwall.openf1.replay import ReplayEngine, TickSource
 
-    # isinstance check for ReplayEngine
-    engine = ReplayEngine(events=[], speed=60.0)
-    assert isinstance(engine, TickSource)
-
-    # isinstance check for LiveSource
-    from datetime import UTC, datetime
-
-    import httpx
-    from conftest import wrap_transport
-
-    from pitwall.openf1.live import LiveSource
-    from pitwall.openf1.models import Session
-
-    recorded = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        recorded.append(request)
-        return httpx.Response(200, json=[])
-
-    transport = wrap_transport(handler)
-    async with OpenF1Client(transport=transport) as client:
-        session = Session(
-            session_key=11291,
-            meeting_key=1285,
-            session_name="Race",
-            date_start=datetime(2026, 5, 24, 19, 0, tzinfo=UTC),
-            date_end=datetime(2026, 5, 24, 21, 0, tzinfo=UTC),
-        )
-        source = LiveSource(client, session)
-        assert isinstance(source, TickSource)
+    assert isinstance(ReplayEngine(events=[], speed=60.0), TickSource)
+    assert isinstance(FeedSource(), TickSource)
 
 
 def test_merge_none_driver_sentinel_orders_first():

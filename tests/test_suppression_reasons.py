@@ -12,9 +12,6 @@ ROOT = Path(__file__).resolve().parent.parent
 FOLDERS = (("src", "**/*.py"), ("scripts", "*.py"), ("tests", "*.py"))
 # The login code. pytest skips a test with an empty list, so one test pins that the list holds these files.
 LOGIN_FILES = [
-    "src/pitwall/openf1/client.py",
-    "src/pitwall/openf1/auth.py",
-    "src/pitwall/openf1/pacer.py",
     "src/pitwall/openf1/errors.py",
 ]
 FILES = [
