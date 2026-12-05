@@ -25,6 +25,18 @@ CHANGES = [
     "no login",
     "dev.pitwall.openf1",
     "security delete-generic-password",
+    "21 columns at most",
+    "--:--:--",
+    "comes from the feed heartbeat",
+    "the status line shows no name",
+    "one hour after its planned end",
+    "does not repeat a pit event",
+    "its own warning toast",
+    "no error trace",
+    "shows as no gap",
+    "150 seconds at most",
+    "can take two rows",
+    "the map clock stays wrong",
 ]
 
 

@@ -24,6 +24,19 @@
 - The status line ends with the session name that the feed reports. A stale status adds `stale` after the name.
 - After a switch, the first pit stop of each car gives a pit event.
 
+### Steadier live screen
+
+- While the data is fresh, the status line stays on one row at a width of 80 columns. Pitwall cuts a long session name to 21 columns at most, with `…` at the end. A run of spaces, tabs or line breaks in the name shows as one space.
+- A feed time at the date limit shows `--:--:--`, and the screen keeps running.
+- When the feed connects, the data time of the status line comes from the feed heartbeat. A missing or bad heartbeat gives the local clock.
+- After a session switch with no new name, the status line shows no name. A later change of the session data does not bring back the old name.
+- Each session other than the race now stays open for one hour after its planned end (before: 15 minutes), so a late finish keeps the live data. The race keeps its 30 minutes.
+- A key frame of the feed does not repeat a pit event. A race-control message at a reused number shows again when its time or text changes.
+- Each feed restart shows its own warning toast, also when two restarts come before the next update. The map title clears when the map pane shows a message in place of the map.
+- The app exits with no error trace when you leave the Live screen during a feed update.
+- A gap value with characters other than plain ASCII shows as no gap, so the tower columns stay aligned. A lap with no lap number shows no number, not 0.
+- After the first time stamp, one bad time stamp moves the map clock 150 seconds at most, so the map markers cannot jump far ahead.
+
 ## Upgrade notes
 
 - Pitwall has no login now. The variables `OPENF1_USERNAME` and `OPENF1_PASSWORD` have no effect. Pitwall does not read them, and it needs no OpenF1 account.
@@ -35,3 +48,5 @@
 - The estimated map has shipped track data for one circuit only. Other circuits show the fixed text of the map pane.
 - The map shows estimated positions. They are not exact car positions.
 - The feed is not an official data source. Its availability can change without notice.
+- At a width of 80 columns, the status line can take two rows when the data is stale, or when a tower view other than "all" is on.
+- If the first time stamp after the map opens is far off, the map clock stays wrong until the map opens again: at the next reconnect or session switch.
