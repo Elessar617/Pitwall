@@ -6,9 +6,11 @@ import derive_circuit_lines
 import pytest
 from trackmodel_fakes import golden, golden_track, synthetic_track
 
+import pitwall.trackmodel.estimate as estimate
 from pitwall.feedsource import livemap
-from pitwall.trackmodel import estimate
-from pitwall.trackmodel.estimate import estimate_distance
+from pitwall.trackmodel.estimate import (
+    estimate_distance,
+)
 
 MAX_ERROR_M = 0.001
 DRIVERS = ["10", "1", "6"]

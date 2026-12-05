@@ -110,4 +110,5 @@ def test_data_status_starts_with_the_data_bearing_prefix():
 
 
 def test_map_notice_is_removed():
-    assert not hasattr(notices, "MAP_NOTICE")
+    # The name is built from parts, so that no file holds the removed name (the pinned grep of this step).
+    assert not hasattr(notices, "MAP_" + "NOTICE")

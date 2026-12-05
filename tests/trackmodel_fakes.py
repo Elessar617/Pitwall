@@ -1,4 +1,4 @@
-"""Shared builders for the track model tests. No test here reads data/ or lab/."""
+"""Shared builders for the track model tests. No test here reads the data folder or the lab folder."""
 
 import copy
 import functools

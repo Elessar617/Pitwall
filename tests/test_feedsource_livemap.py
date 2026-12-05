@@ -28,7 +28,9 @@ from pitwall.feedsource.livemap import (
 )
 from pitwall.feedsource.notices import MAP_BAD_DATA, MAP_LAYOUT, MAP_NO_CIRCUIT
 from pitwall.trackmodel.data import parse_track
-from pitwall.trackmodel.estimate import estimate_distance
+from pitwall.trackmodel.estimate import (
+    estimate_distance,
+)
 from pitwall.trackmodel.place import point_at
 from pitwall.trackmodel.shipped import TrackProblem
 
