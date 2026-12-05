@@ -30,13 +30,15 @@ OLD_LOGIN_PATTERN = re.compile(
 )
 # The one sentence of a public page that may name a login or an account: it says that Pitwall needs neither.
 NO_LOGIN = "Pitwall needs no account and no login."
-# A word that asks a user to log in, to hold an account, to give a key or a token, or to pay.
+# A word that asks a user to log in, to hold an account, to give a key, a secret or a token, to register or to pay.
 # A word list cannot catch each phrasing, so the exact-string checks (FORBIDDEN, OLD_LOGIN_PATTERN) stay.
-# A false hit, for example "pay attention", fails the test loudly. Then give the page a new phrasing.
+# A bare "key" or "license" is not a guarded word, because the pages name key bindings and the MIT license.
+# A false hit fails the page test loudly. Then give the page a new phrasing. FALSE_HITS pins the known false hits.
 LOGIN_OR_PAYMENT = re.compile(
     r"\blog(ged|ging)?[- ]?(in|into|on)s?\b|\bsign(ed|ing)?[- ]?(in|into|on|up)s?\b|\baccounts?\b|\bpasswords?\b"
-    r"|\bcredentials?\b|\bsubscri\w*|\bpa(id|ying|ys?|yments?|ywalls?)\b|\bbuy(s|ing)?\b|\bpurchas\w*"
-    r"|\bapi[- ]?keys?\b|\btokens?\b|\bpremium\b",
+    r"|\bcredentials?\b|\bsubscri\w*|\bpa(id|ying|ys?|yments?|ywall(s|ed)?)\b|\bbuy(s|ing)?\b|\bpurchas\w*"
+    r"|\b(api|access|licen[cs]e)[- ]?keys?\b|\bsecrets?\b|\bregist(er(s|ed|ing)?|rations?)\b|\bauthenticat\w*"
+    r"|\btokens?\b|\bpremium\b",
     re.IGNORECASE,
 )
 # Each phrasing that asks a user for a login, a key or a payment, and the words that the guard must find in it.
@@ -61,6 +63,9 @@ ASKS: dict[str, list[str]] = {
     "Make an account.": ["account"],
     "Enter your password.": ["password"],
     "Store your credentials.": ["credentials"],
+    "Register to continue.": ["Register"],
+    "Registration is required.": ["Registration"],
+    "Authenticate first.": ["Authenticate"],
     "Start a subscription.": ["subscription"],
     "This is a paid feature.": ["paid"],
     "You pay once.": ["pay"],
@@ -69,11 +74,17 @@ ASKS: dict[str, list[str]] = {
     "Add a payment method.": ["payment"],
     "Two payments a year.": ["payments"],
     "The data is behind a paywall.": ["paywall"],
+    "The data is paywalled.": ["paywalled"],
     "Buy a licence.": ["Buy"],
     "After buying a pass, open the app.": ["buying"],
     "Purchase the live data.": ["Purchase"],
     "Enter your API key.": ["API key"],
     "Set the api-key value.": ["api-key"],
+    "Use the access key.": ["access key"],
+    "Paste your licence key.": ["licence key"],
+    "Paste your license key.": ["license key"],
+    "Enter your secret key.": ["secret"],
+    "Provide an API secret.": ["secret"],
     "Use your token.": ["token"],
     "Premium tier only.": ["Premium"],
 }
@@ -89,7 +100,18 @@ PLAIN = (
     "A sign inside the garage.",
     "Each pit stop and each pair of cars.",
     "The payload of a message.",
+    "Install it from the package registry.",
+    "Press a key to see the keys.",
 )
+# Sentences that ask for nothing but hold a guarded word. Each one fails the page test, so the page needs a new
+# phrasing. A change of the pattern that drops one of these hits fails a test, so the trade-off stays visible.
+FALSE_HITS: dict[str, list[str]] = {
+    "Pay attention to the flags.": ["Pay"],
+    "An early stop pays off.": ["pays"],
+    "This accounts for the lag.": ["accounts"],
+    "Pitwall subscribes to the timing topics.": ["subscribes"],
+    "A token bucket limits the requests.": ["token"],
+}
 LIVE_PAGES = ("www/getting-started.md", "www/features/live.md")
 CHECKLIST_NAME = "ship/live-validation-checklist.md"
 DATA_HEAD = datetime(2026, 12, 4, 13, 45, 38, tzinfo=UTC)
@@ -269,6 +291,11 @@ def test_the_guard_finds_each_word_that_asks_for_a_login_or_a_payment(sentence, 
 @pytest.mark.parametrize("sentence", PLAIN)
 def test_the_guard_finds_no_word_in_a_plain_sentence(sentence):
     assert _login_or_payment_words(sentence) == []
+
+
+@pytest.mark.parametrize(("sentence", "words"), FALSE_HITS.items(), ids=list(FALSE_HITS))
+def test_the_guard_flags_each_known_false_hit(sentence, words):
+    assert _login_or_payment_words(sentence) == words
 
 
 def test_no_public_page_states_the_old_request_rate():
