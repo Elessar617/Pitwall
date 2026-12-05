@@ -37,6 +37,7 @@ CHANGES = [
     "150 seconds at most",
     "can take two rows",
     "the map clock stays wrong",
+    "far in the future",
 ]
 
 

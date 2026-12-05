@@ -34,7 +34,7 @@
 - A key frame of the feed does not repeat a pit event. A race-control message at a reused number shows again when its time or text changes.
 - Each feed restart shows its own warning toast, also when two restarts come before the next update. The map title clears when the map pane shows a message in place of the map.
 - The app exits with no error trace when you leave the Live screen during a feed update.
-- A gap value with characters other than plain ASCII shows as no gap, so the tower columns stay aligned. A lap with no lap number shows no number, not 0.
+- A gap value with characters other than plain ASCII shows as no gap, so the tower columns stay aligned.
 - After the first time stamp, one bad time stamp moves the map clock 150 seconds at most, so the map markers cannot jump far ahead.
 
 ## Upgrade notes
@@ -49,4 +49,4 @@
 - The map shows estimated positions. They are not exact car positions.
 - The feed is not an official data source. Its availability can change without notice.
 - At a width of 80 columns, the status line can take two rows when the data is stale, or when a tower view other than "all" is on.
-- If the first time stamp after the map opens is far off, the map clock stays wrong until the map opens again: at the next reconnect or session switch.
+- If the first time stamp after the map opens is far in the future, the map clock stays wrong until the map opens again: at the next reconnect or session switch.
