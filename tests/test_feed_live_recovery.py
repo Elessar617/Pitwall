@@ -21,10 +21,10 @@ from live_screen_fakes import wait_until
 from pitwall.f1feed import FeedRefusedError
 from pitwall.feedsource import notices
 
-FRESH = "Live · data to 13:50:00 UTC · last change 0 s ago"
 # The status line ends with the session name that the feed reports (SPEC 25, criterion 24).
-FRESH_P2 = FRESH + " · Practice 2"
-FRESH_RACE = FRESH + " · Race"
+# The Practice 2 snapshot holds a heartbeat time. The hand-made race state holds none, so its data head is the wall time.
+FRESH_P2 = "Live · data to 13:45:03 UTC · last change 0 s ago · Practice 2"
+FRESH_RACE = "Live · data to 13:50:00 UTC · last change 0 s ago · Race"
 
 
 def bad_change():
@@ -126,7 +126,7 @@ async def test_refresh_age_updates_the_status_and_adds_stale():
 
         assert (
             str(parts_of(rig)[0].content)
-            == "Live · data to 13:50:00 UTC · last change 2 min 05 s ago · Practice 2 · stale"
+            == "Live · data to 13:45:03 UTC · last change 2 min 05 s ago · Practice 2 · stale"
         )
         assert [table.get_row_at(row) for row in range(3)] == rows_before
 

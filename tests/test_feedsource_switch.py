@@ -106,6 +106,35 @@ async def test_no_switch_for_the_same_key_or_a_bad_key(name):
     assert [probe for _, probe in seen] == [(0, 0, None)] * 2
 
 
+def _practice_key_change(change: dict[str, Any]) -> list[Any]:
+    records = fixture_records()
+    return [
+        sse(records[0]),
+        sse(records[1]),
+        sse(change_record("SessionInfo", change, STAMP)),
+        WaitFor(asyncio.Event()),
+    ]
+
+
+async def test_a_key_change_without_a_name_clears_the_session_name():
+    rig = make_rig(Conn(script=_practice_key_change({"Key": 11999})))
+
+    seen = await _observe(rig.source, 2, lambda source: (source.session_name, source.session_type))
+
+    assert seen[0][1] == ("Practice 2", "Practice")
+    assert seen[1][1] == (None, None)
+    assert rig.source.generation == 1
+
+
+async def test_a_key_change_with_a_name_takes_the_new_name_and_type():
+    change = {"Key": 11999, "Name": "Qualifying", "Type": "Qualifying"}
+    rig = make_rig(Conn(script=_practice_key_change(change)))
+
+    seen = await _observe(rig.source, 2, lambda source: (source.session_name, source.session_type))
+
+    assert seen[1][1] == ("Qualifying", "Qualifying")
+
+
 async def test_a_switch_clears_the_restart_notice():
     bad = sse(change_record("WeatherData", {"AirTemp": "20"}, "not a time"))
     records = switch_records()

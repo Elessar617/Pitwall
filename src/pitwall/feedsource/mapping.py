@@ -295,6 +295,17 @@ def _value_of(holder: Any, key: str) -> Any:
     return holder.get(key) if isinstance(holder, dict) else None
 
 
+def heartbeat_of(state: FeedState) -> datetime | None:
+    """Return the UTC time of `Heartbeat.Utc`, or None when the topic or the time is missing or not valid.
+
+    A time without an offset counts as UTC. A time that cannot convert to UTC (the date limit with an offset) gives None.
+    """
+    try:
+        return parse_timestamp(_value_of(state.topics.get("Heartbeat"), "Utc"), "Utc").astimezone(UTC)
+    except (DataParseError, OverflowError):
+        return None
+
+
 def driver_row(line: Any, kind: Literal["practice", "race"]) -> DriverRow:
     """Return the row of one TimingData line.
 

@@ -22,13 +22,14 @@ class _SessionKind:
 
 
 # The window of a session is [start - LEAD_S, start + run_s + trail_s]. The trail covers a late finish.
+# `is_open` runs once at connect and the feed has no status topic, so a long trail is the only margin for a late finish.
 SESSION_KINDS = (
-    _SessionKind("fp1", "Practice 1", 3_600, 900),
-    _SessionKind("fp2", "Practice 2", 3_600, 900),
-    _SessionKind("fp3", "Practice 3", 3_600, 900),
-    _SessionKind("sprint_qualifying", "Sprint Qualifying", 2_700, 900),
-    _SessionKind("sprint", "Sprint", 3_600, 900),
-    _SessionKind("qualifying", "Qualifying", 3_600, 900),
+    _SessionKind("fp1", "Practice 1", 3_600, 3_600),
+    _SessionKind("fp2", "Practice 2", 3_600, 3_600),
+    _SessionKind("fp3", "Practice 3", 3_600, 3_600),
+    _SessionKind("sprint_qualifying", "Sprint Qualifying", 2_700, 3_600),
+    _SessionKind("sprint", "Sprint", 3_600, 3_600),
+    _SessionKind("qualifying", "Qualifying", 3_600, 3_600),
     _SessionKind("start", "Race", 10_800, 1_800),
 )
 

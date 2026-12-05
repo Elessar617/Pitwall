@@ -5,6 +5,7 @@ import contextlib
 import inspect
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from f1feed_fakes import (
     GUARD_S,
     Conn,
@@ -22,6 +23,7 @@ from feed_live_fakes import (
     NOW0,
     TickPump,
     drain,
+    edited_snapshot_script,
     fixture_records,
     fixture_script,
     fixture_snapshot_state,
@@ -30,11 +32,13 @@ from feed_live_fakes import (
 )
 
 from pitwall.f1feed.merge import apply_change
+from pitwall.feedsource import notices
 from pitwall.feedsource.mapping import snapshot_events
 from pitwall.feedsource.source import FeedOptions, FeedSource
 from pitwall.openf1.replay import TickSource
 from pitwall.screens.live_timing import fold_events
 
+HEARTBEAT = datetime(2026, 12, 4, 13, 45, 3, 758734, tzinfo=UTC)
 NOR_STINTS = [(1, "MEDIUM", 1, 7, 0), (2, "SOFT", 8, 10, 0), (3, "SOFT", 11, 16, 3)]
 HAM_STINTS = [(1, "MEDIUM", 1, 4, 0), (2, "MEDIUM", 5, 7, 4), (3, "SOFT", 8, 13, 0), (4, "SOFT", 14, 14, 6)]
 
@@ -64,7 +68,7 @@ async def test_first_tick_holds_the_snapshot_events_and_exposes_drivers_and_stin
     (tick,) = await take(rig.source, 1)
 
     source = rig.source
-    assert (tick.index, tick.playhead) == (0, NOW0)
+    assert (tick.index, tick.playhead) == (0, HEARTBEAT)
     assert tick.events == tuple(snapshot_events(fixture_snapshot_state(), NOW0))
     assert isinstance(source.drivers, tuple)
     assert isinstance(source.stints, tuple)
@@ -72,7 +76,50 @@ async def test_first_tick_holds_the_snapshot_events_and_exposes_drivers_and_stin
     assert _pins(source.stints, 1) == NOR_STINTS
     assert _pins(source.stints, 44) == HAM_STINTS
     assert (source.session_name, source.session_type) == ("Practice 2", "Practice")
-    assert (source.data_head, source.generation, source.restarts, source.stop) == (NOW0, 0, 0, None)
+    assert (source.data_head, source.generation, source.restarts, source.stop) == (HEARTBEAT, 0, 0, None)
+
+
+async def test_a_snapshot_sets_the_data_head_to_the_heartbeat():
+    rig = make_rig(Conn(script=fixture_script(WaitFor(asyncio.Event()))))
+
+    await take(rig.source, 1)
+
+    data_head = rig.source.data_head
+    assert data_head is not None
+    assert data_head == HEARTBEAT
+    assert "data to 13:45:03 UTC" in notices.data_status(data_head, 0.0)
+
+
+def _edit_heartbeat(utc):
+    def edit(result):
+        if utc is MISSING:
+            del result["Heartbeat"]
+        else:
+            result["Heartbeat"]["Utc"] = utc
+
+    return edit
+
+
+MISSING = object()
+
+
+@pytest.mark.parametrize("utc", ["x", MISSING, "9999-12-31T23:00:00-05:00"], ids=["text", "missing", "date-limit"])
+async def test_a_bad_or_missing_heartbeat_falls_back_to_now(utc):
+    rig = make_rig(Conn(script=edited_snapshot_script(_edit_heartbeat(utc), WaitFor(asyncio.Event()))))
+
+    await take(rig.source, 1)
+
+    assert rig.source.data_head == NOW0
+
+
+async def test_a_naive_heartbeat_counts_as_utc():
+    rig = make_rig(
+        Conn(script=edited_snapshot_script(_edit_heartbeat("2026-12-04T13:45:03"), WaitFor(asyncio.Event())))
+    )
+
+    await take(rig.source, 1)
+
+    assert rig.source.data_head == datetime(2026, 12, 4, 13, 45, 3, tzinfo=UTC)
 
 
 async def test_each_feed_event_gives_one_tick_with_the_event_time():

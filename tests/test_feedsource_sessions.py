@@ -25,12 +25,12 @@ def test_a_time_inside_a_window_is_open():
 @pytest.mark.parametrize(
     ("field", "label", "run_s", "trail_s"),
     [
-        ("fp1", "Practice 1", 3_600, 900),
-        ("fp2", "Practice 2", 3_600, 900),
-        ("fp3", "Practice 3", 3_600, 900),
-        ("sprint_qualifying", "Sprint Qualifying", 2_700, 900),
-        ("sprint", "Sprint", 3_600, 900),
-        ("qualifying", "Qualifying", 3_600, 900),
+        ("fp1", "Practice 1", 3_600, 3_600),
+        ("fp2", "Practice 2", 3_600, 3_600),
+        ("fp3", "Practice 3", 3_600, 3_600),
+        ("sprint_qualifying", "Sprint Qualifying", 2_700, 3_600),
+        ("sprint", "Sprint", 3_600, 3_600),
+        ("qualifying", "Qualifying", 3_600, 3_600),
         ("start", "Race", 10_800, 1_800),
     ],
 )
@@ -46,6 +46,27 @@ def test_window_bounds_are_exact_for_each_session_type(field, label, run_s, trai
     assert choose_session([race], _at(lower, -1)).state == "upcoming"
     assert choose_session([race], upper).state == "open"
     assert choose_session([race], _at(upper, 1)).state != "open"
+
+
+def test_a_late_qualifying_is_open_until_7200_seconds_after_start():
+    start = datetime(2026, 12, 5, 14, 0, tzinfo=UTC)
+    race = make_race(start=datetime(2027, 1, 1, tzinfo=UTC), sessions={"qualifying": start})
+
+    assert choose_session([race], _at(start, 7_200)).state == "open"
+    assert choose_session([race], _at(start, 7_201)).state != "open"
+
+
+def test_a_long_trail_does_not_hide_the_next_session():
+    quali = datetime(2026, 12, 5, 14, 0, tzinfo=UTC)
+    race = make_race(start=_at(quali, 7_000), sessions={"qualifying": quali})
+
+    trailing = choose_session([race], _at(quali, 6_000))
+    overlap = choose_session([race], _at(quali, 6_500))
+    after = choose_session([race], _at(quali, 7_201))
+
+    assert (trailing.state, trailing.label) == ("open", "Qualifying")
+    assert (overlap.state, overlap.label) == ("open", "Race")
+    assert (after.state, after.label) == ("open", "Race")
 
 
 def test_the_race_window_of_the_race_day_is_pinned():

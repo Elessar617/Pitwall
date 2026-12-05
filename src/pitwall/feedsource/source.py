@@ -27,6 +27,7 @@ from pitwall.feedsource.mapping import (
     book_from_state,
     change_events,
     drivers_from_state,
+    heartbeat_of,
     session_key_of,
     snapshot_events,
     stints_from_state,
@@ -189,8 +190,11 @@ class FeedSource:
         """Return the estimated point on the outline of each driver, at the time of the latest feed change."""
         return self._map.markers()
 
-    def _refresh_people(self, event: FeedEvent) -> None:
-        """Rebuild the drivers, the stints and the session names that the event may have changed."""
+    def _refresh_people(self, event: FeedEvent, switched: bool = False) -> None:
+        """Rebuild the drivers, the stints and the session names that the event may have changed.
+
+        A switch takes the names from the change alone, so a change with no name clears the name of the old session.
+        """
         topic = event.topic
         if event.kind == "snapshot" or topic == "DriverList":
             mapped = drivers_from_state(event.state)
@@ -199,7 +203,7 @@ class FeedSource:
             stints = stints_from_state(event.state)
             self.stints, self._stint_skips = stints.items, stints.skipped
         if event.kind == "snapshot" or topic == "SessionInfo":
-            info = event.state.topics.get("SessionInfo")
+            info = event.change if switched else event.state.topics.get("SessionInfo")
             info = info if isinstance(info, dict) else {}
             self.session_name, self.session_type = _name(info.get("Name")), _name(info.get("Type"))
         self.skipped = self._driver_skips + self._stint_skips
@@ -216,25 +220,27 @@ class FeedSource:
                 self.notice = None
             self._connection = event.connection
 
-    def _note_session_key(self, event: FeedEvent) -> None:
+    def _note_session_key(self, event: FeedEvent) -> bool:
         """Follow SessionInfo.Key. A key that differs from the known key is a session switch.
 
         A snapshot sets the known key. A change with no valid key, or the first valid key, is no switch. A switch starts a
         new generation (the screen then drops its folded state), clears the restart notice so that the screen shows no
         second toast, and opens the map again from the merged state, which clears the crossings of the old session.
         The loader runs at most once for one change, because `observe` finds the map already at the new circuit key.
+        Return True for a switch.
         """
         key = session_key_of(event.state)
         if event.kind == "snapshot":
             self._session_key = key
-            return
+            return False
         if event.topic != "SessionInfo" or key is None:
-            return
+            return False
         known, self._session_key = self._session_key, key
         if known is not None and known != key:
             self.generation += 1
             self.notice = None
             self._map = LiveMap.open(event.state, self._options.tracks)
+        return known is not None and known != key
 
     def _tick(self, event: FeedEvent) -> ReplayTick:
         # A change always has a time stamp (the client refuses one without it). Convert it before any state changes.
@@ -249,17 +255,17 @@ class FeedSource:
         if event.kind == "snapshot":
             self._note_connection(event)
             self._snapshot_at = self._options.monotonic()
-            playhead = now
+            playhead = heartbeat_of(event.state) or now
             events = snapshot_events(event.state, now)
             self._book = book_from_state(event.state)
             self._map = LiveMap.open(event.state, self._options.tracks)
-            self._note_session_key(event)
+            switched = self._note_session_key(event)
         else:
             playhead = stamp or now
             self._book, events = change_events(self._book, dataclasses.replace(event, timestamp=playhead))
-            self._note_session_key(event)
+            switched = self._note_session_key(event)
             self._map.observe(event, playhead)
-        self._refresh_people(event)
+        self._refresh_people(event, switched)
         self.data_head = playhead
         tick = ReplayTick(self._index, playhead, tuple(events))
         self._index += 1
