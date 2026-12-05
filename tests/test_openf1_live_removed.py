@@ -89,7 +89,7 @@ SRC_PACKAGE = ROOT / "src" / "pitwall"
 
 def scan_for_names(folder: Path, names: tuple[bytes, ...]) -> tuple[set[Path], list[Path]]:
     """Return the regular files under the folder that the scan read, and those that name one of the names."""
-    # Only compiled files are skipped: a source file in a cache folder still counts.
+    # The scan reads each file except a .pyc file in a __pycache__ folder: a source file there still counts.
     scanned = {
         path
         for path in folder.rglob("*")
