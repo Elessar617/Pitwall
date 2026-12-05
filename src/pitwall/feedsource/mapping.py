@@ -88,13 +88,14 @@ def as_items(value: Any) -> list[Any]:
 def parse_gap(value: Any) -> float | str | None:
     """Return a gap or interval as a float for `+12.345`, as text for a short text, and as None otherwise.
 
-    None covers an empty value, a value that is not text, a text over MAX_GAP_TEXT characters and a text that
-    reads as nan or inf. Control characters leave the text, because it reaches a screen cell.
+    None covers an empty value, a value that is not text, a text over MAX_GAP_TEXT characters, a text that
+    reads as nan or inf and a text that is not printable ASCII. Control characters leave the text first, because
+    it reaches a screen cell. Fullwidth and combining characters give None, because they break the column width.
     """
     if not isinstance(value, str) or len(value) > _MAX_SCAN_CHARS:
         return None
     text = without_control(value).strip()
-    if not text or len(text) > MAX_GAP_TEXT:
+    if not text or len(text) > MAX_GAP_TEXT or not (text.isascii() and text.isprintable()):
         return None
     if _GAP_NUMBER.fullmatch(text):
         number = float(text)
@@ -381,7 +382,7 @@ def _row_events(number: int, old: DriverRow, new: DriverRow, ts: datetime, *, pi
     if (new.interval, new.gap) != (old.interval, old.gap):
         events.append(ReplayEvent(ts, "interval", IntervalPoint(ts, number, new.gap, new.interval)))
     if new.last_lap is not None and new.last_lap != old.last_lap:
-        done = Lap(number, new.laps if new.laps is not None else 0, None, new.last_lap)
+        done = Lap(number, new.laps, None, new.last_lap)
         events.append(ReplayEvent(ts, "lap_completed", done))
     if new.laps is not None and new.laps != old.laps:
         events.append(ReplayEvent(ts, "lap_started", Lap(number, new.laps + 1, ts, None)))

@@ -406,6 +406,19 @@ def test_a_new_lap_time_emits_completed_and_started_events():
     assert (new_book.rows[1].laps, new_book.rows[1].last_lap) == (18, 88.0)
 
 
+def test_a_completed_lap_with_no_count_carries_no_lap_number():
+    state = state_of(TimingData={"Lines": {"5": {"Position": "1"}, "6": {"Position": "2", "NumberOfLaps": 9}}})
+    book = book_from_state(state)
+    change = {"Lines": {"5": {"LastLapTime": {"Value": "1:28.000"}}, "6": {"LastLapTime": {"Value": "1:29.000"}}}}
+
+    _, events = change_events(book, _event(state, "TimingData", change))
+
+    done = {e.payload.driver_number: e.payload for e in events if e.kind == "lap_completed"}
+    assert done[5].lap_number is None
+    assert done[5].lap_duration == 88.0
+    assert done[6].lap_number == 9
+
+
 def test_a_rising_pit_count_emits_a_pit_event_with_no_duration():
     state = fixture_snapshot_state()
     book = book_from_state(state)

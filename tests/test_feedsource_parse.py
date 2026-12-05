@@ -70,6 +70,12 @@ def test_parse_gap_drops_empty_long_and_non_finite_values(value):
     assert parse_gap(value) is None
 
 
+def test_parse_gap_refuses_fullwidth_and_combining_text():
+    assert parse_gap("\uff0b\uff11\uff12\uff0e\uff13") is None
+    assert parse_gap("e\u0301" * 8) is None
+    assert parse_gap("+12.345") == 12.345
+
+
 def test_parse_gap_never_returns_a_non_finite_float():
     for text in ("1e999", "+1e5", "0x10", "1_0"):
         result = parse_gap(text)

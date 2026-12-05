@@ -44,7 +44,7 @@ class Stint:
 @dataclass(frozen=True)
 class Lap:
     driver_number: int
-    lap_number: int
+    lap_number: int | None
     date_start: datetime | None
     lap_duration: float | None
 
