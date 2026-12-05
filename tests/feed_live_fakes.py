@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -114,6 +115,17 @@ def fixture_script(*tail: Any) -> list[Any]:
     return [sse(record) for record in fixture_records()] + list(tail)
 
 
+def timing_only_script(*tail: Any) -> list[Any]:
+    """Return the handshake answer, the snapshot and the 200 TimingData changes of the fixture, then the tail items.
+
+    The full fixture ends 26 minutes after its last crossing, so every marker is stale at its end. This script ends
+    at the last TimingData change, where 19 drivers have a marker.
+    """
+    records = fixture_records()
+    changes = [r for r in records[2:] if r.get("type") == 1 and r["arguments"][0] == "TimingData"]
+    return [sse(record) for record in [*records[:2], *changes]] + list(tail)
+
+
 class FakeNow:
     """The injected wall clock of a source or a screen. It moves only when the test moves it."""
 
@@ -157,8 +169,10 @@ class Rig:
     transport: RecordingTransport
 
 
-def make_rig(*connections: Conn, restart: RestartPolicy | None = None, **policy: Any) -> Rig:
-    """Build a source. `policy` goes to FeedPolicy. No request leaves the process."""
+def make_rig(
+    *connections: Conn, restart: RestartPolicy | None = None, tracks: Callable[[int], Any] | None = None, **policy: Any
+) -> Rig:
+    """Build a source. `policy` goes to FeedPolicy, and `tracks` is the track loader. No request leaves the process."""
     fake = FakeFeed(*connections)
     transport = RecordingTransport(fake.transport())
     sleep, clock, now = ManualSleep(), FakeClock(), FakeNow(NOW0)
@@ -168,6 +182,7 @@ def make_rig(*connections: Conn, restart: RestartPolicy | None = None, **policy:
         monotonic=clock,
         policy=FeedPolicy(**policy),
         restart=restart or RestartPolicy(),
+        **({} if tracks is None else {"tracks": tracks}),
     )
     return Rig(fake, FeedSource(options, now=now), sleep, clock, now, transport)
 

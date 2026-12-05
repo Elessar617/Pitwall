@@ -21,6 +21,7 @@ from pitwall.f1feed import (
     FeedTooLargeError,
 )
 from pitwall.f1feed.errors import BAD_TIMESTAMP
+from pitwall.feedsource.livemap import LiveMap
 from pitwall.feedsource.mapping import (
     MapBook,
     book_from_state,
@@ -33,6 +34,7 @@ from pitwall.feedsource.notices import RESTARTING, notice_for
 from pitwall.openf1.models import MAX_DATE_YEAR, MIN_DATE_YEAR, SessionDriver, Stint
 from pitwall.openf1.replay import ReplayEvent, ReplayTick
 from pitwall.textsafe import without_control
+from pitwall.trackmodel import MapPoint, TrackModel, TrackProblem, load_shipped
 
 # A session name or type is cut to this many characters. It reaches the status line.
 _MAX_NAME_CHARS = 64
@@ -42,6 +44,7 @@ _BAD_RESTART_COUNT = "RestartPolicy.{name} must be an integer of 1 or more"
 _BAD_RESTART_SECONDS = "RestartPolicy.{name} must be a finite number of seconds above 0"
 _BAD_RESTART_BACKOFF = "RestartPolicy.backoff_base_s must be at most backoff_cap_s"
 _BAD_OPTIONS = "FeedOptions needs a FeedPolicy, a RestartPolicy, and a callable sleep and a callable monotonic"
+_BAD_TRACKS = "FeedOptions.tracks must be a callable that takes a circuit key"
 
 
 @dataclass(frozen=True)
@@ -83,7 +86,10 @@ class RestartPolicy:
 class FeedOptions:
     """The seams of a FeedSource. A test gives a transport, a sleep and a clock. A real run uses the defaults.
 
-    Raise ValueError when `policy` is no FeedPolicy, `restart` is no RestartPolicy, or a sleep or clock is not callable.
+    `tracks` loads the track of a circuit key. The default reads the files that the wheel ships.
+
+    Raise ValueError when `policy` is no FeedPolicy, `restart` is no RestartPolicy, or a sleep, a clock or the
+    track loader is not callable.
     """
 
     transport: httpx.AsyncBaseTransport | None = None
@@ -91,6 +97,7 @@ class FeedOptions:
     monotonic: Callable[[], float] = time.monotonic
     policy: FeedPolicy = field(default_factory=FeedPolicy)
     restart: RestartPolicy = field(default_factory=RestartPolicy)
+    tracks: Callable[[int], TrackModel | TrackProblem] = load_shipped
 
     def __post_init__(self) -> None:
         valid = (
@@ -101,6 +108,8 @@ class FeedOptions:
         )
         if not valid:
             raise ValueError(_BAD_OPTIONS)
+        if not callable(self.tracks):
+            raise ValueError(_BAD_TRACKS)  # noqa: TRY004 - the contract of FeedOptions is ValueError for every bad option
 
 
 def _utc_now() -> datetime:
@@ -138,6 +147,7 @@ class FeedSource:
         self._options = options
         self._now = now or _utc_now
         self._book = MapBook({}, frozenset())
+        self._map = LiveMap.empty()
         self._last_change_at: datetime | None = None
         self._connection = 0
         self._index = 0
@@ -161,6 +171,20 @@ class FeedSource:
         if self._last_change_at is None:
             return None
         return (now - self._last_change_at).total_seconds()
+
+    @property
+    def map_track(self) -> TrackModel | None:
+        """The track of the circuit of the snapshot, or None when there is none."""
+        return self._map.track
+
+    @property
+    def map_text(self) -> str | None:
+        """The fixed text that says why the map does not work, or None."""
+        return self._map.text
+
+    def markers(self) -> dict[int, MapPoint]:
+        """Return the estimated point on the outline of each driver, at the time of the latest feed change."""
+        return self._map.markers()
 
     def _refresh_people(self, event: FeedEvent) -> None:
         """Rebuild the drivers, the stints and the session names that the event may have changed."""
@@ -205,9 +229,11 @@ class FeedSource:
             playhead = now
             events = snapshot_events(event.state, now)
             self._book = book_from_state(event.state)
+            self._map = LiveMap.open(event.state, self._options.tracks)
         else:
             playhead = stamp or now
             self._book, events = change_events(self._book, dataclasses.replace(event, timestamp=playhead))
+            self._map.observe(event, playhead)
         self._refresh_people(event)
         self.data_head = playhead
         tick = ReplayTick(self._index, playhead, tuple(events))
