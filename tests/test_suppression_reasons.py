@@ -10,8 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 # Pairs of (folder below the repo root, glob pattern). The test checks each Python file that a pair names.
 FOLDERS = (("src", "**/*.py"), ("scripts", "*.py"), ("tests", "*.py"))
-# The login code. pytest skips a test with an empty list, so one test pins that the list holds these files.
-LOGIN_FILES = [
+# A file in a sub-package of src. The recursive glob must reach it, so one test pins that the list holds it.
+NESTED_FILES = [
     "src/pitwall/openf1/errors.py",
 ]
 FILES = [
@@ -56,8 +56,8 @@ def test_each_folder_of_the_list_holds_a_python_file(folder, pattern):
     assert any((ROOT / folder).glob(pattern))
 
 
-def test_the_checked_files_hold_the_login_code():
-    assert set(LOGIN_FILES) <= set(FILES)
+def test_the_checked_files_hold_a_file_of_a_sub_package():
+    assert set(NESTED_FILES) <= set(FILES)
 
 
 @pytest.mark.parametrize("relative", FILES)
