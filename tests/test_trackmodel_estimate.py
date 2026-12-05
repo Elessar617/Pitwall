@@ -5,6 +5,7 @@ import math
 import pytest
 from trackmodel_fakes import golden, golden_track, synthetic_track
 
+from pitwall.feedsource import livemap
 from pitwall.trackmodel import estimate
 from pitwall.trackmodel.estimate import estimate_distance
 
@@ -75,6 +76,7 @@ def test_constants_equal_the_spike_constants():
     assert estimate.PACE_MIN == constants["PACE_MIN"] == 0.7
     assert estimate.PACE_MAX == constants["PACE_MAX"] == 3.0
     assert estimate.MAX_PACE_LINES == constants["MAX_PACE_LINES"] == 3
+    assert livemap.DEDUP_S == constants["DEDUP_S"] == 5.0
 
 
 def test_synthetic_cases_are_the_15_of_the_spec_in_order():

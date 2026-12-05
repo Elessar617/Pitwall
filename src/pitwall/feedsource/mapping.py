@@ -142,7 +142,7 @@ class Mapped[T]:
     skipped: int
 
 
-def _driver_number(key: Any) -> int | None:
+def driver_number(key: Any) -> int | None:
     """Return the driver number that a key names: 1 to 3 ASCII digits, no leading zero, value 1 to 999. Else None.
 
     Invariant: the key text equals str(number), so two keys never name one driver ("7" and "007").
@@ -198,7 +198,7 @@ def drivers_from_state(state: FeedState) -> Mapped[SessionDriver]:
     for key, entry in _entries(state, "DriverList").items():
         if key == _KEY_FRAME:
             continue
-        number = _driver_number(key)
+        number = driver_number(key)
         driver = None if number is None else _driver_of(number, entry)
         if driver is None or number in drivers:
             skipped += 1
@@ -238,10 +238,10 @@ def stints_from_state(state: FeedState) -> Mapped[Stint]:
     skipped = 0
     lines = _entries(state, "TimingAppData")
     # Bound: one pass over the finite Lines dict.
-    for key in sorted(lines, key=lambda k: (_driver_number(k) or 0, str(k))):
+    for key in sorted(lines, key=lambda k: (driver_number(k) or 0, str(k))):
         if key == _KEY_FRAME:
             continue
-        number, entry = _driver_number(key), lines[key]
+        number, entry = driver_number(key), lines[key]
         if number is None or not isinstance(entry, dict):
             skipped += 1
             continue
@@ -316,7 +316,7 @@ def driver_rows(state: FeedState) -> dict[int, DriverRow]:
     return {
         number: driver_row(line, kind)
         for key, line in _entries(state, "TimingData").items()
-        if (number := _driver_number(key)) is not None and isinstance(line, dict)
+        if (number := driver_number(key)) is not None and isinstance(line, dict)
     }
 
 
@@ -406,7 +406,7 @@ def _timing_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapBo
     events: list[ReplayEvent] = []
     # Bound: one pass over the keys of the change, which the feed client limits to MAX_DICT_KEYS.
     for key in lines if isinstance(lines, dict) else ():
-        number = _driver_number(key)
+        number = driver_number(key)
         line = state_lines.get(key)
         if number is None or not isinstance(line, dict):
             continue
