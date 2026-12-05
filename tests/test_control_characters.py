@@ -1,15 +1,20 @@
 """Network text shows on every screen without a control character, and only cells.py builds a rich Text."""
 
 import ast
+import asyncio
 import json
 import shutil
 import unicodedata
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
 import pytest
 from conftest import wrap_transport
+from f1feed_fakes import Conn, WaitFor
+from feed_live_fakes import NOW0, FakeStore, edited_snapshot_script, make_race, make_screen_rig, parts_of, show_tower
 from live_screen_fakes import SESSION_ROW, OpenF1Server, SleepGate, build_app, open_live, wait_until
+from textual.widgets import Static
 
 from pitwall.api.jolpica import JolpicaClient
 from pitwall.app import PitwallApp
@@ -21,6 +26,10 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "jolpica"
 # The value holds an OSC title command, a CSI color command and a C1 color command.
 HOSTILE = "Mon\x1b]0;PWNED\x07\x1b[31m\x9b31mza"
 CLEAN = "Mon]0;PWNED[31m31mza"
+# A gap text longer than 16 characters is dropped, and HOSTILE is 20 characters long once cleaned. So the gap check
+# uses this shorter value, which the tower must show without its control characters.
+HOSTILE_GAP = "1\x1b]0;x\x07 LAP"
+CLEAN_GAP = "1]0;x LAP"
 # Keys of a Jolpica answer that show as text on a screen.
 TEXT_KEYS = {
     "raceName",
@@ -139,6 +148,46 @@ async def test_the_live_status_shows_no_control_character(injected_store, excerp
         await open_live(app, pilot)
         await app.screen.workers.wait_for_complete()
         lines = await settled_lines(app, pilot)
+
+    assert control_characters(lines) == []
+    assert any(CLEAN in line and "has not started" in line for line in lines)
+
+
+def hostile_feed_snapshot(result: dict) -> None:
+    """Put HOSTILE into a driver acronym, a tyre compound and the session name, and a control text into a gap."""
+    result["DriverList"]["1"]["Tla"] = HOSTILE
+    result["TimingAppData"]["Lines"]["1"]["Stints"][-1]["Compound"] = HOSTILE
+    result["TimingData"]["Lines"]["3"]["TimeDiffToFastest"] = HOSTILE_GAP
+    result["TimingData"]["Lines"]["63"]["TimeDiffToFastest"] = HOSTILE
+    result["SessionInfo"]["Name"] = HOSTILE
+
+
+async def test_the_feed_tower_and_status_show_no_control_character():
+    rig = make_screen_rig(Conn(script=edited_snapshot_script(hostile_feed_snapshot, WaitFor(asyncio.Event()))))
+
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        status, _table, _map = parts_of(rig)
+        await wait_until(pilot, lambda: CLEAN in str(status.content), "the cleaned session name")
+        lines = await settled_lines(rig.app, pilot)
+
+    assert control_characters(lines) == []
+    assert any(CLEAN in line and "Live · data to" in line for line in lines)
+    assert any(CLEAN in line and "Live" not in line for line in lines)
+    assert any(CLEAN_GAP in line for line in lines)
+
+
+async def test_the_upcoming_text_of_the_feed_screen_shows_no_control_character():
+    race = make_race(start=NOW0 + timedelta(days=2), race_name=HOSTILE, sessions={"fp2": NOW0 + timedelta(hours=1)})
+    rig = make_screen_rig(store=FakeStore([race]))
+
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await rig.app.workers.wait_for_complete()
+        await pilot.pause()
+        await pilot.press("l")
+        status = rig.app.screen.query_one("#live-status", Static)
+        await wait_until(pilot, lambda: "has not started" in str(status.content), "the upcoming text")
+        lines = await settled_lines(rig.app, pilot)
 
     assert control_characters(lines) == []
     assert any(CLEAN in line and "has not started" in line for line in lines)

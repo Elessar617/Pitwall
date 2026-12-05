@@ -1,6 +1,7 @@
 """The estimated map on the feed Live screen (SPEC 24, criteria 25 to 29 and 41)."""
 
 import asyncio
+import re
 
 import pytest
 import rich.text
@@ -18,6 +19,7 @@ from feed_live_fakes import (
     timing_records,
 )
 from live_screen_fakes import wait_until
+from textual.widgets import Static
 from trackmodel_fakes import golden
 
 from pitwall.feedsource import notices
@@ -108,6 +110,35 @@ async def test_the_map_pane_is_hidden_at_width_80():
 
         assert map_widget.display is False
         assert map_widget.border_title == ""
+
+
+def _subtitle_of(widget: Static) -> str:
+    return rich.text.Text.from_markup(widget.border_subtitle or "").plain
+
+
+async def test_the_map_caption_is_the_data_time_only():
+    rig = make_screen_rig(Conn(script=timing_only_script(WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        await _wait_for_status(rig, pilot, f"data to {LAST_TIMING_TIME}")
+        status, _, map_widget = parts_of(rig)
+        clock = re.search(r"\b\d{2}:\d{2}:\d{2}\b", str(status.content))
+
+        assert clock is not None
+        assert map_widget.display is True
+        assert _subtitle_of(map_widget) == f"{clock.group(0)} UTC" == f"{LAST_TIMING_TIME} UTC"
+        assert "Yas Marina" not in _subtitle_of(map_widget)
+
+
+async def test_the_map_caption_is_empty_while_the_pane_is_hidden():
+    rig = make_screen_rig(Conn(script=timing_only_script(WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(80, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        await _wait_for_status(rig, pilot, f"data to {LAST_TIMING_TIME}")
+        _, _, map_widget = parts_of(rig)
+
+        assert map_widget.display is False
+        assert map_widget.border_subtitle == ""
 
 
 async def test_the_map_returns_when_the_terminal_gets_wide():
