@@ -44,15 +44,17 @@ async def test_tower_cells_for_gap_last_lap_and_tyre():
         assert str(status.content) == "Live · data to 13:50:00 UTC · last change 0 s ago"
 
 
-async def test_map_pane_shows_the_notice_at_width_120():
+async def test_map_pane_shows_the_estimated_outline_at_width_120():
     rig = make_screen_rig(Conn(script=head_script(WaitFor(asyncio.Event()))))
     async with rig.app.run_test(size=(120, 40)) as pilot:
         await show_tower(rig, pilot, 22)
         _, _, map_widget = parts_of(rig)
 
         assert map_widget.display is True
-        assert map_widget.border_title == "Track"
-        assert str(map_widget.content) == notices.MAP_NOTICE
+        assert map_widget.border_title == notices.MAP_TITLE_ESTIMATED
+        assert isinstance(map_widget.content, rich.text.Text)
+        assert map_widget.content.spans == []
+        assert [len(line) for line in map_widget.content.plain.split("\n")] == [56] * 32
 
 
 async def test_map_pane_is_hidden_at_width_80():

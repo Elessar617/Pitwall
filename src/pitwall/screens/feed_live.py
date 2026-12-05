@@ -14,6 +14,8 @@ from pitwall.openf1.replay import ReplayTick
 from pitwall.screens.cells import plain_text
 from pitwall.screens.live_timing import LiveTimingScreen, fold_events
 from pitwall.screens.live_views import driver_styles
+from pitwall.screens.track_map import build_outline, build_projection
+from pitwall.trackmodel import draw_points
 
 # The status line shows the age of the last change. A timer moves it once for each second.
 AGE_REFRESH_S = 1.0
@@ -85,6 +87,7 @@ class FeedLiveScreen(LiveTimingScreen):
         source = FeedSource(self._options, now=self.app.clock)
         self._init_table(table)
         self._has_map = False
+        self._markers = {}
         self._drivers, self._stints, self._styles = [], [], {}
         self._state = fold_events([])
         status.update(plain_text(notices.WAITING.format(session_name=choice.label)))
@@ -116,7 +119,7 @@ class FeedLiveScreen(LiveTimingScreen):
         self._styles = driver_styles(self._drivers)
         if not table.display and self._drivers:
             table.display = True
-        self._show_map_notice(table, map_widget)
+        self._show_map(source, table, map_widget)
         text = self._data_status(source)
         if text is not None:
             self._status_base = text
@@ -129,14 +132,29 @@ class FeedLiveScreen(LiveTimingScreen):
             return None
         return notices.data_status(source.data_head, age)
 
-    def _show_map_notice(self, table: DataTable, map_widget: Static) -> None:
-        """Show the fixed map notice in the map pane, or hide the pane when the terminal is narrow."""
+    def _show_map(self, source: FeedSource, table: DataTable, map_widget: Static) -> None:
+        """Build the map of the track once, take the estimated markers, and hide the pane when the terminal is narrow."""
         if not table.display:
             return
         self._apply_map_layout(table, map_widget)
-        if map_widget.display:
-            map_widget.update(plain_text(notices.MAP_NOTICE))
-        map_widget.border_title = MAP_TITLE if map_widget.display else ""
+        track = source.map_track
+        if not self._has_map and track is not None and source.map_text is None:
+            points = draw_points(track)
+            self._projection = build_projection(points)
+            self._outline = build_outline(points, self._projection)
+            self._has_map = True
+        self._markers = source.markers() if self._has_map else {}
+        if not self._has_map:
+            if source.map_text is not None:
+                map_widget.update(plain_text(source.map_text))
+            map_widget.border_title = MAP_TITLE if map_widget.display else ""
+
+    def _refresh_display(self) -> None:
+        """Draw the base view, then keep the estimated title. The base method sets the plain title on each call."""
+        super()._refresh_display()
+        map_widget = self.query_one("#live-map", Static)
+        if self._has_map and map_widget.display:
+            map_widget.border_title = notices.MAP_TITLE_ESTIMATED
 
     def _show_stop(self, text: str) -> None:
         """Show the stop text in the status line and in one error toast."""

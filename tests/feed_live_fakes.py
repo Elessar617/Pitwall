@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from f1feed_fakes import GUARD_S, Conn, FakeClock, FakeFeed, ManualSleep, sse
+from f1feed_fakes import GUARD_S, Conn, FakeClock, FakeFeed, ManualSleep, change_record, sse
 from live_screen_fakes import wait_until
 from textual.widgets import DataTable, Static
 
@@ -124,6 +124,14 @@ def timing_only_script(*tail: Any) -> list[Any]:
     records = fixture_records()
     changes = [r for r in records[2:] if r.get("type") == 1 and r["arguments"][0] == "TimingData"]
     return [sse(record) for record in [*records[:2], *changes]] + list(tail)
+
+
+def heartbeat_after(seconds: float) -> bytes:
+    """Return a Heartbeat change, stamped `seconds` after the last TimingData change of the fixture."""
+    changes = [r for r in fixture_records()[2:] if r.get("type") == 1 and r["arguments"][0] == "TimingData"]
+    moment = datetime.fromisoformat(changes[-1]["arguments"][2]) + timedelta(seconds=seconds)
+    stamp = moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return sse(change_record("Heartbeat", {"Utc": stamp}, stamp))
 
 
 class FakeNow:

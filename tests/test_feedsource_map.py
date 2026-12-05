@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 from f1feed_fakes import Conn, Drop, WaitFor, change_record, sse
-from feed_live_fakes import TickPump, fixture_records, make_rig, take, timing_only_script
+from feed_live_fakes import TickPump, fixture_records, heartbeat_after, make_rig, take, timing_only_script
 from trackmodel_fakes import golden, golden_track
 
 from pitwall.feedsource import notices
@@ -15,7 +15,6 @@ from pitwall.feedsource.source import FeedOptions, FeedSource
 from pitwall.trackmodel import TrackProblem, load_shipped, point_at
 
 SNAPSHOT_TICKS = 201
-HEARTBEAT = {"Utc": "2026-12-04T13:45:38Z"}
 
 
 def _timing_records() -> list[dict[str, Any]]:
@@ -49,12 +48,6 @@ def _short_layout(result: dict[str, Any]) -> None:
         body["Sectors"][2]["Segments"].pop()
 
 
-def _stamp_after(seconds: int) -> str:
-    base = golden()["fixture"]["clock_stamp"]
-    total = int(base[11:13]) * 3600 + int(base[14:16]) * 60 + int(base[17:19]) + seconds
-    return f"{base[:11]}{total // 3600:02d}:{total % 3600 // 60:02d}:{total % 60:02d}{base[19:]}"
-
-
 def _expected_points() -> dict[int, tuple[float, float]]:
     track = golden_track()
     found = {}
@@ -85,8 +78,7 @@ async def test_fixture_replay_gives_the_pinned_markers():
 
 @pytest.mark.parametrize("offset", ["0", "90", "120", "121"])
 async def test_the_number_of_markers_follows_the_feed_time(offset):
-    heartbeat = sse(change_record("Heartbeat", HEARTBEAT, _stamp_after(int(offset))))
-    rig = make_rig(Conn(script=timing_only_script(heartbeat, WaitFor(asyncio.Event()))))
+    rig = make_rig(Conn(script=timing_only_script(heartbeat_after(int(offset)), WaitFor(asyncio.Event()))))
 
     await take(rig.source, SNAPSHOT_TICKS + 1)
 

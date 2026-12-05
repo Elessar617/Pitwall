@@ -18,7 +18,6 @@ STOP_DROPPED = (
 NO_SCHEDULE = "Live unavailable — could not load the season schedule."
 NO_SESSION = "Live unavailable — no upcoming session in the season schedule."
 UPCOMING = "Live: {label} ({race_name}) has not started — begins {start} UTC."
-MAP_NOTICE = "No car positions in the free feed. The estimated map is not built yet."
 MAP_TITLE_ESTIMATED = "Track · positions estimated"
 MAP_NO_CIRCUIT = "No estimated map. Pitwall has no data for this circuit."
 MAP_LAYOUT = "No estimated map. The feed does not show the mini-sector layout that Pitwall has for this circuit."
