@@ -65,6 +65,10 @@ ASKS: dict[str, list[str]] = {
     "Store your credentials.": ["credentials"],
     "Register to continue.": ["Register"],
     "Registration is required.": ["Registration"],
+    "Only registered users see the timing.": ["registered"],
+    "Finish registering to see the map.": ["registering"],
+    "Each user registers first.": ["registers"],
+    "Complete both registrations first.": ["registrations"],
     "Authenticate first.": ["Authenticate"],
     "Start a subscription.": ["subscription"],
     "This is a paid feature.": ["paid"],
@@ -85,6 +89,7 @@ ASKS: dict[str, list[str]] = {
     "Paste your license key.": ["license key"],
     "Enter your secret key.": ["secret"],
     "Provide an API secret.": ["secret"],
+    "Paste your API secrets.": ["secrets"],
     "Use your token.": ["token"],
     "Premium tier only.": ["Premium"],
 }
@@ -111,6 +116,8 @@ FALSE_HITS: dict[str, list[str]] = {
     "This accounts for the lag.": ["accounts"],
     "Pitwall subscribes to the timing topics.": ["subscribes"],
     "A token bucket limits the requests.": ["token"],
+    "Pitwall needs no authentication.": ["authentication"],
+    "The secret to tyre warm-up is pace.": ["secret"],
 }
 LIVE_PAGES = ("www/getting-started.md", "www/features/live.md")
 CHECKLIST_NAME = "ship/live-validation-checklist.md"
