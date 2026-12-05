@@ -148,7 +148,7 @@ class FeedSource:
     def __init__(self, options: FeedOptions = FeedOptions(), *, now: Callable[[], datetime] | None = None) -> None:  # noqa: B008 - FeedOptions is a frozen dataclass, so the shared default is safe
         self._options = options
         self._now = now or _utc_now
-        self._book = MapBook({}, frozenset())
+        self._book = MapBook({}, {})
         self._map = LiveMap.empty()
         self._last_change_at: datetime | None = None
         self._connection = 0
@@ -225,7 +225,7 @@ class FeedSource:
 
         A snapshot sets the known key. A change with no valid key, or the first valid key, is no switch. A switch starts a
         new generation (the screen then drops its folded state), clears the restart notice so that the screen shows no
-        second toast, and opens the map again from the merged state, which clears the crossings of the old session.
+        second toast, resets the pit rows of the book (the only reset of a pit count), and opens the map again from the merged state, which clears the crossings of the old session.
         The loader runs at most once for one change, because `observe` finds the map already at the new circuit key.
         Return True for a switch.
         """
@@ -239,6 +239,7 @@ class FeedSource:
         if known is not None and known != key:
             self.generation += 1
             self.notice = None
+            self._book = MapBook({}, self._book.messages)
             self._map = LiveMap.open(event.state, self._options.tracks)
         return known is not None and known != key
 

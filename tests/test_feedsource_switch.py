@@ -135,6 +135,16 @@ async def test_a_key_change_with_a_name_takes_the_new_name_and_type():
     assert seen[1][1] == ("Qualifying", "Qualifying")
 
 
+async def test_a_session_switch_resets_the_pit_book_only():
+    rig = make_rig(Conn(script=_practice_key_change({"Key": 11999})))
+
+    seen = await _observe(rig.source, 2, lambda source: (len(source._book.rows), len(source._book.messages)))
+
+    assert seen[0][1][0] == 22
+    assert seen[0][1][1] > 0
+    assert seen[1][1] == (0, seen[0][1][1])
+
+
 async def test_a_switch_clears_the_restart_notice():
     bad = sse(change_record("WeatherData", {"AirTemp": "20"}, "not a time"))
     records = switch_records()

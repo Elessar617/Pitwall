@@ -12,6 +12,7 @@ from pitwall.feedsource.mapping import (
     MAX_PIT_EVENTS,
     DriverRow,
     MapBook,
+    as_items,
     book_from_state,
     change_events,
     driver_row,
@@ -549,7 +550,7 @@ def test_session_key_of_reads_an_int_key_only(topic, expected):
 KEY_FRAME = {"NoEntries": [0, 0, 0], "SessionPart": 0, "Lines": {}, "Withheld": False, "_kf": True}
 
 
-def test_a_timing_key_frame_empties_the_book_rows():
+def test_a_timing_key_frame_keeps_the_book_rows():
     state = fixture_snapshot_state()
     book = book_from_state(state)
     assert len(book.rows) == 22
@@ -558,19 +559,82 @@ def test_a_timing_key_frame_empties_the_book_rows():
     book1, events1 = change_events(book, reset)
     add_one = _event(reset.state, "TimingData", {"Lines": {"1": {"Position": "2"}}})
     book2, events2 = change_events(book1, add_one)
-    add_three = _event(add_one.state, "TimingData", {"Lines": {"3": {"Position": "1"}}})
-    book3, events3 = change_events(book2, add_three)
-    again = _event(add_three.state, "TimingData", {"Lines": {"1": {"Position": "2"}}})
-    book4, events4 = change_events(book3, again)
+    again = _event(add_one.state, "TimingData", {"Lines": {"1": {"Position": "2"}}})
+    book3, events3 = change_events(book2, again)
 
     assert reset.state.topics["TimingData"]["_kf"] is True
-    assert (book1.rows, events1) == ({}, [])
+    assert (book1.rows, events1) == (book.rows, [])
     assert book1.messages == book.messages
     assert _kinds(events2) == [("position", 1)]
-    assert sorted(book2.rows) == [1]
-    assert _kinds(events3) == [("position", 3)]
-    assert sorted(book3.rows) == [1, 3]
-    assert (book4, events4) == (book3, [])
+    assert len(book2.rows) == 22
+    assert book2.rows[1].pits == book.rows[1].pits == 2
+    assert (book3, events3) == (book2, [])
+
+
+def test_a_key_frame_with_the_same_pit_count_emits_no_pit_event():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    frame = _event(state, "TimingData", {**copy.deepcopy(dict(state.topics["TimingData"])), "_kf": True})
+
+    new_book, events = change_events(book, frame)
+
+    assert sum(row.pits or 0 for row in book.rows.values()) > 0
+    assert events == []
+    assert new_book.rows == book.rows
+
+
+def test_a_key_frame_that_the_merge_dropped_keeps_the_book():
+    state = state_of(TimingData={"Lines": {"5": {"Position": "3", "NumberOfLaps": 7, "NumberOfPitStops": 1}}})
+    book = book_from_state(state)
+    dropped = FeedEvent(
+        "change", 1, "TimingData", {"Lines": {}, "_kf": True}, datetime(2026, 12, 4, 13, 46, tzinfo=UTC), state
+    )
+
+    new_book, events = change_events(book, dropped)
+
+    assert len(book.rows) == 1
+    assert len(new_book.rows) == 1
+    assert events == []
+
+
+def test_a_pit_count_that_reads_none_and_returns_emits_no_pit_event():
+    state = state_of(TimingData={"Lines": {"5": {"Position": "3", "NumberOfLaps": 7}}})
+    book = _pit_book(2)
+    lost = _event(state, "TimingData", {"Lines": {"5": {"NumberOfPitStops": None}}})
+    back = _event(lost.state, "TimingData", {"Lines": {"5": {"NumberOfPitStops": 2}}})
+
+    book1, events1 = change_events(book, lost)
+    book2, events2 = change_events(book1, back)
+
+    assert [e for e in events1 + events2 if e.kind == "pit"] == []
+    assert book1.rows[5].pits == book2.rows[5].pits == 2
+
+
+def test_one_change_emits_at_most_64_pit_events():
+    lines = {str(number): {"Position": str(number), "NumberOfLaps": 7} for number in range(1, 400)}
+    state = state_of(TimingData={"Lines": lines})
+    book = book_from_state(state)
+    stops = {"Lines": {str(number): {"NumberOfPitStops": 1} for number in range(1, 400)}}
+
+    new_book, events = change_events(book, _event(state, "TimingData", stops))
+
+    assert len([e for e in events if e.kind == "pit"]) == 64
+    assert len(new_book.rows) == 399
+    snapshot = state_of(TimingData={"Lines": {k: {**v, "NumberOfPitStops": 1} for k, v in lines.items()}})
+    assert [e for e in snapshot_events(snapshot, datetime(2026, 12, 4, 13, 50, tzinfo=UTC)) if e.kind == "pit"] == []
+
+
+def test_a_message_at_a_reused_index_with_a_new_text_emits_one_event():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    change = {"Messages": {"0": {"Message": "A NEW TEXT AT INDEX 0"}}}
+    first = _event(state, "RaceControlMessages", change)
+
+    book1, events = change_events(book, first)
+    book2, again = change_events(book1, _event(first.state, "RaceControlMessages", change))
+
+    assert [(e.kind, e.payload.message) for e in events] == [("race_control", "A NEW TEXT AT INDEX 0")]
+    assert (book2, again) == (book1, [])
 
 
 def test_a_race_control_key_frame_emits_the_message_at_a_reused_index():
@@ -585,10 +649,10 @@ def test_a_race_control_key_frame_emits_the_message_at_a_reused_index():
     book2, events2 = change_events(book1, later)
 
     assert [(e.kind, e.payload.message) for e in events] == [("race_control", "GREEN LIGHT - PIT EXIT OPEN")]
-    assert book1.messages == frozenset({0})
+    assert set(book1.messages) == {0}
     assert book1.rows == book.rows
     assert [e.payload.message for e in events2] == ["NEXT"]
-    assert book2.messages == frozenset({0, 1})
+    assert set(book2.messages) == {0, 1}
 
 
 @pytest.mark.parametrize("marker", [False, "true", 1, None], ids=["False", "text", "one", "None"])
@@ -596,7 +660,7 @@ def test_a_change_without_a_key_frame_keeps_the_book(marker):
     state = fixture_snapshot_state()
     book = book_from_state(state)
     timing = _event(state, "TimingData", {"Lines": {"1": {"Position": "2"}}, "_kf": marker})
-    old_message = {"Utc": "2026-12-04T13:45:28", "Category": "Other", "Message": "CAR 87 DELETED"}
+    old_message = dict(as_items(state.topics["RaceControlMessages"]["Messages"])[0])
     control = _event(state, "RaceControlMessages", {"Messages": {"0": old_message}, "_kf": marker})
 
     timing_book, timing_events = change_events(book, timing)
@@ -610,11 +674,7 @@ def test_a_change_without_a_key_frame_keeps_the_book(marker):
 
 def _pit_book(pits):
     """Return a book with one row for car 5 that holds the pit count `pits`, or no row for `None`."""
-    return (
-        MapBook({}, frozenset())
-        if pits == "no row"
-        else MapBook({5: DriverRow(3, None, None, None, 7, pits)}, frozenset())
-    )
+    return MapBook({}, {}) if pits == "no row" else MapBook({5: DriverRow(3, None, None, None, 7, pits)}, {})
 
 
 def _pit_events(old, new):
