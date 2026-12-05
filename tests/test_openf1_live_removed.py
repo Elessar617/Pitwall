@@ -107,7 +107,7 @@ def test_the_login_scan_reads_every_file_and_finds_a_planted_name(tmp_path):
     (tmp_path / "deep" / "data.json").write_text('{"x": "OPENF1_PASSWORD"}', encoding="utf-8")
     (tmp_path / "plain.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "__pycache__").mkdir()
-    (tmp_path / "__pycache__" / "skipped.pyc").write_bytes(b"OPENF1_USERNAME")
+    (tmp_path / "__pycache__" / "compiled.pyc").write_bytes(b"OPENF1_USERNAME")
 
     scanned, hits = scan_for_names(tmp_path, LOGIN_NAMES)
     real_scanned, _ = scan_for_names(SRC_PACKAGE, LOGIN_NAMES)
