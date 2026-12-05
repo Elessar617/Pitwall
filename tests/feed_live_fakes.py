@@ -20,7 +20,7 @@ from pitwall.cache.store import Source, StoreResult
 from pitwall.config import AppConfig
 from pitwall.errors import JolpicaNetworkError
 from pitwall.f1feed import DEFAULT_TOPICS, FeedError, FeedPolicy, FeedState
-from pitwall.f1feed.merge import start_state
+from pitwall.f1feed.merge import apply_change, start_state
 from pitwall.feedsource.source import FeedOptions, FeedSource, RestartPolicy
 from pitwall.models import Circuit, Race
 from pitwall.openf1.replay import ReplayTick
@@ -28,11 +28,34 @@ from pitwall.screens.feed_live import FeedLiveScreen
 from pitwall.trackmodel import load_shipped
 
 FIXTURE = Path(__file__).parent / "fixtures" / "f1feed" / "practice-2-trimmed.txt"
+SWITCH_FIXTURE = Path(__file__).parent / "fixtures" / "f1feed" / "qualifying-switch-trimmed.txt"
 
 
 def fixture_records() -> list[dict[str, Any]]:
     """Return the records of the Practice 2 fixture, one for each line."""
     return [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()]
+
+
+def switch_records() -> list[dict[str, Any]]:
+    """Return the records of the Qualifying switch fixture, one for each line. Record 1 is the handshake answer."""
+    return [json.loads(line) for line in SWITCH_FIXTURE.read_text(encoding="utf-8").splitlines()]
+
+
+def switch_script(*tail: Any) -> list[Any]:
+    """Return the switch fixture as a fake-server script: one data line for each record, then the tail items."""
+    return [sse(record) for record in switch_records()] + list(tail)
+
+
+def snapshot_after(records: list[dict[str, Any]], count: int) -> dict[str, Any]:
+    """Return a type 3 record that holds the state after the first `count` records of a fixture.
+
+    Record 2 is the snapshot, and each later record is a change. The result is a deep copy, so a test may edit it.
+    """
+    state = start_state(records[1]["result"], DEFAULT_TOPICS)
+    for record in records[2:count]:
+        topic, change, _ = record["arguments"]
+        state = apply_change(state, topic, change)
+    return {"type": 3, "invocationId": "0", "result": copy.deepcopy(dict(state.topics))}
 
 
 def fixture_snapshot_state() -> FeedState:

@@ -58,6 +58,7 @@ EXPECTED: dict[str, Any] = {
         87: 1,
     },
     "pit count total": 32,
+    "race-control messages after the switch": 8,
     "first pit count record of car 12": 91,
 }
 
@@ -89,6 +90,16 @@ def pit_counts(records: list[tuple[int, str, Any]], after: int) -> dict[int, lis
             if isinstance(body, dict) and "NumberOfPitStops" in body:
                 found.setdefault(int(car), []).append((number, body["NumberOfPitStops"]))
     return found
+
+
+def messages_after(records: list[tuple[int, str, Any]], after: int) -> int:
+    """Return the number of race-control messages that the records after `after` hold. The feed sends a list or a dict by index."""
+    total = 0
+    # Bound: one pass over the records.
+    for number, topic, change in records:
+        if topic == "RaceControlMessages" and number > after:
+            total += len(change["Messages"])
+    return total
 
 
 def first_number(records: list[tuple[int, str, Any]], wanted: str, test: Any) -> int:
@@ -127,6 +138,7 @@ def derive_pins(lines: list[str]) -> dict[str, Any]:
         "cars with a pit count after the switch": len(counts),
         "last pit count of each car": {car: pairs[-1][1] for car, pairs in sorted(counts.items())},
         "pit count total": sum(pairs[-1][1] for pairs in counts.values()),
+        "race-control messages after the switch": messages_after(records, switch),
         "first pit count record of car 12": counts[12][0][0],
     }
 

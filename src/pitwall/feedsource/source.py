@@ -27,6 +27,7 @@ from pitwall.feedsource.mapping import (
     book_from_state,
     change_events,
     drivers_from_state,
+    session_key_of,
     snapshot_events,
     stints_from_state,
 )
@@ -153,6 +154,8 @@ class FeedSource:
         self._index = 0
         self._in_a_row = 0
         self._snapshot_at: float | None = None
+        # The last SessionInfo.Key of this connection that was an int, or None before the first one.
+        self._session_key: int | None = None
         self._driver_skips = 0
         self._stint_skips = 0
         self.drivers: tuple[SessionDriver, ...] = ()
@@ -213,6 +216,26 @@ class FeedSource:
                 self.notice = None
             self._connection = event.connection
 
+    def _note_session_key(self, event: FeedEvent) -> None:
+        """Follow SessionInfo.Key. A key that differs from the known key is a session switch.
+
+        A snapshot sets the known key. A change with no valid key, or the first valid key, is no switch. A switch starts a
+        new generation (the screen then drops its folded state), clears the restart notice so that the screen shows no
+        second toast, and opens the map again from the merged state, which clears the crossings of the old session.
+        The loader runs at most once for one change, because `observe` finds the map already at the new circuit key.
+        """
+        key = session_key_of(event.state)
+        if event.kind == "snapshot":
+            self._session_key = key
+            return
+        if event.topic != "SessionInfo" or key is None:
+            return
+        known, self._session_key = self._session_key, key
+        if known is not None and known != key:
+            self.generation += 1
+            self.notice = None
+            self._map = LiveMap.open(event.state, self._options.tracks)
+
     def _tick(self, event: FeedEvent) -> ReplayTick:
         # A change always has a time stamp (the client refuses one without it). Convert it before any state changes.
         stamp = None if event.timestamp is None else _utc_stamp(event.timestamp)
@@ -230,9 +253,11 @@ class FeedSource:
             events = snapshot_events(event.state, now)
             self._book = book_from_state(event.state)
             self._map = LiveMap.open(event.state, self._options.tracks)
+            self._note_session_key(event)
         else:
             playhead = stamp or now
             self._book, events = change_events(self._book, dataclasses.replace(event, timestamp=playhead))
+            self._note_session_key(event)
             self._map.observe(event, playhead)
         self._refresh_people(event)
         self.data_head = playhead
