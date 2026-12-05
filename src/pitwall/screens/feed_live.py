@@ -15,7 +15,7 @@ from pitwall.screens.cells import plain_text
 from pitwall.screens.live_timing import LiveTimingScreen, fold_events
 from pitwall.screens.live_views import driver_styles
 from pitwall.screens.track_map import build_outline, build_projection
-from pitwall.trackmodel import draw_points
+from pitwall.trackmodel import TrackModel, draw_points
 
 # The status line shows the age of the last change. A timer moves it once for each second.
 AGE_REFRESH_S = 1.0
@@ -37,6 +37,9 @@ class FeedLiveScreen(LiveTimingScreen):
         self._options = options or FeedOptions()
         # The source of the running worker. None before it starts and after it ends.
         self._source: FeedSource | None = None
+        # The track and the text that the pane shows now. A tick that finds other values draws the pane again.
+        self._drawn_track: TrackModel | None = None
+        self._drawn_text: str | None = None
 
     def on_mount(self) -> None:
         # Textual runs this handler and then LiveTimingScreen.on_mount, which starts the worker. So no super() call.
@@ -88,6 +91,7 @@ class FeedLiveScreen(LiveTimingScreen):
         self._init_table(table)
         self._has_map = False
         self._markers = {}
+        self._drawn_track, self._drawn_text = None, None
         self._drivers, self._stints, self._styles = [], [], {}
         self._state = fold_events([])
         status.update(plain_text(notices.WAITING.format(session_name=choice.label)))
@@ -133,20 +137,25 @@ class FeedLiveScreen(LiveTimingScreen):
         return notices.data_status(source.data_head, age)
 
     def _show_map(self, source: FeedSource, table: DataTable, map_widget: Static) -> None:
-        """Build the map of the track once, take the estimated markers, and hide the pane when the terminal is narrow."""
+        """Follow the map state of the source on each tick, and hide the pane when the terminal is narrow.
+
+        Invariant: the pane draws the map only while the source has a track and no text. In every other state it shows
+        the text of the source and no outline, so an old outline never stays after the circuit or the layout changes.
+        """
         if not table.display:
             return
         self._apply_map_layout(table, map_widget)
-        track = source.map_track
-        if not self._has_map and track is not None and source.map_text is None:
-            points = draw_points(track)
-            self._projection = build_projection(points)
-            self._outline = build_outline(points, self._projection)
-            self._has_map = True
+        track, text = source.map_track, source.map_text
+        if track is not self._drawn_track or text != self._drawn_text:
+            self._drawn_track, self._drawn_text = track, text
+            self._has_map = track is not None and text is None
+            if self._has_map and track is not None:
+                points = draw_points(track)
+                self._projection = build_projection(points)
+                self._outline = build_outline(points, self._projection)
         self._markers = source.markers() if self._has_map else {}
         if not self._has_map:
-            if source.map_text is not None:
-                map_widget.update(plain_text(source.map_text))
+            map_widget.update(plain_text(text or ""))
             map_widget.border_title = MAP_TITLE if map_widget.display else ""
 
     def _refresh_display(self) -> None:

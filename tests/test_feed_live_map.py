@@ -1,13 +1,27 @@
-"""The estimated map on the feed Live screen (SPEC 24, criteria 25 to 27)."""
+"""The estimated map on the feed Live screen (SPEC 24, criteria 25 to 29 and 41)."""
 
 import asyncio
 
-from f1feed_fakes import Conn, WaitFor
-from feed_live_fakes import head_script, heartbeat_after, make_screen_rig, parts_of, show_tower, timing_only_script
+import pytest
+import rich.text
+from f1feed_fakes import Conn, Drop, WaitFor, change_record, sse
+from feed_live_fakes import (
+    circuit_key_edit,
+    edited_snapshot_script,
+    head_script,
+    heartbeat_after,
+    make_screen_rig,
+    parts_of,
+    short_layout_edit,
+    show_tower,
+    timing_only_script,
+    timing_records,
+)
 from live_screen_fakes import wait_until
 from trackmodel_fakes import golden
 
 from pitwall.feedsource import notices
+from pitwall.trackmodel import TrackProblem
 
 GLYPH = "●"
 BRAILLE_BASE = "⠀"
@@ -112,3 +126,85 @@ async def test_the_map_returns_when_the_terminal_gets_wide():
 
         assert map_widget.border_title == notices.MAP_TITLE_ESTIMATED
         assert _glyphs(map_widget) == 19
+
+
+async def _wait_for_pane_text(pilot, widget, text: str) -> None:
+    await wait_until(pilot, lambda: _plain(widget) == text, f"the pane text {text[:20]}")
+
+
+def _bad_file(_key: int) -> TrackProblem:
+    return TrackProblem("bad_file")
+
+
+MAP_PROBLEMS = {
+    "unknown-circuit": (circuit_key_edit(71), None, notices.MAP_NO_CIRCUIT),
+    "other-layout": (short_layout_edit, None, notices.MAP_LAYOUT),
+    "bad-data-file": (circuit_key_edit(70), _bad_file, notices.MAP_BAD_DATA),
+}
+
+
+@pytest.mark.parametrize(("edit", "tracks", "text"), MAP_PROBLEMS.values(), ids=MAP_PROBLEMS.keys())
+async def test_each_map_problem_shows_its_text_and_the_tower_still_works(edit, tracks, text):
+    rig = make_screen_rig(Conn(script=edited_snapshot_script(edit, WaitFor(asyncio.Event()))), tracks=tracks)
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 22)
+        _, _, map_widget = parts_of(rig)
+
+        assert map_widget.display is True
+        assert map_widget.border_title == "Track"
+        assert isinstance(map_widget.content, rich.text.Text)
+        assert map_widget.content.plain == text
+        assert map_widget.content.spans == []
+        assert table.row_count == 22
+
+
+async def test_a_reconnect_clears_the_markers_and_the_outline_follows_the_new_state():
+    gate, next_gate = asyncio.Event(), asyncio.Event()
+    first = Conn(script=timing_only_script(Drop()))
+    second = Conn(conn_id="id-2", script=[*head_script()[:2], WaitFor(gate), *timing_only_script()[2:], Drop()])
+    third = Conn(
+        conn_id="id-3", script=edited_snapshot_script(short_layout_edit, WaitFor(next_gate), WaitFor(asyncio.Event()))
+    )
+    rig = make_screen_rig(first, second, third)
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        _, _, map_widget = parts_of(rig)
+        await wait_until(pilot, lambda: _glyphs(map_widget) == 19, "19 markers")
+
+        (await rig.sleep.arrived(2.0)).release()
+        await wait_until(pilot, lambda: _glyphs(map_widget) == 0 and _braille(map_widget) == 170, "the snapshot map")
+        gate.set()
+        await wait_until(pilot, lambda: _glyphs(map_widget) == 19, "the markers return")
+
+        # The second drop in a row doubles the reconnect wait of the client.
+        (await rig.sleep.arrived(4.0)).release()
+        await _wait_for_pane_text(pilot, map_widget, notices.MAP_LAYOUT)
+        assert _braille(map_widget) == 0
+        assert map_widget.border_title == "Track"
+
+
+async def test_the_pane_follows_a_circuit_switch_without_a_new_snapshot():
+    gate = asyncio.Event()
+    changes = timing_records()
+    switch = change_record("SessionInfo", {"Meeting": {"Circuit": {"Key": 71}}}, changes[99]["arguments"][2])
+    script = [
+        *head_script(),
+        *(sse(r) for r in changes[:100]),
+        WaitFor(gate),
+        sse(switch),
+        *(sse(r) for r in changes[100:]),
+        WaitFor(asyncio.Event()),
+    ]
+    rig = make_screen_rig(Conn(script=script))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        _, _, map_widget = parts_of(rig)
+        await wait_until(pilot, lambda: _glyphs(map_widget) >= 1, "a marker before the switch")
+        assert map_widget.border_title == notices.MAP_TITLE_ESTIMATED
+        assert _braille(map_widget) > 0
+
+        gate.set()
+        await _wait_for_pane_text(pilot, map_widget, notices.MAP_NO_CIRCUIT)
+
+        assert map_widget.border_title == "Track"
+        assert _braille(map_widget) == 0

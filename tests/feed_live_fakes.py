@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import copy
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from pitwall.feedsource.source import FeedOptions, FeedSource, RestartPolicy
 from pitwall.models import Circuit, Race
 from pitwall.openf1.replay import ReplayTick
 from pitwall.screens.feed_live import FeedLiveScreen
+from pitwall.trackmodel import load_shipped
 
 FIXTURE = Path(__file__).parent / "fixtures" / "f1feed" / "practice-2-trimmed.txt"
 
@@ -115,21 +117,45 @@ def fixture_script(*tail: Any) -> list[Any]:
     return [sse(record) for record in fixture_records()] + list(tail)
 
 
+def timing_records() -> list[dict[str, Any]]:
+    """Return the 200 TimingData change records of the fixture, in feed order."""
+    return [r for r in fixture_records()[2:] if r.get("type") == 1 and r["arguments"][0] == "TimingData"]
+
+
+def edited_snapshot_script(edit: Callable[[dict[str, Any]], None], *tail: Any) -> list[Any]:
+    """Return the handshake answer and the snapshot of the fixture with `edit` applied to its result, then the tail."""
+    records = copy.deepcopy(fixture_records())
+    edit(records[1]["result"])
+    return [sse(records[0]), sse(records[1]), *tail]
+
+
+def circuit_key_edit(key: int) -> Callable[[dict[str, Any]], None]:
+    """Return an edit of a snapshot result that sets the circuit key."""
+
+    def edit(result: dict[str, Any]) -> None:
+        result["SessionInfo"]["Meeting"]["Circuit"]["Key"] = key
+
+    return edit
+
+
+def short_layout_edit(result: dict[str, Any]) -> None:
+    """Edit a snapshot result so that every driver lists 5, 9 and 9 mini-sectors."""
+    for body in result["TimingData"]["Lines"].values():
+        body["Sectors"][2]["Segments"].pop()
+
+
 def timing_only_script(*tail: Any) -> list[Any]:
     """Return the handshake answer, the snapshot and the 200 TimingData changes of the fixture, then the tail items.
 
     The full fixture ends 26 minutes after its last crossing, so every marker is stale at its end. This script ends
     at the last TimingData change, where 19 drivers have a marker.
     """
-    records = fixture_records()
-    changes = [r for r in records[2:] if r.get("type") == 1 and r["arguments"][0] == "TimingData"]
-    return [sse(record) for record in [*records[:2], *changes]] + list(tail)
+    return [sse(record) for record in [*fixture_records()[:2], *timing_records()]] + list(tail)
 
 
 def heartbeat_after(seconds: float) -> bytes:
     """Return a Heartbeat change, stamped `seconds` after the last TimingData change of the fixture."""
-    changes = [r for r in fixture_records()[2:] if r.get("type") == 1 and r["arguments"][0] == "TimingData"]
-    moment = datetime.fromisoformat(changes[-1]["arguments"][2]) + timedelta(seconds=seconds)
+    moment = datetime.fromisoformat(timing_records()[-1]["arguments"][2]) + timedelta(seconds=seconds)
     stamp = moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     return sse(change_record("Heartbeat", {"Utc": stamp}, stamp))
 
@@ -190,7 +216,7 @@ def make_rig(
         monotonic=clock,
         policy=FeedPolicy(**policy),
         restart=restart or RestartPolicy(),
-        **({} if tracks is None else {"tracks": tracks}),
+        tracks=load_shipped if tracks is None else tracks,
     )
     return Rig(fake, FeedSource(options, now=now), sleep, clock, now, transport)
 
@@ -296,13 +322,23 @@ def open_races(*, at: datetime = NOW0) -> list[Race]:
 
 
 def make_screen_rig(
-    *connections: Conn, races: list[Race] | None = None, store: FakeStore | None = None, **policy: Any
+    *connections: Conn,
+    races: list[Race] | None = None,
+    store: FakeStore | None = None,
+    tracks: Callable[[int], Any] | None = None,
+    **policy: Any,
 ) -> ScreenRig:
-    """Build the app with the feed screen as its `live` screen. No request leaves the process."""
+    """Build the app with the feed screen as its `live` screen, with `tracks` as the track loader. No request leaves the process."""
     fake = FakeFeed(*connections)
     transport = RecordingTransport(fake.transport())
     sleep, clock, now = ManualSleep(), FakeClock(), FakeNow(NOW0)
-    options = FeedOptions(transport=transport, sleep=sleep, monotonic=clock, policy=FeedPolicy(**policy))
+    options = FeedOptions(
+        transport=transport,
+        sleep=sleep,
+        monotonic=clock,
+        policy=FeedPolicy(**policy),
+        tracks=load_shipped if tracks is None else tracks,
+    )
     the_store = store or FakeStore(open_races() if races is None else races)
     config = AppConfig(season=2026, live=True, live_source="feed")
     app = PitwallApp(config, store=the_store, now=now, feed_options=options)  # ty: ignore[invalid-argument-type] - FakeStore has the three methods of SeasonStore

@@ -7,7 +7,17 @@ from typing import Any
 
 import pytest
 from f1feed_fakes import Conn, Drop, WaitFor, change_record, sse
-from feed_live_fakes import TickPump, fixture_records, heartbeat_after, make_rig, take, timing_only_script
+from feed_live_fakes import (
+    TickPump,
+    circuit_key_edit,
+    fixture_records,
+    heartbeat_after,
+    make_rig,
+    short_layout_edit,
+    take,
+    timing_only_script,
+    timing_records,
+)
 from trackmodel_fakes import golden, golden_track
 
 from pitwall.feedsource import notices
@@ -15,10 +25,6 @@ from pitwall.feedsource.source import FeedOptions, FeedSource
 from pitwall.trackmodel import TrackProblem, load_shipped, point_at
 
 SNAPSHOT_TICKS = 201
-
-
-def _timing_records() -> list[dict[str, Any]]:
-    return [r for r in fixture_records()[2:] if r.get("type") == 1 and r["arguments"][0] == "TimingData"]
 
 
 def _script(edit: Callable[[dict[str, Any]], None], *tail: Any, gate: asyncio.Event | None = None) -> list[Any]:
@@ -29,23 +35,11 @@ def _script(edit: Callable[[dict[str, Any]], None], *tail: Any, gate: asyncio.Ev
     records = copy.deepcopy(fixture_records())
     edit(records[1]["result"])
     held = [] if gate is None else [WaitFor(gate)]
-    return [*(sse(r) for r in records[:2]), *held, *(sse(r) for r in _timing_records()), *tail]
+    return [*(sse(r) for r in records[:2]), *held, *(sse(r) for r in timing_records()), *tail]
 
 
 def _no_edit(_result: dict[str, Any]) -> None:
     """Leave the snapshot as it is."""
-
-
-def _circuit_key(key: int) -> Callable[[dict[str, Any]], None]:
-    def edit(result: dict[str, Any]) -> None:
-        result["SessionInfo"]["Meeting"]["Circuit"]["Key"] = key
-
-    return edit
-
-
-def _short_layout(result: dict[str, Any]) -> None:
-    for body in result["TimingData"]["Lines"].values():
-        body["Sectors"][2]["Segments"].pop()
 
 
 def _expected_points() -> dict[int, tuple[float, float]]:
@@ -145,7 +139,7 @@ async def test_a_restart_clears_the_crossings():
 
 async def test_a_new_snapshot_reads_the_layout_again():
     first = Conn(script=timing_only_script(Drop()))
-    second = Conn(conn_id="id-2", script=_script(_short_layout, WaitFor(asyncio.Event()), gate=asyncio.Event()))
+    second = Conn(conn_id="id-2", script=_script(short_layout_edit, WaitFor(asyncio.Event()), gate=asyncio.Event()))
     rig = make_rig(first, second)
     pump = TickPump(rig.source)
     for _ in range(SNAPSHOT_TICKS):
@@ -166,7 +160,7 @@ async def _tower_events(rig, count):
 
 async def test_unknown_circuit_leaves_the_tick_stream_unchanged():
     shipped = make_rig(Conn(script=timing_only_script(WaitFor(asyncio.Event()))))
-    unknown = make_rig(Conn(script=_script(_circuit_key(71), WaitFor(asyncio.Event()))))
+    unknown = make_rig(Conn(script=_script(circuit_key_edit(71), WaitFor(asyncio.Event()))))
 
     base = await _tower_events(shipped, SNAPSHOT_TICKS)
     other = await _tower_events(unknown, SNAPSHOT_TICKS)
@@ -208,7 +202,7 @@ def test_a_new_source_has_no_track_no_text_and_no_marker():
 
 
 async def test_a_circuit_switch_inside_one_connection_clears_the_map():
-    changes = _timing_records()
+    changes = timing_records()
     switch = change_record("SessionInfo", {"Meeting": {"Circuit": {"Key": 71}}}, changes[99]["arguments"][2])
     records = fixture_records()
     items = [sse(r) for r in [*records[:2], *changes[:100], switch, *changes[100:]]]
