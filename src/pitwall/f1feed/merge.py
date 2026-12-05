@@ -8,7 +8,8 @@ from pitwall.f1feed.errors import BAD_DELETED, BAD_INDEX, TOO_DEEP, FeedProtocol
 from pitwall.f1feed.limits import MAX_DEPTH, MAX_DICT_KEYS, MAX_LIST_ITEMS, MAX_STATE_NODES
 
 _DELETED = "_deleted"
-# `_kf` is a marker with no data. A change for a stored list ignores it.
+# A dict change with `_kf` set to True is a key frame: the whole topic of a new session. It replaces the stored topic.
+# Inside a change for a stored list, `_kf` is ignored.
 _KEY_FRAME = "_kf"
 # Stands for "no old value". It differs from None, because a None that the state holds (a padded list item) is a node.
 _MISSING: Any = object()
@@ -172,16 +173,26 @@ def _merge(old: Any, change: Any, level: int, scratch: _Scratch) -> Any:
     return _merge_dict({}, change, level, scratch)
 
 
+def _is_key_frame(change: Any) -> bool:
+    """Return True for a dict change whose `_kf` is True. False, "true", 1 and None are no key frame."""
+    return isinstance(change, dict) and change.get(_KEY_FRAME) is True
+
+
 def apply_change(state: FeedState, topic: str, change: Any) -> FeedState:
     """Return a new state with the change merged into the topic. A topic that the state did not subscribe is dropped.
 
+    A key frame change replaces the whole topic: it merges into no old value, and the node count drops the old topic.
     A change that would take the state over MAX_STATE_NODES is dropped whole and counted.
     Raise FeedProtocolError for a bad list index, a bad `_deleted` entry, or a state deeper than MAX_DEPTH.
     """
     if topic not in state.subscribed:
         return replace(state, dropped=state.dropped + 1)
     scratch = _Scratch()
-    merged = _merge(state.topics.get(topic, _MISSING), change, 1, scratch)
+    old = state.topics.get(topic, _MISSING)
+    if _is_key_frame(change):
+        scratch.nodes -= _count(old)
+        old = _MISSING
+    merged = _merge(old, change, 1, scratch)
     nodes = state.nodes + scratch.nodes
     if nodes > MAX_STATE_NODES:
         return replace(state, dropped=state.dropped + 1)

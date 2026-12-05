@@ -147,9 +147,12 @@ def test_kf_in_a_list_change_is_ignored():
 
 
 def test_kf_in_a_dict_change_stays_a_plain_key():
-    after = apply_change(state_of(LapCount={"CurrentLap": 1}), "LapCount", {"_kf": True})
+    # SPEC 25 criterion 6 changes this test: a `_kf` of True now replaces the topic, and the key stays stored as data.
+    replaced = apply_change(state_of(LapCount={"CurrentLap": 1}), "LapCount", {"_kf": True})
+    merged = apply_change(state_of(LapCount={"CurrentLap": 1}), "LapCount", {"_kf": 1})
 
-    assert after.topics["LapCount"] == {"CurrentLap": 1, "_kf": True}
+    assert replaced.topics["LapCount"] == {"_kf": True}
+    assert merged.topics["LapCount"] == {"CurrentLap": 1, "_kf": 1}
 
 
 def test_deleted_in_a_list_change_still_raises_protocol_error():
@@ -395,3 +398,111 @@ def test_node_count_stays_at_the_budget_under_the_security_probe():
     assert state.dropped > 0
     assert state.nodes == count_nodes(state.topics)
     assert state.nodes > MAX_STATE_NODES - 1_000
+
+
+def test_a_key_frame_change_replaces_the_topic():
+    state = state_of(
+        TimingData={"Lines": {"1": {"Position": "3"}, "2": {"Position": "4"}}, "NoEntries": [1, 2], "Withheld": False},
+        LapCount={"CurrentLap": 4},
+    )
+    change = {"Lines": {}, "Withheld": True, "_kf": True}
+    before = copy.deepcopy(state)
+
+    after = apply_change(state, "TimingData", change)
+
+    assert after.topics["TimingData"] == {"Lines": {}, "Withheld": True, "_kf": True}
+    assert after.topics["TimingData"] is not change
+    assert after.topics["LapCount"] == {"CurrentLap": 4}
+    assert state == before
+    assert change == {"Lines": {}, "Withheld": True, "_kf": True}
+
+
+def test_a_key_frame_change_fills_a_topic_that_the_state_does_not_hold_yet():
+    state = state_of(LapCount={"CurrentLap": 4})
+
+    after = apply_change(state, "TimingData", {"Lines": {"1": {"Position": "1"}}, "_kf": True})
+
+    assert after.topics["TimingData"] == {"Lines": {"1": {"Position": "1"}}, "_kf": True}
+    assert after.nodes == count_nodes(after.topics)
+
+
+@pytest.mark.parametrize("marker", [False, "true", 1, None], ids=["False", "text", "one", "None"])
+def test_only_true_key_frame_replaces_the_topic(marker):
+    state = state_of(TimingData={"Lines": {"1": {"Position": "3"}}, "Withheld": False})
+
+    after = apply_change(state, "TimingData", {"Lines": {"2": {"Position": "4"}}, "_kf": marker})
+
+    assert after.topics["TimingData"] == {
+        "Lines": {"1": {"Position": "3"}, "2": {"Position": "4"}},
+        "Withheld": False,
+        "_kf": marker,
+    }
+
+
+def test_a_key_frame_inside_a_nested_dict_is_data_and_not_a_marker():
+    state = state_of(TimingData={"Lines": {"1": {"Position": "3"}}, "Withheld": False})
+
+    after = apply_change(state, "TimingData", {"Lines": {"_kf": True, "2": {"Position": "4"}}})
+
+    assert after.topics["TimingData"] == {
+        "Lines": {"1": {"Position": "3"}, "_kf": True, "2": {"Position": "4"}},
+        "Withheld": False,
+    }
+
+
+def test_a_key_frame_in_a_list_change_is_ignored_and_does_not_replace_the_list():
+    state = state_of(RaceControlMessages={"Messages": [{"Message": "a"}, {"Message": "b"}], "Other": 1})
+
+    after = apply_change(state, "RaceControlMessages", {"Messages": {"_kf": True, "2": {"Message": "c"}}})
+
+    assert after.topics["RaceControlMessages"] == {
+        "Messages": [{"Message": "a"}, {"Message": "b"}, {"Message": "c"}],
+        "Other": 1,
+    }
+
+
+def test_a_key_frame_replace_keeps_the_node_count_exact():
+    state = state_of(
+        TimingData={"Lines": {"1": {"Gap": "+1", "Sectors": [1, 2]}, "2": 5}, "NoEntries": [1, 2, 3]},
+        RaceControlMessages={"Messages": [{"Message": "a"}]},
+    )
+    changes = [
+        ("TimingData", {"Lines": {}, "_kf": True}),
+        ("TimingData", {"Lines": {"7": {"Gap": "+3", "Sectors": [[1], [2]]}}}),
+        ("TimingData", {"Lines": {"9": [1, 2, 3]}, "_kf": True}),
+        ("RaceControlMessages", {"Messages": [], "_kf": True}),
+        ("PitLaneTimeCollection", {"PitTimes": {"1": {"a": 1}}, "_kf": True}),
+        ("CarData.z", {"ignored": 1, "_kf": True}),
+    ]
+
+    for topic, change in changes:
+        state = apply_change(state, topic, change)
+        assert state.nodes == count_nodes(state.topics), (topic, change)
+        assert start_state(state.topics, SUBSCRIBED).nodes == state.nodes
+
+
+def test_a_key_frame_change_over_the_node_cap_is_dropped_whole():
+    filler = {str(number): [0] * 1_000 for number in range(MAX_STATE_NODES // 1_000 - 1)}
+    state = state_of(TimingData={"Lines": filler}, LapCount={"CurrentLap": 1})
+
+    over = apply_change(state, "LapCount", {"a": list(range(3_000)), "_kf": True})
+
+    assert over.topics == state.topics
+    assert over.topics["LapCount"] == {"CurrentLap": 1}
+    assert over.dropped == state.dropped + 1
+    assert over.nodes == state.nodes
+
+
+def test_a_key_frame_replace_frees_the_nodes_of_the_old_topic_for_the_new_one():
+    filler = {str(number): [0] * 1_000 for number in range(MAX_STATE_NODES // 1_000 - 1)}
+    state = state_of(TimingData={"Lines": filler})
+    change = {"Lines": {str(number): [0] * 1_000 for number in range(MAX_STATE_NODES // 1_000 - 2)}, "_kf": True}
+
+    merged = apply_change(state, "TimingData", change)
+    plain = apply_change(state, "TimingData", {**change, "_kf": False})
+
+    assert merged.dropped == state.dropped
+    assert len(merged.topics["TimingData"]["Lines"]) == MAX_STATE_NODES // 1_000 - 2
+    assert merged.nodes == count_nodes(merged.topics)
+    assert plain.dropped == state.dropped
+    assert len(plain.topics["TimingData"]["Lines"]) == MAX_STATE_NODES // 1_000 - 1
