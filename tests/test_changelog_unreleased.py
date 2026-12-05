@@ -1,0 +1,66 @@
+"""The draft changelog of the next release names each user-visible change and holds no local path, email, count or sha."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+CHANGELOG = Path(__file__).resolve().parents[1] / "ship" / "changelog" / "unreleased.md"
+TEXT = CHANGELOG.read_text(encoding="utf-8")
+HEADINGS = ["## What's new", "## Upgrade notes", "## Known limitations"]
+CHANGES = [
+    "lone surrogates",
+    "free F1 live-timing feed",
+    "next session and its start time",
+    "stale",
+    "estimated track map",
+    "Track · positions estimated",
+    "No estimated map. Pitwall has no data for this circuit.",
+    "clears the tower and the map",
+    "session name",
+    "first pit stop",
+    "OPENF1_USERNAME",
+    "OPENF1_PASSWORD",
+    "Keychain",
+    "no login",
+    "dev.pitwall.openf1",
+    "security delete-generic-password",
+]
+
+
+def test_changelog_exists_with_the_heading_and_the_sections_in_order():
+    lines = TEXT.splitlines()
+    positions = [lines.index(heading) for heading in HEADINGS]
+
+    assert lines[0] == "# Pitwall — next release (draft)"
+    assert positions == sorted(positions)
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_changelog_names_each_user_visible_change(change):
+    assert change in TEXT
+
+
+def test_the_upgrade_notes_say_that_the_login_variables_have_no_effect():
+    notes = TEXT.split("## Upgrade notes")[1].split("## Known limitations")[0]
+
+    assert re.search(r"OPENF1_USERNAME.*OPENF1_PASSWORD.*no effect", notes, re.DOTALL)
+    assert "`username`" in notes
+    assert "`password`" in notes
+
+
+# The forms are patterns, so that this file holds no literal path or address of its own.
+FORBIDDEN_FORMS = {
+    "a local path": r"/(Users|home)/",
+    "an email address": r"[\w.+-]+@[\w-]+\.[a-z]",
+}
+
+
+@pytest.mark.parametrize("pattern", FORBIDDEN_FORMS.values(), ids=FORBIDDEN_FORMS.keys())
+def test_changelog_has_no_local_path_or_email(pattern):
+    assert re.search(pattern, TEXT) is None
+
+
+def test_changelog_has_no_test_count_and_no_commit_sha():
+    assert re.search(r"\b[0-9a-f]{7,40}\b", TEXT) is None
+    assert "passed" not in TEXT
