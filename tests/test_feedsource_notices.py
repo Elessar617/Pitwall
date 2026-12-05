@@ -1,6 +1,6 @@
 """The fixed texts of the Live screen (SPEC 23, criteria 12 and 13)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -123,6 +123,27 @@ def test_data_status_names_the_session():
         == "Live · data to 13:47:47 UTC · last change 2 min 00 s ago · Practice 3 · stale"
     )
     assert data_status(head, 119.9, "Qualifying").endswith("1 min 59 s ago · Qualifying")
+
+
+def test_data_status_survives_a_head_at_the_date_limit():
+    head = datetime(9999, 12, 31, 23, tzinfo=timezone(timedelta(hours=-5)))
+
+    text = data_status(head, 1.0)
+
+    assert text == "Live · data to --:--:-- UTC · last change 1 s ago"
+
+
+def test_the_status_name_is_cut_by_display_cells():
+    head = datetime(2026, 12, 4, 13, 45, 3, tzinfo=UTC)
+    narrow = data_status(head, 4, "N" * 64)
+    wide = data_status(head, 4, "\uff2e" * 64)
+
+    assert narrow.endswith(" · " + "N" * 23 + "\u2026")
+    assert wide.endswith(" · " + "\uff2e" * 11 + "\u2026")
+    assert data_status(head, 4, "N" * 24).endswith(" · " + "N" * 24)
+    assert data_status(head, 4, "\uff2e" * 12).endswith(" · " + "\uff2e" * 12)
+    assert data_status(head, 120, "N" * 64).endswith(" · " + "N" * 23 + "\u2026 · stale")
+    assert data_status(head, 4, "e\u0301" * 40).endswith(" · " + "e\u0301" * 23 + "\u2026")
 
 
 def test_data_status_without_a_name_is_unchanged():

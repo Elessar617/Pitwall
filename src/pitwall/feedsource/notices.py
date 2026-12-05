@@ -1,6 +1,7 @@
 """Every fixed text that the Live screen shows for the free feed. Pure: no Textual import."""
 
 import math
+import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -27,6 +28,8 @@ MAP_BAD_DATA = "No estimated map. The circuit data in Pitwall is not valid."
 STALE_AFTER_S = 120
 _MINUTE_S = 60
 _HOUR_S = 3_600
+# A session name wider than this many display cells is cut. A cut name keeps fewer cells than this, then `…`.
+STATUS_NAME_CELLS = 24
 
 # The text of a stop for each error type. Each error has a fixed text (iteration 22), so `{exc}` is safe to show.
 _STOP_TEXTS: dict[type[FeedError], Callable[[FeedError], str]] = {
@@ -57,12 +60,42 @@ def format_age(seconds: float) -> str:
     return f"{whole // _HOUR_S} h {whole % _HOUR_S // _MINUTE_S:02d} min"
 
 
+def _clock_text(moment: datetime) -> str:
+    """Return the UTC clock of a moment. A moment that has no UTC clock (year 9999 with an offset) gives `--:--:--`."""
+    try:
+        return f"{moment.astimezone(UTC):%H:%M:%S}"
+    except OverflowError:
+        return "--:--:--"
+
+
+def _cells(char: str) -> int:
+    """Return the display cells of one character: 0 for a combining mark, 2 for a wide or fullwidth one, else 1."""
+    if unicodedata.combining(char) or unicodedata.category(char) in ("Mn", "Me"):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def _cut_name(name: str) -> str:
+    """Return the name when it fits STATUS_NAME_CELLS cells. Else keep its first characters below that width, then `…`."""
+    if sum(_cells(char) for char in name) <= STATUS_NAME_CELLS:
+        return name
+    kept: list[str] = []
+    width = 0
+    # Bound: one pass over the name, which holds at most MAX_TEXT_CHARS characters.
+    for char in name:
+        width += _cells(char)
+        if width >= STATUS_NAME_CELLS:
+            break
+        kept.append(char)
+    return "".join(kept) + "…"
+
+
 def data_status(data_head: datetime, age_s: float, session: str | None = None) -> str:
     """Return the status line of a live session. It starts with `Live · `, so the screen reads it as data-bearing.
 
-    A session name that the feed reports ends the line, and ` · stale` follows it. With no name the line has no name.
+    A session name that the feed reports ends the line, cut by display cells, and ` · stale` follows it. With no name the line has no name.
     """
-    text = f"Live · data to {data_head.astimezone(UTC):%H:%M:%S} UTC · last change {format_age(age_s)} ago"
+    text = f"Live · data to {_clock_text(data_head)} UTC · last change {format_age(age_s)} ago"
     if session:
-        text = f"{text} · {session}"
+        text = f"{text} · {_cut_name(session)}"
     return f"{text} · stale" if age_s >= STALE_AFTER_S else text

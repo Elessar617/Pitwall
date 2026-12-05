@@ -6,6 +6,8 @@ import rich.text
 from f1feed_fakes import Conn, WaitFor, good_script, snapshot_record, sse
 from feed_live_fakes import (
     cells,
+    edited_snapshot_script,
+    feed_screen,
     head_script,
     make_screen_rig,
     open_feed_live,
@@ -121,3 +123,34 @@ async def test_the_table_stays_hidden_until_the_feed_lists_drivers():
         assert table.display is False
         assert map_widget.display is False
         assert table.row_count == 0
+
+
+LONG_NAME = "N" * 64
+
+
+def long_name_edit(result):
+    result["SessionInfo"]["Name"] = LONG_NAME
+
+
+async def test_the_fresh_status_line_is_one_row_at_width_80():
+    rig = make_screen_rig(Conn(script=edited_snapshot_script(long_name_edit, WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(80, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        status, _, _ = parts_of(rig)
+
+        assert status.region.height == 1
+        assert str(status.content).startswith("Live · data to 13:50:00 UTC · last change 0 s ago · NNN")
+
+
+async def test_a_stale_status_line_under_an_hour_is_one_row_at_width_100():
+    rig = make_screen_rig(Conn(script=edited_snapshot_script(long_name_edit, WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(100, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+
+        rig.now.advance(3_000)
+        feed_screen(rig)._refresh_age()
+        await pilot.pause()
+        status, _, _ = parts_of(rig)
+
+        assert status.region.height == 1
+        assert str(status.content).endswith("\u2026 · stale")
