@@ -1,7 +1,6 @@
 """Every fixed text that the Live screen shows for the free feed. Pure: no Textual import."""
 
 import math
-import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
 
@@ -29,7 +28,8 @@ STALE_AFTER_S = 120
 _MINUTE_S = 60
 _HOUR_S = 3_600
 # A session name wider than this many display cells is cut. A cut name keeps fewer cells than this, then `…`.
-STATUS_NAME_CELLS = 24
+# The longest fresh line before the name is 59 cells, and the status line is 80 cells wide at the narrowest width.
+STATUS_NAME_CELLS = 21
 
 # The text of a stop for each error type. Each error has a fixed text (iteration 22), so `{exc}` is safe to show.
 _STOP_TEXTS: dict[type[FeedError], Callable[[FeedError], str]] = {
@@ -69,25 +69,31 @@ def _clock_text(moment: datetime) -> str:
 
 
 def _cells(char: str) -> int:
-    """Return the display cells of one character: 0 for a combining mark, 2 for a wide or fullwidth one, else 1."""
-    if unicodedata.combining(char) or unicodedata.category(char) in ("Mn", "Me"):
-        return 0
-    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+    """Return the display cells of one character for the cut: 1 for printable ASCII, else 2.
+
+    Invariant: Rich gives at most 2 cells to one character and 1 cell to printable ASCII. A variation selector
+    (U+FE0F) adds at most 1 cell and U+200D adds none. So this count is never below the count of Rich or Textual,
+    for each Unicode table of Rich. The package keeps `rich` out, so the count is local.
+    """
+    return 1 if " " <= char <= "~" else 2
 
 
 def _cut_name(name: str) -> str:
-    """Return the name when it fits STATUS_NAME_CELLS cells. Else keep its first characters below that width, then `…`."""
+    """Return the name when it fits STATUS_NAME_CELLS cells. Else keep its first characters below that width, then `…`.
+
+    A cut name never ends with U+200D, because a joiner at the end would join the `…`.
+    """
     if sum(_cells(char) for char in name) <= STATUS_NAME_CELLS:
         return name
     kept: list[str] = []
     width = 0
-    # Bound: one pass over the name, which holds at most MAX_TEXT_CHARS characters.
+    # Bound: one pass over the name, which holds at most 64 characters.
     for char in name:
         width += _cells(char)
         if width >= STATUS_NAME_CELLS:
             break
         kept.append(char)
-    return "".join(kept) + "…"
+    return "".join(kept).rstrip("\u200d") + "…"
 
 
 def data_status(data_head: datetime, age_s: float, session: str | None = None) -> str:

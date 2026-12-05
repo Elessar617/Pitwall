@@ -154,3 +154,48 @@ async def test_a_stale_status_line_under_an_hour_is_one_row_at_width_100():
 
         assert status.region.height == 1
         assert str(status.content).endswith("\u2026 · stale")
+
+
+BREAK_NAMES = ["Practice\n2", "X\r\nY", "A\tB\tC\tD"]
+WIDE_NAMES = [
+    "\u2764\ufe0f" * 24,
+    "\u263a\ufe0f" * 24,
+    "\u2714\ufe0f" * 24,
+    "#\ufe0f" * 24,
+    "\u2630" * 24,
+    "\u4dc0" * 23,
+    "\U0001f468\u200d\U0001f469\u200d\U0001f467" * 9,
+    "\u00e9" * 40,
+]
+ROW_NAMES = [LONG_NAME, *BREAK_NAMES, *WIDE_NAMES]
+
+
+async def _status_rows(name, width, ages):
+    """Show the feed with the session `name`, move the fake clock to each age, and return the rows of the status line."""
+
+    def edit(result):
+        result["SessionInfo"]["Name"] = name
+
+    rig = make_screen_rig(Conn(script=edited_snapshot_script(edit, WaitFor(asyncio.Event()))))
+    rows = []
+    async with rig.app.run_test(size=(width, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        elapsed = 0
+        for age in ages:
+            rig.now.advance(age - elapsed)
+            elapsed = age
+            feed_screen(rig)._refresh_age()
+            await pilot.pause()
+            rows.append(parts_of(rig)[0].region.height)
+    return rows
+
+
+async def test_the_fresh_status_line_is_one_row_at_width_80_at_each_fresh_age():
+    assert await _status_rows(LONG_NAME, 80, [0, 59, 60, 119]) == [1, 1, 1, 1]
+    for name in ROW_NAMES[1:]:
+        assert await _status_rows(name, 80, [119]) == [1], name
+
+
+async def test_a_stale_status_line_under_an_hour_is_one_row_at_width_100_for_each_name():
+    for name in ROW_NAMES:
+        assert await _status_rows(name, 100, [3_599]) == [1], name

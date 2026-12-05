@@ -3,10 +3,12 @@
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from rich.cells import cell_len, get_character_cell_size
 
 from pitwall.f1feed import FeedDroppedError, FeedError, FeedProtocolError, FeedRefusedError, FeedTooLargeError
 from pitwall.feedsource import notices
-from pitwall.feedsource.notices import data_status, format_age, notice_for
+from pitwall.feedsource.notices import STATUS_NAME_CELLS, _cells, data_status, format_age, notice_for
+from pitwall.textsafe import without_control
 
 PINNED = {
     "CONNECTING": "Connecting to live session…",
@@ -138,12 +140,13 @@ def test_the_status_name_is_cut_by_display_cells():
     narrow = data_status(head, 4, "N" * 64)
     wide = data_status(head, 4, "\uff2e" * 64)
 
-    assert narrow.endswith(" · " + "N" * 23 + "\u2026")
-    assert wide.endswith(" · " + "\uff2e" * 11 + "\u2026")
-    assert data_status(head, 4, "N" * 24).endswith(" · " + "N" * 24)
-    assert data_status(head, 4, "\uff2e" * 12).endswith(" · " + "\uff2e" * 12)
-    assert data_status(head, 120, "N" * 64).endswith(" · " + "N" * 23 + "\u2026 · stale")
-    assert data_status(head, 4, "e\u0301" * 40).endswith(" · " + "e\u0301" * 23 + "\u2026")
+    assert narrow.endswith(" · " + "N" * 20 + "\u2026")
+    assert wide.endswith(" · " + "\uff2e" * 10 + "\u2026")
+    assert data_status(head, 4, "N" * 21).endswith(" · " + "N" * 21)
+    assert data_status(head, 4, "\uff2e" * 10).endswith(" · " + "\uff2e" * 10)
+    assert data_status(head, 120, "N" * 64).endswith(" · " + "N" * 20 + "\u2026 · stale")
+    assert data_status(head, 4, "\u00e9" * 40).endswith(" · " + "\u00e9" * 10 + "\u2026")
+    assert data_status(head, 4, "e\u0301" * 40).endswith(" · " + "e\u0301" * 6 + "e\u2026")
 
 
 def test_a_session_name_with_a_line_break_stays_on_one_line():
@@ -162,3 +165,43 @@ def test_data_status_without_a_name_is_unchanged():
         assert data_status(head, 4, name) == "Live · data to 13:45:03 UTC · last change 4 s ago"
         assert data_status(head, 120, name) == "Live · data to 13:45:03 UTC · last change 2 min 00 s ago · stale"
     assert data_status(head, 4) == data_status(head, 4, None)
+
+
+CELL_NAMES = [
+    "\u2764\ufe0f" * 24,
+    "\u263a\ufe0f" * 24,
+    "\u2714\ufe0f" * 24,
+    "#\ufe0f" * 24,
+    "\u2630" * 24,
+    "\u4dc0" * 23,
+    "\U0001f468\u200d\U0001f469\u200d\U0001f467" * 9,
+    "\u00e9" * 40,
+]
+RICH_VERSIONS = ["4.1.0", "latest"]
+# Rich reads one character at a time. These ranges hold each code point that a feed name can carry.
+CELL_RANGES = [range(0x20, 0x40000), range(0xE0000, 0xE01F0)]
+
+
+def test_the_cell_count_is_never_below_the_rich_count():
+    kept = [
+        char
+        for chars in CELL_RANGES
+        for char in map(chr, chars)
+        if not 0xD800 <= ord(char) < 0xE000 and without_control(char) == char
+    ]
+
+    for version in RICH_VERSIONS:
+        below = [char for char in kept if get_character_cell_size(char, version) > _cells(char)]
+        assert below == []
+
+
+@pytest.mark.parametrize("version", RICH_VERSIONS)
+@pytest.mark.parametrize("name", CELL_NAMES, ids=[f"name-{n}" for n in range(len(CELL_NAMES))])
+def test_a_cut_name_fits_the_rich_cell_count(name, version):
+    head = datetime(2026, 12, 4, 13, 45, 3, tzinfo=UTC)
+    prefix = data_status(head, 4) + " \u00b7 "
+
+    part = data_status(head, 4, name).removeprefix(prefix)
+
+    assert cell_len(part, version) <= STATUS_NAME_CELLS
+    assert not part.endswith("\u200d\u2026")
