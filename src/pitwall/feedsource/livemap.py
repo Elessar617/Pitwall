@@ -22,6 +22,8 @@ MAX_SECTORS = 8
 MAX_READ_DRIVERS = 256
 # A second update of one line within this many seconds is the same crossing (the spike rule).
 DEDUP_S = 5.0
+# One change stamp moves the clock by at most this many seconds. A hostile far-future stamp cannot freeze the map.
+MAX_CLOCK_STEP_S = 150.0
 
 
 def circuit_key_of(state: FeedState) -> int | None:
@@ -38,12 +40,12 @@ def _sector_sizes(body: Any) -> tuple[int, ...] | None:
 
     Bound: at most MAX_SECTORS + 1 sectors are read, so a longer list is seen as too long and not walked.
     """
-    sectors = as_items(body.get("Sectors")) if isinstance(body, dict) else []
+    sectors = as_items(body.get("Sectors"), MAX_SECTORS + 1) if isinstance(body, dict) else []
     sizes = []
     for sector in sectors[: MAX_SECTORS + 1]:
         if not isinstance(sector, dict):
             return None
-        sizes.append(len(as_items(sector.get("Segments"))))
+        sizes.append(len(as_items(sector.get("Segments"), MAX_LAYOUT_LINES + 1)))
     return tuple(sizes) if sizes and all(sizes) else None
 
 
@@ -68,10 +70,10 @@ def _marked_segments(body: dict[Any, Any]) -> Iterator[tuple[int, int]]:
 
     Bound: at most MAX_SECTORS sectors and MAX_LAYOUT_LINES segments of each sector are read.
     """
-    for sector_index, sector in enumerate(as_items(body.get("Sectors"))[:MAX_SECTORS]):
+    for sector_index, sector in enumerate(as_items(body.get("Sectors"), MAX_SECTORS)):
         if not isinstance(sector, dict):
             continue
-        for segment_index, segment in enumerate(as_items(sector.get("Segments"))[:MAX_LAYOUT_LINES]):
+        for segment_index, segment in enumerate(as_items(sector.get("Segments"), MAX_LAYOUT_LINES)):
             status = segment.get("Status") if isinstance(segment, dict) else None
             if type(status) is int and status != 0:
                 yield sector_index, segment_index
@@ -104,7 +106,7 @@ class LiveMap:
 
     `track` is the TrackModel of the circuit, kept while the layout of the feed is not yet the one of the track.
     `text` is a MAP_* text, or None when the map works or before a snapshot. The map works when `track` is set and
-    `text` is None. `clock` is the latest change stamp in epoch seconds. The map reads no wall clock.
+    `text` is None. `clock` is the latest change stamp in epoch seconds, held to MAX_CLOCK_STEP_S ahead of the clock for each stamp. The map reads no wall clock.
     `ignored` counts the crossings that the bounds or the order rule refused. One LiveMap serves one thread.
     """
 
@@ -175,7 +177,7 @@ class LiveMap:
     def observe(self, event: FeedEvent, at: datetime) -> None:
         """Take one change event with its UTC stamp `at`. Raise ValueError when `at` is not aware.
 
-        The clock moves in every state and never goes back. A SessionInfo change with a new circuit key opens the map
+        The clock moves in every state, never goes back and moves at most MAX_CLOCK_STEP_S for one stamp. A SessionInfo change with a new circuit key opens the map
         again. While the map waits for its layout, each TimingData change reads the layout of the merged state again.
         Any `change` value is safe: the readers skip what they do not know.
         """
@@ -184,8 +186,12 @@ class LiveMap:
         if event.kind != "change":
             return
         stamp = at.timestamp()
-        if self.clock is None or stamp > self.clock:
+        # The first stamp sets the clock. Each later stamp moves it forward by at most MAX_CLOCK_STEP_S.
+        if self.clock is None:
             self.clock = stamp
+        elif stamp > self.clock:
+            self.clock = min(stamp, self.clock + MAX_CLOCK_STEP_S)
+        stamp = min(stamp, self.clock)
         if self._load is None:
             return
         if event.topic == "SessionInfo" and circuit_key_of(event.state) != self.key:

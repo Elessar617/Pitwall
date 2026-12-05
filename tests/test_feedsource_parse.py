@@ -11,6 +11,12 @@ def test_as_items_returns_a_list_as_is_with_none_items():
     assert as_items([{"a": 1}, None, 3]) == [{"a": 1}, None, 3]
 
 
+def test_as_items_builds_no_list_past_the_limit():
+    assert len(as_items({"1999": 1}, 10)) <= 10
+    assert as_items({"1": "b", "9": "j", "10": "k", "1999": 1}, 10) == [None, "b", *[None] * 7, "j"]
+    assert as_items(["a", "b", "c"], 2) == ["a", "b"]
+
+
 def test_as_items_reads_a_dict_with_digit_keys_in_index_order():
     value = {"2": "c", "0": "a", "4": "e"}
 

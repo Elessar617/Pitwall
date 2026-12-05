@@ -20,6 +20,7 @@ from trackmodel_fakes import (
 )
 
 from pitwall.f1feed import FeedEvent
+from pitwall.feedsource import livemap
 from pitwall.feedsource.livemap import (
     MAX_CROSSINGS,
     MAX_LAYOUT_LINES,
@@ -334,6 +335,57 @@ def test_the_clock_is_the_latest_change_stamp_and_never_moves_back():
     assert live.clock == T0 + 100
     _tick(live, 100.5)
     assert live.clock == T0 + 100.5
+
+
+FAR_STAMP = 4_070_908_800.0  # 2099-01-01T00:00:00Z
+
+
+def test_one_far_stamp_moves_the_clock_by_at_most_the_cap():
+    live = _ready()
+    _tick(live, 0)
+
+    live.observe(change_event("Heartbeat", {"Utc": "x"}, FAR_STAMP, make_state()), moment(FAR_STAMP))
+
+    assert live.clock is not None
+    assert T0 < live.clock <= T0 + 150.0
+
+
+def test_the_clock_recovers_within_the_cap_after_a_far_stamp():
+    live = _ready()
+    _tick(live, 0)
+    live.observe(change_event("Heartbeat", {"Utc": "x"}, FAR_STAMP, make_state()), moment(FAR_STAMP))
+
+    _tick(live, 200)
+
+    assert live.clock == T0 + 200
+
+
+def test_crossings_are_stored_at_the_capped_clock():
+    live = _ready()
+    _tick(live, 0)
+
+    live.observe(change_event("TimingData", line_change(1, 5), FAR_STAMP, make_state()), moment(FAR_STAMP))
+
+    assert live.crossings(1) == ((5, T0 + 150.0),)
+
+
+def test_the_layout_readers_pass_their_limits_to_as_items(monkeypatch):
+    sizes = []
+    real = livemap.as_items
+
+    def spy(value, *limit):
+        result = real(value, *limit)
+        sizes.append(len(result))
+        return result
+
+    monkeypatch.setattr(livemap, "as_items", spy)
+    far = {"Sectors": {"1999": {"Segments": {"1999": {"Status": 2048}}}}}
+
+    livemap.layout_of({"Lines": {"1": far}})
+    livemap.crossings_of({"Lines": {"1": far}})
+
+    assert sizes
+    assert max(sizes) <= 129
 
 
 def test_a_heartbeat_change_ages_out_a_marker_at_120_s():

@@ -65,24 +65,22 @@ def _index_of(key: Any) -> int | None:
     return int(digits)
 
 
-def as_items(value: Any) -> list[Any]:
+def as_items(value: Any, limit: int = MAX_LIST_ITEMS) -> list[Any]:
     """Return the items of a feed list. The feed sends a list, or a dict with index keys, for the same field.
 
     A list keeps its None items. A dict reads by integer key, with None for each gap. A key that is not a text
-    of ASCII digits, and an index of MAX_LIST_ITEMS or more, is ignored. Any other value gives an empty list.
-    The result holds at most MAX_LIST_ITEMS items, and the input stays as it is.
+    of ASCII digits, and an index of `limit` or more, is ignored. Any other value gives an empty list.
+    The result holds at most `limit` items, and the input stays as it is. A caller bounds `limit` by MAX_LIST_ITEMS.
     """
     if isinstance(value, list):
-        return list(value[:MAX_LIST_ITEMS])
+        return list(value[:limit])
     if not isinstance(value, dict):
         return []
     # Bound: the loop runs once for each key of the finite dict.
-    indexed = {
-        index: item for key, item in value.items() if (index := _index_of(key)) is not None and index < MAX_LIST_ITEMS
-    }
+    indexed = {index: item for key, item in value.items() if (index := _index_of(key)) is not None and index < limit}
     if not indexed:
         return []
-    return [indexed.get(index) for index in range(max(indexed) + 1)]
+    return [indexed.get(index) for index in range(min(max(indexed) + 1, limit))]
 
 
 def parse_gap(value: Any) -> float | str | None:
