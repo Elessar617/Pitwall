@@ -271,6 +271,12 @@ class FeedSource:
             self._map = LiveMap.open(event.state, self._options.tracks)
         return known is not None and known != key
 
+    @staticmethod
+    def _heartbeat_head(event: FeedEvent) -> datetime | None:
+        """Return the UTC heartbeat of a snapshot when its year is inside the model limits, else None."""
+        heartbeat = heartbeat_of(event.state)
+        return None if heartbeat is None else _utc_stamp(heartbeat)
+
     def _tick(self, event: FeedEvent) -> ReplayTick:
         # A change always has a time stamp (the client refuses one without it). Convert it before any state changes.
         stamp = None if event.timestamp is None else _utc_stamp(event.timestamp)
@@ -284,7 +290,7 @@ class FeedSource:
         if event.kind == "snapshot":
             self._note_connection(event)
             self._snapshot_at = self._options.monotonic()
-            playhead = heartbeat_of(event.state) or now
+            playhead = self._heartbeat_head(event) or now
             events = snapshot_events(event.state, now)
             self._book = book_from_state(event.state)
             self._map = LiveMap.open(event.state, self._options.tracks)

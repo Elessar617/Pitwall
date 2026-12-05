@@ -124,6 +124,22 @@ async def test_a_bad_or_missing_heartbeat_falls_back_to_now(utc):
     assert rig.source.data_head == NOW0
 
 
+@pytest.mark.parametrize(
+    ("utc", "expected"),
+    [
+        ("2100-12-31T23:00:00-05:00", NOW0),
+        ("1950-01-01T00:00:00+14:00", NOW0),
+        ("2100-12-31T18:00:00-05:00", datetime(2100, 12, 31, 23, tzinfo=UTC)),
+    ],
+)
+async def test_a_heartbeat_outside_the_model_years_falls_back_to_now(utc, expected):
+    rig = make_rig(Conn(script=edited_snapshot_script(_edit_heartbeat(utc), WaitFor(asyncio.Event()))))
+
+    await take(rig.source, 1)
+
+    assert rig.source.data_head == expected
+
+
 async def test_a_naive_heartbeat_counts_as_utc():
     rig = make_rig(
         Conn(script=edited_snapshot_script(_edit_heartbeat("2026-12-04T13:45:03"), WaitFor(asyncio.Event())))
