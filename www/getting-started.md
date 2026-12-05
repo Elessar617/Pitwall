@@ -47,27 +47,21 @@ $ pitwall --demo
 Add `--replay-speed 10` to slow the demo relative to the default ×60 playback.
 To play another recording, use `pitwall --replay DIR`.
 
-**Live mode.** Follow an in-progress session from the OpenF1 live API. Live data
-needs an OpenF1 subscription. Set the two login variables before you start
-Pitwall:
+**Live mode.** Follow an in-progress session on the free F1 live-timing feed.
+Live timing and the estimated track map are free. Pitwall needs no account and no login.
 
 ```console
-$ export OPENF1_USERNAME=<your OpenF1 username>
-$ export OPENF1_PASSWORD=<your OpenF1 password>
 $ pitwall --live
 ```
 
-Set both or neither. Without a login, OpenF1 refuses Pitwall during a session,
-and the screen shows `Live unavailable — OpenF1 refused access (HTTP 401).` with
-the names of the two variables.
+The car positions on the map are estimates. Only the Yas Marina circuit has map data. F1 does not document this feed for other programs, so F1 can change or close it.
 
 Outside a session you'll get an honest status line instead of a spinner — for
-example `Live unavailable — latest session (Race) ended 15:00 UTC.`
+example `Live: Race (Abu Dhabi Grand Prix) has not started — begins 2026-12-06 13:00 UTC.`
 
-!!! note "Data freshness"
-    OpenF1's location telemetry can lag a session by days, so the track map may
-    legitimately sit out a live race even while timing flows. The replay mode
-    is the reliable demo.
+!!! note "Estimated map"
+    The map of a live session is an estimate. The map can be missing while
+    timing flows. The replay mode is the reliable demo.
 
 ## Exit codes
 

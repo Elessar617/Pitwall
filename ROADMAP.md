@@ -7,7 +7,7 @@ Pitwall has three parts, and each one works today: the season tracker (v0.1.0), 
 | Item | State |
 |---|---|
 | PyPI release | Version 0.4.0 is ready, and it is not published. The name `pitwall` belongs to another project, so the package name is `pitwall-f1`. The tag `v0.4.0` starts the release workflow. Before the tag, the owner does the first steps of `ship/release-checklist.md`. |
-| Check at a real live session | Open. `scripts/live_probe.py` does the [live checklist](ship/live-validation-checklist.md) with no person present and writes one verdict for each check. A full check needs an OpenF1 subscription, because OpenF1 refuses a client with no login during a session. The last sessions of 2026 are on 4 to 6 December in Abu Dhabi. |
+| Check at a real live session | Open. The [live checklist](ship/live-validation-checklist.md) lists the manual checks at a real session on the free feed. The unattended probe for the free feed comes in iteration 27. The last sessions of 2026 are on 4 to 6 December in Abu Dhabi. |
 
 ## Near term
 
@@ -24,7 +24,7 @@ Pitwall has three parts, and each one works today: the season tracker (v0.1.0), 
 ## Not planned
 
 - **A layout below 80×24.** Pitwall is for a standard terminal. The fixed split is a design decision.
-- **The speed of the official feeds.** The public data of OpenF1 arrives later than the official feeds. Pitwall shows the age of its data and does not hide the delay.
+- **The speed of the official feeds.** Pitwall reads the official live feed of F1. It shows the age of its data and does not hide the delay.
 - **A mobile or graphical version.** Pitwall is a terminal program on purpose.
 
 ## Code follow-ups

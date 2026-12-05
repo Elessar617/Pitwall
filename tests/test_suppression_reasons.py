@@ -18,7 +18,6 @@ LOGIN_FILES = [
     "src/pitwall/openf1/errors.py",
     "scripts/live_probe.py",
     "scripts/live_probe_checks.py",
-    "scripts/derive_access_literals.py",
 ]
 FILES = [
     path.relative_to(ROOT).as_posix() for folder, pattern in FOLDERS for path in sorted((ROOT / folder).glob(pattern))

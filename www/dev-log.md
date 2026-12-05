@@ -293,14 +293,11 @@ thing:
 $ pitwall --demo --replay-speed 10
 ```
 
-Genuinely-live mode (`--live`) discovers the latest session, polls each stream
-inside the OpenF1 rate limits with per-stream cursors and dedupe, and contains
-failures *per stream* — one bad poll yields an empty tick and bumps a failure
-counter rather than killing the screen. Because live behaviour cannot be
-exercised deterministically in CI, it ships with an operator-run validation
-checklist instead. Since v0.4.0 a probe can run that checklist with no person
-present, and live mode logs in to OpenF1, because OpenF1 refuses a client with
-no login during a session.
+Genuinely-live mode (`--live`) first polled OpenF1 inside its rate limits with
+per-stream cursors and dedupe, and contained failures *per stream*. Because live
+behaviour cannot be exercised deterministically in CI, it ships with an
+operator-run validation checklist instead. This changed after v0.4.0: `--live`
+now reads the free F1 live-timing feed and needs no login.
 
 `v0.2.0` was fixed-width at first (an 80×24 split). Responsive widths were
 deferred on purpose — a note for later, not a blocker for shipping.

@@ -62,11 +62,14 @@ $ pitwall --demo --replay-speed 10
 
 ## Live mode
 
-`pitwall --live` discovers the latest session from OpenF1 and polls it once every
-15 seconds, with per-stream cursors and deduplication. This keeps it below the
-OpenF1 limits of 30 requests per minute and 3 requests per second. Failures
-degrade per-stream — one bad poll never kills the screen.
+`pitwall --live` follows the open session on the free F1 live-timing feed.
+Pitwall picks the session from the season schedule. Before a session starts,
+the screen shows the next session and its start time. A bad answer from the
+feed never kills the screen.
 
-Live data needs an OpenF1 subscription. Set `OPENF1_USERNAME` and
-`OPENF1_PASSWORD` before you start Pitwall. Without a login, OpenF1 refuses
-Pitwall during a session, and the screen says so.
+Live timing and the estimated track map are free. Pitwall needs no account and no login.
+
+The car positions on the map are estimates. Only the Yas Marina circuit has map data. At any other circuit the map pane shows a short text, and the
+tower still works.
+
+F1 does not document this feed for other programs, so F1 can change or close it.

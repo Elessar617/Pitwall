@@ -27,11 +27,10 @@ recorded race.
   Cache-first from the [Jolpica F1 API](https://github.com/jolpica/jolpica-f1):
   instant startup, graceful offline degradation.
 - **Live timing & track map** — a timing tower with team-coloured driver codes
-  beside a circuit outline **drawn from the cars' own telemetry** via
-  [OpenF1](https://openf1.org/), rendered in braille at terminal resolution —
-  every car a marker in its team colour. Battle views (`v`) focus the lead
-  fight, the podium, or the points battle. Works live (`--live`, with an OpenF1
-  subscription) or against a recorded replay that ships in the package.
+  beside a track map, rendered in braille at terminal resolution — every car a
+  marker in its team colour. Battle views (`v`) focus the lead fight, the
+  podium, or the points battle. Works live (`--live`, free) or against a
+  recorded replay that ships in the package.
 - **Strategy mini-game** — commit a tyre + pit plan before lights out, answer
   pit-window prompts mid-race, get scored against what the driver actually did.
   The game plays on a recorded replay. Play during a live session is on the
@@ -64,27 +63,15 @@ map (press `v` to cycle battle views), `g` to play the strategy game. Keys:
 `s` schedule · `n` standings · `r` results · `p` profiles · `l` live ·
 `g` game · `v` views · `q` quit.
 
-## Live data and your OpenF1 login
+## Live data is free
 
-Live data needs an OpenF1 subscription. During a live session OpenF1 refuses a request without a login. Then `pitwall --live` shows this text:
+Live timing and the estimated track map are free. Pitwall needs no account and no login.
 
-`Live unavailable — OpenF1 refused access (HTTP 401). Live data needs an OpenF1 subscription: set OPENF1_USERNAME and OPENF1_PASSWORD.`
+`uv run pitwall --live` reads the free F1 live-timing feed. Pitwall picks the open session from the season schedule.
 
-Past sessions of 2023 and later are free without a login (source: <https://openf1.org/docs/>).
+The car positions on the map are estimates. Only the Yas Marina circuit has map data. At any other circuit the map pane shows a short text, and the tower still works.
 
-To log in, set two environment variables before you start Pitwall:
-
-```bash
-export OPENF1_USERNAME=<your OpenF1 username>
-export OPENF1_PASSWORD=<your OpenF1 password>
-uv run pitwall --live
-```
-
-Set both or neither. If you set only one, Pitwall stops and tells you which one is missing. Pitwall reads the two values from the environment only. It writes nothing to disk, and no command-line option takes a password.
-
-If `OPENF1_USERNAME` or `OPENF1_PASSWORD` is not valid UTF-8 text, Pitwall ends the start with code 2 and names the variable.
-
-Pitwall polls once every 15 seconds. This keeps it below the OpenF1 limits of 30 requests per minute and 3 requests per second.
+F1 does not document this feed for other programs, so F1 can change or close it. If the feed stops, the Live screen says so.
 
 ## Development
 
@@ -107,7 +94,9 @@ ends — see the [dev log](https://elessar617.github.io/Pitwall/dev-log/).
 - [**Jolpica-F1**](https://github.com/jolpica/jolpica-f1) — schedule, standings,
   results, rosters (the Ergast successor).
 - [**OpenF1**](https://openf1.org/) — laps, intervals, positions, stints, pit
-  stops, race control, and car location telemetry.
+  stops, race control, and car location telemetry for the recorded replay.
+- **F1 live-timing feed** — live timing and the estimated map of `--live`. F1
+  publishes it for its own timing screens.
 
 ## Acknowledgments
 

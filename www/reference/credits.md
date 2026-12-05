@@ -5,12 +5,14 @@
 - **[Jolpica F1](https://github.com/jolpica/jolpica-f1)** — season data:
   schedule, standings, results, drivers, constructors. The community successor
   to the Ergast API.
-- **[OpenF1](https://openf1.org/)** — live and historical telemetry: laps,
-  intervals, positions, stints, pit stops, race control, and car location.
+- **[OpenF1](https://openf1.org/)** — historical telemetry for the recorded
+  replay: laps, intervals, positions, stints, pit stops, race control, and car
+  location.
+- **F1 live-timing feed** — the free feed that F1 publishes for its own timing
+  screens. Pitwall reads it for live timing and the estimated map. F1 does not
+  document it for other programs.
 
-Pitwall caches season data locally (SQLite) and polls live data once every 15
-seconds, below the OpenF1 limits of 30 requests per minute and 3 requests per
-second.
+Pitwall caches season data locally (SQLite).
 
 ## Built with
 

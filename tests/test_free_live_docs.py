@@ -1,0 +1,192 @@
+"""The docs say that live timing and the estimated map are free, and the live checklist names each feed text."""
+
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+
+from pitwall.f1feed import FeedRefusedError
+from pitwall.f1feed.client import BASE_URL
+from pitwall.feedsource import notices
+
+ROOT = Path(__file__).resolve().parent.parent
+FREE = "Live timing and the estimated track map are free. Pitwall needs no account and no login."
+EST = "The car positions on the map are estimates."
+YAS = "Only the Yas Marina circuit has map data."
+CLOSE = "F1 does not document this feed for other programs, so F1 can change or close it."
+PHRASES = (FREE, EST, YAS, CLOSE)
+FORBIDDEN = (
+    "OpenF1 subscription",
+    "OPENF1_USERNAME",
+    "OPENF1_PASSWORD",
+    "once every 15 seconds",
+    "requests per minute",
+)
+OLD_LOGIN_PATTERN = re.compile(
+    r"OPENF1_USERNAME|OPENF1_PASSWORD|OpenF1 subscription|OpenF1 login|requests per minute|once every 15 seconds"
+    r"|api\.openf1\.org|Keychain"
+)
+LIVE_PAGES = ("www/getting-started.md", "www/features/live.md")
+CHECKLIST_NAME = "ship/live-validation-checklist.md"
+DATA_HEAD = datetime(2026, 12, 4, 13, 45, 38, tzinfo=UTC)
+# The sample value of each placeholder in a text of notices.
+SAMPLES: dict[str, dict[str, str]] = {
+    "WAITING": {"session_name": "Practice 2"},
+    "RESTARTING": {"n": "1", "m": "3"},
+    "STOP_REFUSED": {"exc": str(FeedRefusedError(403))},
+    "UPCOMING": {"label": "Race", "race_name": "Abu Dhabi Grand Prix", "start": "2026-12-06 13:00"},
+}
+FIXED_NAMES = (
+    "CONNECTING",
+    "STOP_PROTOCOL",
+    "STOP_TOO_LARGE",
+    "STOP_DROPPED",
+    "NO_SCHEDULE",
+    "NO_SESSION",
+    "MAP_TITLE_ESTIMATED",
+    "MAP_NO_CIRCUIT",
+    "MAP_LAYOUT",
+    "MAP_BAD_DATA",
+)
+
+
+def _read(name: str) -> str:
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def _page(name: str) -> str:
+    """The text of a tracked page with each run of white space as one space, so a line break hides no sentence."""
+    return " ".join(_read(name).split())
+
+
+def _constant_names() -> set[str]:
+    return {name for name, value in vars(notices).items() if name.isupper() and isinstance(value, str)}
+
+
+def _section(text: str, heading: str) -> str:
+    """Return the text from a heading line to the next heading of the same level."""
+    start = text.index(heading)
+    end = text.find("\n## ", start + len(heading))
+    return text[start:] if end == -1 else text[start:end]
+
+
+def test_the_readme_says_live_is_free():
+    readme = _read("README.md")
+    page = _page("README.md")
+
+    assert "\n## Live data is free\n" in readme
+    assert [phrase for phrase in PHRASES if phrase not in page] == []
+    assert [text for text in FORBIDDEN if text in page] == []
+    assert "Past sessions of 2023 and later are free without a login" not in page
+
+
+def test_the_readme_names_the_feed_as_a_source():
+    section = " ".join(_section(_read("README.md"), "## Data sources").split())
+
+    assert "F1 live-timing feed" in section
+    assert "live timing and the estimated map" in section
+    assert "OpenF1" in section
+    assert "recorded replay" in section
+
+
+@pytest.mark.parametrize("name", LIVE_PAGES)
+def test_each_site_page_about_live_mode_says_it_is_free(name):
+    page = _page(name)
+
+    assert [phrase for phrase in PHRASES if phrase not in page] == []
+    assert [text for text in FORBIDDEN if text in page] == []
+
+
+def test_the_site_index_says_live_is_free():
+    page = _page("www/index.md")
+
+    assert "free F1 live-timing feed" in page
+    assert "subscription" not in page
+
+
+def test_the_credits_name_the_feed():
+    page = _page("www/reference/credits.md")
+
+    assert "F1 live-timing feed" in page
+    assert "requests per minute" not in page
+
+
+def test_the_roadmap_row_names_the_feed_path():
+    text = _read("ROADMAP.md")
+    (row,) = [line for line in text.splitlines() if line.startswith("| Check at a real live session |")]
+    (speed,) = [line for line in text.splitlines() if line.startswith("- **The speed of the official feeds.**")]
+
+    assert "free feed" in row
+    assert "subscription" not in text
+    assert "scripts/live_probe.py" not in text
+    assert "OpenF1" not in speed
+    assert "arrives later" not in speed
+
+
+def test_the_dev_log_says_live_mode_is_free_now():
+    text = _read("www/dev-log.md")
+    (paragraph,) = [block for block in text.split("\n\n") if block.startswith("Genuinely-live mode")]
+    paragraph = " ".join(paragraph.split())
+
+    assert "`--live` now reads the free F1 live-timing feed and needs no login" in paragraph
+    assert "logs in to OpenF1" not in paragraph
+    assert "OpenF1's location stream is dense enough to draw a track on its own" in text
+
+
+def _checklist_rows() -> list[str]:
+    """Return the first backticked cell of each table row of the checklist."""
+    cells = [line.strip().strip("|").split("|") for line in _read(CHECKLIST_NAME).splitlines() if line.startswith("|")]
+    return [row[1].strip().strip("`") for row in cells if len(row) >= 3 and row[1].strip().startswith("`")]
+
+
+def _expected_texts() -> list[str]:
+    texts = [getattr(notices, name) for name in FIXED_NAMES]
+    texts += [getattr(notices, name).format(**sample) for name, sample in SAMPLES.items()]
+    texts += [notices.data_status(DATA_HEAD, 5.0, "Practice 2"), notices.data_status(DATA_HEAD, 130.0)]
+    return texts
+
+
+def test_the_checklist_names_each_feed_text():
+    rows = _checklist_rows()
+
+    assert _constant_names() == {*FIXED_NAMES, *SAMPLES}
+    assert [text for text in _expected_texts() if text not in rows] == []
+
+
+def test_the_checklist_names_the_feed_host_and_no_old_login():
+    checklist = _read(CHECKLIST_NAME)
+    host = urlparse(BASE_URL).hostname
+
+    assert host is not None
+    assert host in checklist
+    assert [text for text in ("OPENF1_", "api.openf1.org", "Keychain", "live_probe") if text in checklist] == []
+
+
+def test_the_checklist_has_the_return_to_the_live_screen_item():
+    item = re.search(r"^\d+\. \*\*Return to the Live screen\*\*: (.+)$", _read(CHECKLIST_NAME), re.MULTILINE)
+
+    assert item is not None
+    assert "Press `s`, then `l`." in item.group(1)
+    assert "`Connecting to live session…`" in item.group(1)
+
+
+def _public_pages() -> list[str]:
+    names = ["README.md", "ROADMAP.md", CHECKLIST_NAME]
+    names += sorted(str(path.relative_to(ROOT)) for path in (ROOT / "www").rglob("*.md") if path.name != "dev-log.md")
+    return names
+
+
+def test_no_public_page_names_the_old_login():
+    pages = _public_pages()
+
+    assert len(pages) >= 9
+    assert [name for name in pages if OLD_LOGIN_PATTERN.search(_read(name))] == []
+
+
+def test_no_public_page_states_the_old_request_rate():
+    pages = ["README.md", *sorted(str(path.relative_to(ROOT)) for path in (ROOT / "www").rglob("*.md"))]
+
+    assert len(pages) >= 8
+    assert [name for name in pages if "one request per second" in _page(name)] == []

@@ -27,11 +27,11 @@ $ uvx --from git+https://github.com/Elessar617/Pitwall pitwall
 - **Season tracker** — the full calendar with session times in UTC, drivers' and
   constructors' standings, per-round results, and team/driver profiles, served
   cache-first from the [Jolpica F1 API](https://github.com/jolpica/jolpica-f1).
-- **Live timing & track map** — a timing tower and a track outline drawn from
-  [OpenF1](https://openf1.org/) car telemetry, in braille characters at terminal
-  resolution — every car a marker in its team colour, with battle views that
-  focus the lead fight, the podium, or the points. Works live, with an OpenF1
-  subscription, or against a recorded replay that ships in the package.
+- **Live timing & track map** — a timing tower and a track map in braille
+  characters at terminal resolution — every car a marker in its team colour,
+  with battle views that focus the lead fight, the podium, or the points. Works
+  live on the free F1 live-timing feed, or against a recorded replay that ships
+  in the package.
 - **Strategy mini-game** — commit a tyre + pit plan before lights out, answer
   pit-window prompts as the race unfolds, and get scored against what the
   driver actually did. The game plays on a recorded replay.
@@ -39,7 +39,7 @@ $ uvx --from git+https://github.com/Elessar617/Pitwall pitwall
 ## Why you might like it
 
 - **It is honest about data.** Everything renders from real public telemetry and
-  timing APIs. When data lags (OpenF1 location data can trail a session), the
+  timing APIs. When data lags (the live feed can go quiet), the
   app says so instead of pretending.
 - **It is tested like it matters.** More than 2,000 offline-deterministic tests
   cover the app. Every feature shipped through an adversarial review gate.
