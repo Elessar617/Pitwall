@@ -198,14 +198,6 @@ def _parse_records(data: Any, list_name: str, entity: str, build: Callable[[dict
     return result
 
 
-def _required_timestamp(d: dict[str, Any], field: str, entity: str) -> datetime:
-    """Extract a required, non-empty field and parse it as a timestamp."""
-    val = get_required(d, field, entity)
-    if val is None or val == "":
-        raise DataParseError.malformed_coercion("datetime", field, val)
-    return parse_timestamp(val, field)
-
-
 @_openf1_parse_boundary
 def parse_drivers(data: Any) -> list[SessionDriver]:
     """Parse list of driver dictionaries into SessionDriver instances."""
@@ -347,55 +339,5 @@ def parse_location(data: Any) -> list[LocationPoint]:
             driver_number=coerce_int(get_required(d, "driver_number", "location"), "driver_number"),
             x=_limited_float(get_required(d, "x", "location"), "x", MAX_COORDINATE),
             y=_limited_float(get_required(d, "y", "location"), "y", MAX_COORDINATE),
-        ),
-    )
-
-
-@dataclass(frozen=True)
-class Session:
-    session_key: int
-    meeting_key: int
-    session_name: str
-    date_start: datetime
-    date_end: datetime
-    circuit_short_name: str | None = None
-    location: str | None = None
-
-    @property
-    def circuit_label(self) -> str | None:
-        """Name of the circuit for display, or None when the API gave none."""
-        if self.circuit_short_name is not None:
-            return self.circuit_short_name
-        return self.location
-
-
-def _lenient_label(row: dict[str, Any], key: str) -> str | None:
-    """Return a non-blank string field unchanged, else None. Never raises: the label is cosmetic."""
-    value = row.get(key)
-    if isinstance(value, str) and value.strip():
-        return value
-    return None
-
-
-@_openf1_parse_boundary
-def parse_sessions(data: Any) -> list[Session]:
-    """Parse list of session dictionaries into Session instances."""
-    # Loop Bound: Bounded by the number of dictionary items in the input list.
-    # Invariants: Every parsed Session has a valid, non-negative integer for session_key and meeting_key,
-    # a non-empty name string, and timezone-aware datetimes for date_start and date_end.
-    # Failure Modes: Raises DataParseError if data is not a list, if any list element is not a dict,
-    # if required keys are missing, if types cannot be coerced, or if datetime strings are malformed.
-    return _parse_records(
-        data,
-        "sessions",
-        "session",
-        lambda d: Session(
-            session_key=coerce_int(get_required(d, "session_key", "session"), "session_key"),
-            meeting_key=coerce_int(get_required(d, "meeting_key", "session"), "meeting_key"),
-            session_name=coerce_required_string(get_required(d, "session_name", "session"), "session_name"),
-            date_start=_required_timestamp(d, "date_start", "session"),
-            date_end=_required_timestamp(d, "date_end", "session"),
-            circuit_short_name=_lenient_label(d, "circuit_short_name"),
-            location=_lenient_label(d, "location"),
         ),
     )

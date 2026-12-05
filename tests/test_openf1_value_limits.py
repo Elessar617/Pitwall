@@ -27,12 +27,7 @@ LARGEST_REAL_COORDINATE = 16761
 HUGE = 10**400
 
 
-def session_row(start: str, end: str = GOOD_DATE) -> dict[str, Any]:
-    return {"session_key": 1, "meeting_key": 2, "session_name": "Race", "date_start": start, "date_end": end}
-
-
 DATE_PARSERS = {
-    "sessions": (models.parse_sessions, lambda value: session_row(value), "date_start"),
     "position": (models.parse_position, lambda value: {"date": value, "driver_number": 1, "position": 1}, "date"),
     "laps": (models.parse_laps, lambda value: {"driver_number": 1, "lap_number": 1, "date_start": value}, "date_start"),
 }

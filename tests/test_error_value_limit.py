@@ -11,7 +11,6 @@ from pitwall.errors import DataParseError
 from pitwall.models import coerce_float, coerce_int, coerce_position, coerce_required_string, parse_drivers
 from pitwall.openf1.errors import OpenF1DataError
 from pitwall.openf1.models import parse_drivers as parse_openf1_drivers
-from pitwall.openf1.models import parse_sessions
 
 DEEP_LEVELS = 9000
 # Measured: the longest value that a coerce path echoes from a real answer has 173 characters.
@@ -102,16 +101,6 @@ def test_a_date_of_birth_of_100000_characters_gives_a_text_of_at_most_300_charac
     assert len(str(DataParseError.malformed_dob("9" * 100000))) <= MAX_TEXT
 
 
-def parse_bad_session_key() -> None:
-    row = {"session_key": deep_list(), "meeting_key": 1, "session_name": "S", "date_start": "x", "date_end": "y"}
-    parse_sessions([row])
-
-
-def parse_bad_session_name() -> None:
-    row = {"session_key": 1, "meeting_key": 1, "session_name": deep_list(), "date_start": "x", "date_end": "y"}
-    parse_sessions([row])
-
-
 def parse_bad_driver_name() -> None:
     row = {"driver_number": 1, "name_acronym": deep_list(), "full_name": "n", "team_name": "t"}
     parse_openf1_drivers([row])
@@ -122,8 +111,6 @@ CALLERS: dict[str, Callable[[], object]] = {
     "coerce_float": lambda: coerce_float(deep_list(), "n"),
     "coerce_position": lambda: coerce_position(deep_list()),
     "coerce_required_string": lambda: coerce_required_string(deep_list(), "n"),
-    "openf1_session_key": parse_bad_session_key,
-    "openf1_session_name": parse_bad_session_name,
     "openf1_driver": parse_bad_driver_name,
 }
 

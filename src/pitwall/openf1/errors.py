@@ -9,14 +9,6 @@ class ReplayDataError(OpenF1Error):
     """Exception raised when loading or parsing replay data fails."""
 
 
-class OpenF1HttpError(OpenF1Error):
-    """Exception raised for non-200 HTTP responses from the OpenF1 API."""
-
-    def __init__(self, status: int, message: str = "") -> None:
-        super().__init__(message or f"HTTP request failed with status: {status}")
-        self.status = status
-
-
 class OpenF1DataError(DataParseError, OpenF1Error):
     """Parse failure in an OpenF1 payload — a member of BOTH error taxonomies.
 
@@ -24,32 +16,3 @@ class OpenF1DataError(DataParseError, OpenF1Error):
     JolpicaError) into the OpenF1 family so per-stream containment that
     catches OpenF1Error also contains malformed live data.
     """
-
-
-class OpenF1AccessDeniedError(OpenF1HttpError):
-    """OpenF1 answered a data request with HTTP 401 or 403.
-
-    The text holds the status only: never a header, a body or a token.
-    """
-
-    def __init__(self, status: int) -> None:
-        super().__init__(status, f"OpenF1 refused access (HTTP {status})")
-
-
-class OpenF1LoginError(OpenF1HttpError):
-    """The request for a bearer token failed.
-
-    The text holds the status only: never a username, a password or a token.
-    """
-
-    def __init__(self, status: int) -> None:
-        super().__init__(status, f"OpenF1 login failed (HTTP {status})")
-
-    @property
-    def rejected(self) -> bool:
-        """True when OpenF1 said the login request itself is wrong (4xx but not 429).
-
-        A second try with the same values cannot work. A 429, a 5xx or a bad
-        200 body may pass on the next try.
-        """
-        return 400 <= self.status < 500 and self.status != 429

@@ -1,8 +1,5 @@
 from pitwall.openf1.errors import (
-    OpenF1AccessDeniedError,
     OpenF1Error,
-    OpenF1HttpError,
-    OpenF1LoginError,
     ReplayDataError,
 )
 from pitwall.openf1.location import LocationFeed, load_location, load_location_all
@@ -13,7 +10,6 @@ from pitwall.openf1.models import (
     PitStop,
     PositionUpdate,
     RaceControlMessage,
-    Session,
     SessionDriver,
     Stint,
     parse_drivers,
@@ -23,7 +19,6 @@ from pitwall.openf1.models import (
     parse_pit,
     parse_position,
     parse_race_control,
-    parse_sessions,
     parse_stints,
 )
 from pitwall.openf1.replay import (
@@ -45,10 +40,7 @@ __all__ = [
     "Lap",
     "LocationFeed",
     "LocationPoint",
-    "OpenF1AccessDeniedError",
     "OpenF1Error",
-    "OpenF1HttpError",
-    "OpenF1LoginError",
     "PitStop",
     "PositionUpdate",
     "RaceControlMessage",
@@ -57,7 +49,6 @@ __all__ = [
     "ReplayEvent",
     "ReplaySession",
     "ReplayTick",
-    "Session",
     "SessionDriver",
     "Stint",
     "TickSource",
@@ -72,6 +63,5 @@ __all__ = [
     "parse_pit",
     "parse_position",
     "parse_race_control",
-    "parse_sessions",
     "parse_stints",
 ]

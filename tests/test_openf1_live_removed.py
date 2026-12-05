@@ -33,6 +33,11 @@ REMOVED_EXPORTS = (
     "OpenF1RateLimitedError",
     "OpenF1NetworkError",
     "OpenF1UnexpectedError",
+    "OpenF1HttpError",
+    "OpenF1AccessDeniedError",
+    "OpenF1LoginError",
+    "Session",
+    "parse_sessions",
 )
 
 
@@ -58,3 +63,21 @@ def test_the_package_exports_none_of_their_names():
 
     assert set(REMOVED_EXPORTS) & set(package.__all__) == set()
     assert [name for name in package.__all__ if not hasattr(package, name)] == []
+
+
+def test_the_errors_module_holds_three_classes():
+    errors = importlib.import_module("pitwall.openf1.errors")
+    public = {
+        name
+        for name, value in vars(errors).items()
+        if isinstance(value, type) and value.__module__ == errors.__name__ and not name.startswith("_")
+    }
+
+    assert public == {"OpenF1Error", "ReplayDataError", "OpenF1DataError"}
+
+
+def test_the_models_module_has_no_session():
+    models = importlib.import_module("pitwall.openf1.models")
+
+    assert not hasattr(models, "Session")
+    assert not hasattr(models, "parse_sessions")
