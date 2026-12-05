@@ -350,6 +350,21 @@ def test_one_far_stamp_moves_the_clock_by_at_most_the_cap():
     assert T0 < live.clock <= T0 + 150.0
 
 
+def test_a_far_first_stamp_holds_the_clock_until_the_map_opens_again():
+    live = _ready()
+    live.observe(change_event("Heartbeat", {"Utc": "x"}, FAR_STAMP, make_state()), moment(FAR_STAMP))
+
+    for second in range(1000):
+        _tick(live, second)
+    held = live.clock
+    reopened = _ready()
+    _tick(reopened, 5)
+
+    assert held == FAR_STAMP
+    assert _ready().clock is None
+    assert reopened.clock == T0 + 5
+
+
 def test_the_clock_recovers_within_the_cap_after_a_far_stamp():
     live = _ready()
     _tick(live, 0)

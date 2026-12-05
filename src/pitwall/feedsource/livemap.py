@@ -177,7 +177,9 @@ class LiveMap:
     def observe(self, event: FeedEvent, at: datetime) -> None:
         """Take one change event with its UTC stamp `at`. Raise ValueError when `at` is not aware.
 
-        The clock moves in every state, never goes back and moves at most MAX_CLOCK_STEP_S for one stamp. A SessionInfo change with a new circuit key opens the map
+        The clock moves in every state, never goes back and moves at most MAX_CLOCK_STEP_S for one stamp. The first
+        stamp after `open` sets the clock with no check, so a far first stamp holds the clock until the map opens
+        again (the next snapshot, restart or switch). A SessionInfo change with a new circuit key opens the map
         again. While the map waits for its layout, each TimingData change reads the layout of the merged state again.
         Any `change` value is safe: the readers skip what they do not know.
         """

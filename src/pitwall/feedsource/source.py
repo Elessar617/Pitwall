@@ -239,8 +239,8 @@ class FeedSource:
     def _note_connection(self, event: FeedEvent) -> None:
         """Count a new generation when the client reconnects. The first snapshot is generation 0.
 
-        A reconnect is no restart of the source, so it clears the notice of the last restart. The screen then
-        shows the RESTARTING toast once for each restart and never for a reconnect.
+        `notice` holds the text of the last restart. A reconnect is no restart of the source, so it clears that text.
+        The screen shows each restart toast from `restart_notices`, once for each restart and never for a reconnect.
         """
         if event.connection > self._connection:
             if self._connection:
@@ -252,8 +252,8 @@ class FeedSource:
         """Follow SessionInfo.Key. A key that differs from the known key is a session switch.
 
         A snapshot sets the known key. A change with no valid key, or the first valid key, is no switch. A switch starts a
-        new generation (the screen then drops its folded state), clears the restart notice so that the screen shows no
-        second toast, resets the pit rows of the book (the only reset of a pit count), and opens the map again from the merged state, which clears the crossings of the old session.
+        new generation (the screen then drops its folded state), clears `notice` (the text of the last restart; the
+        screen shows its toasts from `restart_notices`), resets the pit rows of the book (the only reset of a pit count), and opens the map again from the merged state, which clears the crossings of the old session.
         The loader runs at most once for one change, because `observe` finds the map already at the new circuit key.
         Return True for a switch.
         """
