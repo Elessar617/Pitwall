@@ -57,7 +57,12 @@ def format_age(seconds: float) -> str:
     return f"{whole // _HOUR_S} h {whole % _HOUR_S // _MINUTE_S:02d} min"
 
 
-def data_status(data_head: datetime, age_s: float) -> str:
-    """Return the status line of a live session. It starts with `Live · `, so the screen reads it as data-bearing."""
+def data_status(data_head: datetime, age_s: float, session: str | None = None) -> str:
+    """Return the status line of a live session. It starts with `Live · `, so the screen reads it as data-bearing.
+
+    A session name that the feed reports ends the line, and ` · stale` follows it. With no name the line has no name.
+    """
     text = f"Live · data to {data_head.astimezone(UTC):%H:%M:%S} UTC · last change {format_age(age_s)} ago"
+    if session:
+        text = f"{text} · {session}"
     return f"{text} · stale" if age_s >= STALE_AFTER_S else text

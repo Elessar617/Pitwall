@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = REPO_ROOT / "tests/fixtures/f1feed/qualifying-switch-trimmed.txt"
 SUCCESS = "MATCH VERDICT: SUCCESS"
 FAILED = "MATCH VERDICT: FAILED"
+DASH = "\u2014"
 NO_RECORD = "the fixture has no record that passes the test"
 
 # The pins. A record number counts the lines of the fixture from 1. The planner measured the first two pins.
@@ -59,8 +60,67 @@ EXPECTED: dict[str, Any] = {
     },
     "pit count total": 32,
     "race-control messages after the switch": 8,
+    "Practice 3 last lap cells": [
+        "1:41.570",
+        "1:47.797",
+        "1:49.108",
+        "1:52.403",
+        "2:01.583",
+        "2:03.325",
+        "2:05.448",
+        "2:07.788",
+        "2:08.353",
+        "2:08.959",
+        "2:10.033",
+        "2:11.467",
+        "2:13.159",
+        "2:14.096",
+        "2:14.381",
+        "2:14.495",
+        "2:15.252",
+        "2:18.119",
+        "2:23.155",
+        "2:26.246",
+        "2:26.968",
+        "2:30.189",
+    ],
+    # The rebuild lines hold no top-level gap field, so each car shows a dash for its interval and its gap.
+    "rebuild cells by position": [(str(place), DASH, DASH) for place in range(1, 23)],
     "first pit count record of car 12": 91,
 }
+
+
+def lap_cell(text: str) -> str:
+    """Return the tower cell of a lap time such as `2:14.495`: whole milliseconds, then minutes and seconds."""
+    minutes, _, rest = text.rpartition(":")
+    seconds, _, fraction = rest.partition(".")
+    millis = (int(minutes or 0) * 60 + int(seconds)) * 1000 + int(fraction.ljust(3, "0"))
+    return f"{millis // 60000}:{millis % 60000 // 1000:02d}.{millis % 1000:03d}"
+
+
+def gap_cell(value: Any) -> str:
+    """Return the tower cell of a gap or an interval. A missing value, an empty text and zero show as a dash."""
+    if not isinstance(value, str) or not value.strip():
+        return DASH
+    number = value.strip().lstrip("+")
+    if number.replace(".", "", 1).isdigit():
+        return DASH if float(number) == 0.0 else f"+{float(number):.3f}"
+    return value.strip()
+
+
+def last_lap_cells(lines: dict[str, Any]) -> list[str]:
+    """Return the sorted last lap cells of the cars whose LastLapTime has a value."""
+    values = (body.get("LastLapTime", {}).get("Value") for body in lines.values())
+    return sorted(lap_cell(value) for value in values if value)
+
+
+def cells_by_position(lines: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """Return (position, interval cell, gap cell) of each car, in position order. Practice and Qualifying fields."""
+    rows = [
+        (int(body["Position"]), gap_cell(body.get("TimeDiffToPositionAhead")), gap_cell(body.get("TimeDiffToFastest")))
+        for body in lines.values()
+    ]
+    return [(str(position), interval, gap) for position, interval, gap in sorted(rows)]
 
 
 def read_lines() -> list[str]:
@@ -139,6 +199,8 @@ def derive_pins(lines: list[str]) -> dict[str, Any]:
         "last pit count of each car": {car: pairs[-1][1] for car, pairs in sorted(counts.items())},
         "pit count total": sum(pairs[-1][1] for pairs in counts.values()),
         "race-control messages after the switch": messages_after(records, switch),
+        "Practice 3 last lap cells": last_lap_cells(snapshot["TimingData"]["Lines"]),
+        "rebuild cells by position": cells_by_position(by_number[rebuild]["Lines"]),
         "first pit count record of car 12": counts[12][0][0],
     }
 

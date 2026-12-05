@@ -130,11 +130,11 @@ class FeedLiveScreen(LiveTimingScreen):
         self._refresh_display()
 
     def _data_status(self, source: FeedSource) -> str | None:
-        """Return the data status line, or None while the source has given no data."""
+        """Return the data status line with the session name of the feed, or None while the source has given no data."""
         age = source.age_s(self.app.clock())
         if source.data_head is None or age is None:
             return None
-        return notices.data_status(source.data_head, age)
+        return notices.data_status(source.data_head, age, source.session_name)
 
     def _show_map(self, source: FeedSource, table: DataTable, map_widget: Static) -> None:
         """Follow the map state of the source on each tick, and hide the pane when the terminal is narrow.

@@ -41,7 +41,7 @@ async def test_tower_cells_for_gap_last_lap_and_tyre():
         ham = next(cells(table, row) for row in range(22) if cells(table, row)[1] == "HAM")
         assert (ham[0], ham[5]) == ("8", "S")
         status, _, _ = parts_of(rig)
-        assert str(status.content) == "Live · data to 13:50:00 UTC · last change 0 s ago"
+        assert str(status.content) == "Live · data to 13:50:00 UTC · last change 0 s ago · Practice 2"
 
 
 async def test_map_pane_shows_the_estimated_outline_at_width_120():

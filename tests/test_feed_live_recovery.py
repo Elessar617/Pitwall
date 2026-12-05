@@ -22,6 +22,9 @@ from pitwall.f1feed import FeedRefusedError
 from pitwall.feedsource import notices
 
 FRESH = "Live · data to 13:50:00 UTC · last change 0 s ago"
+# The status line ends with the session name that the feed reports (SPEC 25, criterion 24).
+FRESH_P2 = FRESH + " · Practice 2"
+FRESH_RACE = FRESH + " · Race"
 
 
 def bad_change():
@@ -50,7 +53,7 @@ async def test_restart_shows_a_warning_toast_once_and_resets_the_state():
 
         assert set(feed_screen(rig)._state[0]) == {1, 3, 63}
         assert toasts_of(rig.app) == [(notices.RESTARTING.format(n=1, m=3), "warning", False)]
-        assert str(parts_of(rig)[0].content) == FRESH
+        assert str(parts_of(rig)[0].content) == FRESH_RACE
 
 
 @pytest.mark.parametrize("stamp", ["9999-12-31T23:59:59-05:00", "0001-01-01T00:00:00+05:00"])
@@ -66,7 +69,7 @@ async def test_an_out_of_range_change_stamp_restarts_and_keeps_the_screen(stamp)
 
         assert all(worker.error is None for worker in feed_screen(rig).workers)
         assert toasts_of(rig.app) == [(notices.RESTARTING.format(n=1, m=3), "warning", False)]
-        assert str(parts_of(rig)[0].content) == FRESH
+        assert str(parts_of(rig)[0].content) == FRESH_RACE
 
 
 async def test_a_client_reconnect_after_a_restart_shows_no_second_toast():
@@ -107,7 +110,7 @@ async def test_status_shows_the_age_of_the_last_change():
     async with rig.app.run_test(size=(120, 40)) as pilot:
         await show_tower(rig, pilot, 22)
 
-        assert str(parts_of(rig)[0].content) == FRESH
+        assert str(parts_of(rig)[0].content) == FRESH_P2
         assert rig.now() == NOW0
 
 
@@ -121,7 +124,10 @@ async def test_refresh_age_updates_the_status_and_adds_stale():
         feed_screen(rig)._refresh_age()
         await pilot.pause()
 
-        assert str(parts_of(rig)[0].content) == "Live · data to 13:50:00 UTC · last change 2 min 05 s ago · stale"
+        assert (
+            str(parts_of(rig)[0].content)
+            == "Live · data to 13:50:00 UTC · last change 2 min 05 s ago · Practice 2 · stale"
+        )
         assert [table.get_row_at(row) for row in range(3)] == rows_before
 
 
@@ -157,7 +163,7 @@ async def test_leaving_the_screen_closes_the_feed_client_and_returning_restarts(
         await wait_tower(rig, pilot, 22)
 
         assert rig.fake.negotiates == 2
-        assert str(parts_of(rig)[0].content) == FRESH
+        assert str(parts_of(rig)[0].content) == FRESH_P2
 
 
 async def test_toasts_are_sent_with_markup_off():

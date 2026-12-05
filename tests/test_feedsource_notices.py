@@ -112,3 +112,23 @@ def test_data_status_starts_with_the_data_bearing_prefix():
 def test_map_notice_is_removed():
     # The name is built from parts, so that no file holds the removed name (the pinned grep of this step).
     assert not hasattr(notices, "MAP_" + "NOTICE")
+
+
+def test_data_status_names_the_session():
+    head = datetime(2026, 12, 5, 13, 47, 47, tzinfo=UTC)
+
+    assert data_status(head, 4, "Qualifying") == "Live · data to 13:47:47 UTC · last change 4 s ago · Qualifying"
+    assert (
+        data_status(head, 120, "Practice 3")
+        == "Live · data to 13:47:47 UTC · last change 2 min 00 s ago · Practice 3 · stale"
+    )
+    assert data_status(head, 119.9, "Qualifying").endswith("1 min 59 s ago · Qualifying")
+
+
+def test_data_status_without_a_name_is_unchanged():
+    head = datetime(2026, 12, 4, 13, 45, 3, tzinfo=UTC)
+
+    for name in (None, ""):
+        assert data_status(head, 4, name) == "Live · data to 13:45:03 UTC · last change 4 s ago"
+        assert data_status(head, 120, name) == "Live · data to 13:45:03 UTC · last change 2 min 00 s ago · stale"
+    assert data_status(head, 4) == data_status(head, 4, None)
