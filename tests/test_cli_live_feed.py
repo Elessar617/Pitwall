@@ -1,7 +1,5 @@
 """`--live` runs on the free feed with no login (SPEC 23, criterion 31)."""
 
-from collections.abc import Iterator, Mapping
-
 import pytest
 
 from pitwall.cli import HELP_EPILOG, build_app, build_parser, main, parse_args
@@ -27,40 +25,13 @@ class SentinelApp:
         return None
 
 
-class SpyEnvironment(Mapping[str, str]):
-    """An environment that holds a login and counts each read of it."""
-
-    def __init__(self, values: Mapping[str, str]) -> None:
-        self._values = dict(values)
-        self.reads = 0
-
-    def __getitem__(self, key: str) -> str:
-        self.reads += 1
-        return self._values[key]
-
-    def __iter__(self) -> Iterator[str]:
-        self.reads += 1
-        return iter(self._values)
-
-    def __len__(self) -> int:
-        self.reads += 1
-        return len(self._values)
-
-    def get(self, key, default=None):
-        self.reads += 1
-        return self._values.get(key, default)
-
-    def __contains__(self, key: object) -> bool:
-        self.reads += 1
-        return key in self._values
-
-
 @pytest.fixture
 def built(monkeypatch):
-    calls: list[tuple[object, object]] = []
+    """Record the arguments of each call to build_app. The sentinel replaces the interactive app."""
+    calls: list[tuple[object, ...]] = []
 
-    def fake_build_app(args, credentials=None):
-        calls.append((args, credentials))
+    def fake_build_app(*arguments):
+        calls.append(arguments)
         return SentinelApp()
 
     monkeypatch.setattr("pitwall.cli.build_app", fake_build_app)
@@ -71,35 +42,35 @@ def test_live_flag_builds_the_feed_config():
     live = build_app(parse_args(["--live"]))
     other = build_app(parse_args([]))
 
-    assert (live.config.live, live.config.live_source) == (True, "feed")
-    assert live.openf1_credentials is None
-    assert (other.config.live, other.config.live_source) == (False, "openf1")
+    assert live.config.live is True
+    assert other.config.live is False
+    assert not hasattr(live, "openf1_credentials")
 
 
-@pytest.mark.parametrize(
-    "values",
-    [
-        {},
-        {"OPENF1_USERNAME": "u"},
-        {"OPENF1_PASSWORD": "pw-SECRET-1"},
-        {"OPENF1_USERNAME": "u", "OPENF1_PASSWORD": ""},
-        {"OPENF1_USERNAME": "\udcff", "OPENF1_PASSWORD": "pw"},
-        {"OPENF1_USERNAME": "user-SECRET-0", "OPENF1_PASSWORD": "pw-\udcff-SECRET-1"},
-        {"OPENF1_USERNAME": "u", "OPENF1_PASSWORD": "pw-SECRET-1"},
-    ],
-)
-def test_live_ignores_the_openf1_login_variables(built, capsys, values):
-    environ = SpyEnvironment(values)
+LOGIN_VALUES = [
+    {},
+    {"OPENF1_USERNAME": "u"},
+    {"OPENF1_PASSWORD": "pw-SECRET-1"},
+    {"OPENF1_USERNAME": "u", "OPENF1_PASSWORD": ""},
+    {"OPENF1_USERNAME": "\udcff", "OPENF1_PASSWORD": "pw"},
+    {"OPENF1_USERNAME": "user-SECRET-0", "OPENF1_PASSWORD": "pw-\udcff-SECRET-1"},
+    {"OPENF1_USERNAME": "u", "OPENF1_PASSWORD": "pw-SECRET-1"},
+]
 
-    code = main(["--live"], environ=environ)
+
+@pytest.mark.parametrize("argv", [["--live"], []], ids=["live", "no-flags"])
+@pytest.mark.parametrize("values", LOGIN_VALUES)
+def test_the_openf1_login_variables_have_no_effect(built, capsys, monkeypatch, argv, values):
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+    code = main(argv)
 
     captured = capsys.readouterr()
     assert code == 0
     assert (captured.out, captured.err) == ("", "")
-    assert environ.reads == 0
-    ((args, credentials),) = built
-    assert credentials is None
-    assert args.live is True
+    ((arguments,),) = built
+    assert arguments.live is bool(argv)
 
 
 def test_live_help_names_the_free_feed(capsys):

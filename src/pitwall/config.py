@@ -1,6 +1,5 @@
 import dataclasses
 from datetime import UTC, datetime
-from typing import Literal
 
 from pitwall.cache.db import default_db_path
 
@@ -13,9 +12,6 @@ MAX_SEASON: int = 2100
 # to protect the API endpoint from rate limits/excessive traffic.
 MIN_REFRESH_INTERVAL_S: int = 5
 DEFAULT_REFRESH_INTERVAL_S: int = 30
-
-# The live screen reads either the free live-timing feed or OpenF1. A later iteration removes the OpenF1 value.
-LIVE_SOURCES: tuple[str, ...] = ("openf1", "feed")
 
 DEFAULT_REPLAY_SPEED: float = 60.0
 MIN_REPLAY_SPEED: float = 1.0
@@ -30,7 +26,6 @@ class AppConfig:
         season: must be in [1950, 2100]
         refresh_interval_s: must be >= 5
         replay_speed: must be in [1.0, 600.0]
-        live_source: must be "openf1" or "feed"
     """
 
     season: int
@@ -39,7 +34,6 @@ class AppConfig:
     replay_dir: str | None = None
     replay_speed: float = DEFAULT_REPLAY_SPEED
     live: bool = False
-    live_source: Literal["openf1", "feed"] = "openf1"
 
     def __post_init__(self) -> None:
         if not (MIN_SEASON <= self.season <= MAX_SEASON):
@@ -54,8 +48,6 @@ class AppConfig:
             raise ValueError(  # noqa: TRY003 - the message names the speed bounds
                 f"replay_speed must be between {MIN_REPLAY_SPEED} and {MAX_REPLAY_SPEED}"
             )
-        if self.live_source not in LIVE_SOURCES:
-            raise ValueError(f"live_source must be one of {LIVE_SOURCES}")  # noqa: TRY003 - the message names the allowed values
         if self.live and self.replay_dir is not None:
             raise ValueError("cannot enable live mode with replay_dir set")  # noqa: TRY003 - the message names the two clashing options
 

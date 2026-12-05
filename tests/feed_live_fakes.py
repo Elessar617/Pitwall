@@ -363,7 +363,7 @@ def make_screen_rig(
         tracks=load_shipped if tracks is None else tracks,
     )
     the_store = store or FakeStore(open_races() if races is None else races)
-    config = AppConfig(season=2026, live=True, live_source="feed")
+    config = AppConfig(season=2026, live=True)
     app = PitwallApp(config, store=the_store, now=now, feed_options=options)  # ty: ignore[invalid-argument-type] - FakeStore has the three methods of SeasonStore
     return ScreenRig(app, fake, sleep, clock, now, transport, the_store)
 

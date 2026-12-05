@@ -95,7 +95,6 @@ async def test_live_mode_same_string(injected_store):
     _conn, client, store, _requests = injected_store
     gate = SleepGate()
     app = make_app(store, gate, live=True)
-    app.openf1_transport = None
     async with app.run_test(size=(80, 24)) as pilot:
         await goto_game(app, pilot)
         assert str(widgets(app.screen)["status"].content) == NO_REPLAY

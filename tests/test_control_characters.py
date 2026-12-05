@@ -13,7 +13,7 @@ import pytest
 from conftest import wrap_transport
 from f1feed_fakes import Conn, WaitFor
 from feed_live_fakes import NOW0, FakeStore, edited_snapshot_script, make_race, make_screen_rig, parts_of, show_tower
-from live_screen_fakes import SESSION_ROW, OpenF1Server, SleepGate, build_app, open_live, wait_until
+from live_screen_fakes import SleepGate, wait_until
 from textual.widgets import Static
 
 from pitwall.api.jolpica import JolpicaClient
@@ -116,41 +116,6 @@ def hostile_replay_folder(excerpt_dir: Path, folder: Path) -> Path:
     stints[0]["compound"] = HOSTILE
     (folder / "stints.json").write_text(json.dumps(stints), encoding="utf-8")
     return folder
-
-
-async def test_the_live_table_status_map_and_caption_show_no_control_character(injected_store, excerpt_dir, tmp_path):
-    _conn, _client, store, _requests = injected_store
-    folder = hostile_replay_folder(excerpt_dir, tmp_path)
-    server = OpenF1Server(folder, session_row={**SESSION_ROW, "circuit_short_name": HOSTILE})
-    gate = SleepGate()
-    app = build_app(store, server, gate)
-    try:
-        async with app.run_test(size=(120, 40)) as pilot:
-            await open_live(app, pilot)
-            await wait_until(pilot, lambda: len(gate.history) >= 1, "first poll sleep")
-            gate.release()
-            await wait_until(pilot, lambda: len(gate.history) >= 2, "second poll sleep")
-            lines = await settled_lines(app, pilot)
-    finally:
-        gate.release(10)
-
-    assert control_characters(lines) == []
-    assert sum(CLEAN in line for line in lines) >= 2
-
-
-async def test_the_live_status_shows_no_control_character(injected_store, excerpt_dir):
-    _conn, _client, store, _requests = injected_store
-    row = {**SESSION_ROW, "session_name": HOSTILE, "date_start": "2026-05-24T22:00:00+00:00"}
-    row["date_end"] = "2026-05-24T23:00:00+00:00"
-    app = build_app(store, OpenF1Server(excerpt_dir, session_row=row), SleepGate())
-
-    async with app.run_test(size=(120, 40)) as pilot:
-        await open_live(app, pilot)
-        await app.screen.workers.wait_for_complete()
-        lines = await settled_lines(app, pilot)
-
-    assert control_characters(lines) == []
-    assert any(CLEAN in line and "has not started" in line for line in lines)
 
 
 def hostile_feed_snapshot(result: dict) -> None:

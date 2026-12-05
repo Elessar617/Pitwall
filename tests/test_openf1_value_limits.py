@@ -1,19 +1,10 @@
-"""A date or a number that no session can have is a data error, and the live screen stays alive."""
+"""A date or a number that no session can have is a data error."""
 
-from datetime import UTC, datetime
 from typing import Any
 
-import httpx
 import pytest
-from conftest import no_wait, wrap_transport
-from live_screen_fakes import NOW, open_live
-from live_screen_fakes import SleepGate as ScreenSleepGate
-from live_timing_fakes import SleepGate, build_live_handler
-from textual.widgets import Static
 
 from pitwall import config
-from pitwall.app import PitwallApp
-from pitwall.config import AppConfig
 from pitwall.errors import DataParseError
 from pitwall.models import coerce_float
 from pitwall.openf1 import models
@@ -145,71 +136,3 @@ def test_the_map_of_coordinates_at_the_limit_has_no_error():
     outline = build_outline(points, projection)
 
     assert render_map(outline, {p.driver_number: p for p in points}, projection, {}).plain
-
-
-async def run_live_with(store, handler) -> tuple[str, bool]:
-    """Run the app with --live. Give back the live status text and whether the app still runs."""
-    app = PitwallApp(
-        config=AppConfig(season=2026, live=True),
-        store=store,
-        replay_sleep=ScreenSleepGate().sleep,
-        now=lambda: NOW,
-        openf1_transport=wrap_transport(handler),
-        openf1_sleep=no_wait,
-    )
-    async with app.run_test(size=(120, 40)) as pilot:
-        await open_live(app, pilot)
-        await app.screen.workers.wait_for_complete()
-        await pilot.pause()
-        return str(app.screen.query_one("#live-status", Static).content), app.is_running
-
-
-@pytest.mark.parametrize("value", OUT_OF_RANGE_DATES)
-async def test_the_live_screen_stays_alive_for_a_session_date_outside_the_limits(injected_store, value):
-    _conn, _client, store, _requests = injected_store
-
-    def handler(request):
-        return httpx.Response(200, json=[session_row(value)])
-
-    status, running = await run_live_with(store, handler)
-
-    assert status == "Live unavailable — could not reach OpenF1."
-    assert running is True
-
-
-async def test_the_live_screen_stays_alive_for_a_lap_duration_over_the_limit(injected_store, excerpt_dir):
-    _conn, _client, store, _requests = injected_store
-    base_handler = build_live_handler(excerpt_dir, [])
-    bad_laps = [lap_row(HUGE)]
-    tick = {"bad": False}
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        if tick["bad"] and "laps" in str(request.url):
-            return httpx.Response(200, json=bad_laps)
-        return await base_handler(request)
-
-    gate = SleepGate()
-    clock = datetime(2026, 5, 24, 20, 33, 0, tzinfo=UTC)
-    app = PitwallApp(config=AppConfig(season=2026, live=True), store=store, replay_sleep=gate.sleep, now=lambda: clock)
-    app.openf1_transport, app.openf1_sleep = wrap_transport(handler), no_wait
-    try:
-        async with app.run_test() as pilot:
-            await app.workers.wait_for_complete()
-            await pilot.press("l")
-            await pilot.pause()
-            for want in (1, 2, 3):
-                tick["bad"] = want == 3
-                if want > 1:
-                    gate.release()
-                for _ in range(100):
-                    if len(gate.history) >= want:
-                        break
-                    await pilot.pause()
-            status = str(app.screen.query_one("#live-status", Static).content)
-            running = app.is_running
-    finally:
-        for _ in range(10):
-            gate.release()
-
-    assert "retrying (1)" in status
-    assert running is True

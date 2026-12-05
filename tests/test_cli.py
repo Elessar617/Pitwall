@@ -223,25 +223,6 @@ def test_build_app_propagates_live(monkeypatch):
     assert app.config.live is True
 
 
-def test_app_openf1_transport_seam():
-    # PitwallApp(...).openf1_transport is None by default and holds the injected transport when passed
-    import httpx
-
-    from pitwall.app import PitwallApp
-    from pitwall.config import AppConfig
-
-    config = AppConfig(season=2026, live=True)
-    app_default = PitwallApp(config=config)
-    assert hasattr(app_default, "openf1_transport")
-    assert app_default.openf1_transport is None
-
-    from conftest import wrap_transport
-
-    mock_transport = wrap_transport(lambda req: httpx.Response(200))
-    app_injected = PitwallApp(config=config, openf1_transport=mock_transport)
-    assert app_injected.openf1_transport is mock_transport
-
-
 def test_f15_import_grep():
     import re
     from pathlib import Path

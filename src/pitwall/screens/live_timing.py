@@ -10,25 +10,20 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import DataTable, Static
+from textual.worker import Worker
 
 from pitwall.errors import DataParseError
 from pitwall.openf1 import (
     TICK_INTERVAL_S,
-    LiveSource,
     LocationFeed,
-    OpenF1Client,
-    OpenF1Error,
     ReplayDataError,
     ReplayEngine,
     ReplayEvent,
     ReplaySession,
-    Session,
     load_location_all,
     load_session,
     merge_events,
 )
-from pitwall.openf1.errors import OpenF1AccessDeniedError, OpenF1LoginError
-from pitwall.openf1.live import session_window
 from pitwall.screens import live_status
 from pitwall.screens.base import PitwallScreen
 from pitwall.screens.cells import plain_text
@@ -419,115 +414,10 @@ class LiveTimingScreen(PitwallScreen):
             self._status_base = f"Replay finished · {last_playhead.strftime('%H:%M:%S')} UTC"
             self._refresh_display()
 
-    def _handle_out_of_window(
-        self, window: str, session: Session, status: Static, table: DataTable, map_widget: Static
-    ) -> None:
-        table.display = False
-        map_widget.display = False
-        if window == "upcoming":
-            start_str = session.date_start.strftime("%H:%M")
-            status.update(plain_text(f"Live: {session.session_name} has not started — begins {start_str} UTC."))
-        else:
-            end_str = session.date_end.strftime("%H:%M")
-            status.update(
-                plain_text(f"Live unavailable — latest session ({session.session_name}) ended {end_str} UTC.")
-            )
+    def _live_worker(self) -> Worker[None]:
+        """Start the live worker. FeedLiveScreen overrides this hook, and this base never runs it.
 
-    async def _run_live_loop(
-        self, client: OpenF1Client, session: Session, status: Static, table: DataTable, map_widget: Static
-    ) -> None:
-        source = LiveSource(
-            client,
-            session,
-            sleep=self.app.replay_sleep,
-            clock=self.app.clock,
-        )
-        self._init_table(table)
-        status.update(plain_text(f"Live: {session.session_name} — waiting for data…"))
-        state = fold_events([])
-        self._has_map = False
-        self._circuit_label = session.circuit_label
-
-        # NASA style comment:
-        # Concurrency: The loop runs asynchronously awaiting the next polled tick from LiveSource.
-        # Loop Bound: Continuously executes until the live session ends or the worker is cancelled.
-        try:
-            async for tick in source.ticks():
-                state = fold_events(tick.events, state)
-                self._state = state
-                self._drivers = list(source.drivers)
-                self._stints = list(source.stints)
-                self._styles = driver_styles(self._drivers)
-
-                if not self._has_map and source.outline_ready:
-                    location_points = source.take_outline_points()
-                    if location_points:
-                        self._projection = build_projection(location_points)
-                        self._outline = build_outline(location_points, self._projection)
-                        self._has_map = True
-                        self._apply_map_layout(table, map_widget)
-
-                if self._has_map:
-                    self._markers = source.latest_location()
-
-                if not table.display and self._drivers:
-                    table.display = True
-
-                # Update live status string
-                status_str = (
-                    f"Live: {session.session_name} — waiting for data…"
-                    if source.data_head is None
-                    else f"Live · data to {source.data_head.strftime('%H:%M:%S')} UTC"
-                )
-                if source.consecutive_failures > 0:
-                    status_str += f" · retrying ({source.consecutive_failures})"
-
-                self._status_base = status_str
-
-                # Render timing table and map markers
-                self._refresh_display()
-        finally:
-            # NASA style comment:
-            # Ownership: Closes the OpenF1Client's underlying HTTP client session on exit.
-            await client.close()
-
-        self._status_base = self._end_status(source, session)
-        status.update(self._get_status_text(self._status_base))
-
-    def _end_status(self, source: LiveSource, session: Session) -> str:
-        """Status after the loop ends: a stop after a refusal, or the normal end of the session."""
-        if source.refusal is not None:
-            return live_status.stopped_status(source.refusal)
-        formatted_end = (source.data_head or session.date_start).strftime("%H:%M:%S")
-        return f"Live ended · data to {formatted_end} UTC"
-
-    @work(exclusive=True, group="live-replay")
-    async def _live_worker(self) -> None:
-        status = self.query_one("#live-status", Static)
-        table = self.query_one("#live-table", DataTable)
-        map_widget = self.query_one("#live-map", Static)
-        status.update("Connecting to live session…")
-        try:
-            async with OpenF1Client(
-                transport=self.app.openf1_transport,
-                sleep=self.app.openf1_sleep,
-                credentials=self.app.openf1_credentials,
-                pacer=self.app.openf1_pacer,
-            ) as client:
-                sessions = await client.get_sessions("latest")
-                if not sessions:
-                    self._show_unavailable("Live unavailable — no session found.", status, table, map_widget)
-                    return
-                session = sessions[-1]
-                now = self.app.clock()
-                window = session_window(session, now)
-                if window != "open":
-                    self._handle_out_of_window(window, session, status, table, map_widget)
-                    return
-
-                await self._run_live_loop(client, session, status, table, map_widget)
-        except (OpenF1LoginError, OpenF1AccessDeniedError) as exc:
-            text = live_status.discovery_status(exc, has_credentials=self.app.openf1_credentials is not None)
-            self._show_unavailable(text, status, table, map_widget, exc)
-        except OpenF1Error as exc:
-            self._show_unavailable("Live unavailable — could not reach OpenF1.", status, table, map_widget, exc)
+        Invariant: PitwallApp installs FeedLiveScreen as the `live` screen when `config.live` is true. So the base
+        screen runs a replay or shows its idle text, and a call of this hook means a wrong screen choice.
+        """
+        raise NotImplementedError("LiveTimingScreen has no live worker: FeedLiveScreen overrides this hook")

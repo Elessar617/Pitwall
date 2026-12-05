@@ -16,8 +16,6 @@ from pitwall.cache.store import SeasonStore
 from pitwall.config import AppConfig
 from pitwall.errors import JolpicaError
 from pitwall.feedsource import FeedOptions
-from pitwall.openf1.auth import OpenF1Credentials
-from pitwall.openf1.pacer import RequestPacer
 from pitwall.screens import (
     LiveTimingScreen,
     ProfilesScreen,
@@ -69,10 +67,6 @@ class PitwallApp(App[None]):
         transport: httpx.AsyncBaseTransport | None = None,
         now: Callable[[], datetime.datetime] | None = None,
         replay_sleep: Callable[[float], Awaitable[None]] | None = None,
-        openf1_transport: httpx.AsyncBaseTransport | None = None,
-        openf1_credentials: OpenF1Credentials | None = None,
-        openf1_sleep: Callable[[float], Awaitable[None]] | None = None,
-        openf1_pacer: RequestPacer | None = None,
         feed_options: FeedOptions | None = None,
     ) -> None:
         # Ownership: an injected store's resources belong to the caller; when no
@@ -84,15 +78,9 @@ class PitwallApp(App[None]):
         self._transport = transport
         self._now = now
         self._replay_sleep = replay_sleep
-        self.openf1_transport = openf1_transport
-        self.openf1_credentials = openf1_credentials
-        # Separate from replay_sleep on purpose: pacing and 429 waits must not mix with the poll waits.
-        self.openf1_sleep: Callable[[float], Awaitable[None]] = openf1_sleep or asyncio.sleep
-        # One pacer for the life of the app, so a restart of the live worker keeps the same request budget.
-        self.openf1_pacer = openf1_pacer or RequestPacer()
         # None means the real transport and the real clocks. The feed screen reads this once, when it builds its source.
         self.feed_options = feed_options
-        if config.live_source == "feed":
+        if config.live:
             self.uninstall_screen("live")
             self.install_screen(FeedLiveScreen(feed_options), "live")
         self._owned_conn: sqlite3.Connection | None = None

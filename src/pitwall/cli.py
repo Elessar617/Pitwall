@@ -3,7 +3,6 @@ import os
 import sqlite3
 import sys
 import textwrap
-from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,7 +21,6 @@ from pitwall.config import (
     default_season,
 )
 from pitwall.demo import demo_dir
-from pitwall.openf1.auth import OpenF1Credentials
 
 HELP_EPILOG = """examples:
   pitwall
@@ -202,7 +200,7 @@ def _prepare_cache(db_path: str) -> None:
         conn.close()
 
 
-def build_app(args: argparse.Namespace, credentials: OpenF1Credentials | None = None) -> "PitwallApp":
+def build_app(args: argparse.Namespace) -> "PitwallApp":
     """Construct and configure the PitwallApp instance.
 
     The app import is lazy so --version stays headless (SPEC-02 AC-1).
@@ -216,17 +214,14 @@ def build_app(args: argparse.Namespace, credentials: OpenF1Credentials | None = 
         replay_dir=args.replay,
         replay_speed=args.replay_speed,
         live=args.live,
-        live_source="feed" if args.live else "openf1",
     )
-    return PitwallApp(config=config, openf1_credentials=credentials)
+    return PitwallApp(config=config)
 
 
-def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     """Run the command line interface.
 
-    `--live` needs no login: it reads the free feed, so the process environment is not read. The `environ`
-    argument stays so that callers keep working, and nothing here reads it. The legacy OpenF1 path still takes
-    a login through `build_app`, and iteration 25 removes it.
+    `--live` needs no login: it reads the free feed, and nothing here reads the process environment for a login.
     """
     args = parse_args(argv)
     db_path = _cache_path(args)
@@ -236,7 +231,7 @@ def main(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = N
         reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
         sys.stderr.write(f"pitwall: error: cannot open the cache database {_one_line(db_path)}: {_one_line(reason)}\n")
         return 2
-    app = build_app(args, None)
+    app = build_app(args)
     app.run()
     # Textual sets return_code to a nonzero value when an error stops the app.
     return app.return_code or 0
