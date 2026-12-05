@@ -67,8 +67,7 @@ example `Live: Race (Abu Dhabi Grand Prix) has not started — begins 2026-12-06
 
 Pitwall ends with exit code 0 after a normal quit. It ends with exit code 1 when
 an error stops the app after the start. It ends with exit code 2 when it does not
-start, for example after a usage error, a bad login value, or a cache database
-that it cannot open.
+start, for example after a usage error or a cache database that it cannot open.
 
 ## First keys
 

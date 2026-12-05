@@ -28,6 +28,14 @@ OLD_LOGIN_PATTERN = re.compile(
     r"OPENF1_USERNAME|OPENF1_PASSWORD|OpenF1 subscription|OpenF1 login|requests per minute|once every 15 seconds"
     r"|api\.openf1\.org|Keychain"
 )
+# The one sentence of a public page that may name a login or an account: it says that Pitwall needs neither.
+NO_LOGIN = "Pitwall needs no account and no login."
+# A word that asks a user to log in, to hold an account or to pay.
+LOGIN_OR_PAYMENT = re.compile(
+    r"\blog(ged)? ?ins?\b|\bsign ?(in|up)\b|\baccounts?\b|\bpasswords?\b|\bcredentials?\b|\bsubscri|\bpaid\b"
+    r"|\bpay(ments?)?\b",
+    re.IGNORECASE,
+)
 LIVE_PAGES = ("www/getting-started.md", "www/features/live.md")
 CHECKLIST_NAME = "ship/live-validation-checklist.md"
 DATA_HEAD = datetime(2026, 12, 4, 13, 45, 38, tzinfo=UTC)
@@ -183,6 +191,19 @@ def test_no_public_page_names_the_old_login():
 
     assert len(pages) >= 9
     assert [name for name in pages if OLD_LOGIN_PATTERN.search(_read(name))] == []
+
+
+def test_no_public_page_asks_for_a_login_or_a_payment():
+    pages = _public_pages()
+
+    found = [
+        f"{name}: {match.group(0)}"
+        for name in pages
+        for match in LOGIN_OR_PAYMENT.finditer(_page(name).replace(NO_LOGIN, ""))
+    ]
+
+    assert len(pages) >= 9
+    assert found == []
 
 
 def test_no_public_page_states_the_old_request_rate():
