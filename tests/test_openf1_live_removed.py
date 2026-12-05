@@ -89,8 +89,11 @@ SRC_PACKAGE = ROOT / "src" / "pitwall"
 
 def scan_for_names(folder: Path, names: tuple[bytes, ...]) -> tuple[set[Path], list[Path]]:
     """Return the regular files under the folder that the scan read, and those that name one of the names."""
+    # Only compiled files are skipped: a source file in a cache folder still counts.
     scanned = {
-        path for path in folder.rglob("*") if path.is_file() and "__pycache__" not in path.relative_to(folder).parts
+        path
+        for path in folder.rglob("*")
+        if path.is_file() and not (path.suffix == ".pyc" and "__pycache__" in path.relative_to(folder).parts)
     }
     hits = sorted(path for path in scanned if any(name in path.read_bytes() for name in names))
     return scanned, hits
@@ -115,3 +118,14 @@ def test_the_login_scan_reads_every_file_and_finds_a_planted_name(tmp_path):
     assert hits == [tmp_path / "deep" / "data.json"]
     assert scanned == {tmp_path / "deep" / "data.json", tmp_path / "plain.py"}
     assert {SRC_PACKAGE / "config.py", SRC_PACKAGE / "cli.py"} <= real_scanned
+
+
+def test_the_login_scan_reads_source_in_a_pycache_folder(tmp_path):
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "hidden.py").write_text("OPENF1_USERNAME = 1\n", encoding="utf-8")
+    (tmp_path / "__pycache__" / "compiled.pyc").write_bytes(b"OPENF1_USERNAME")
+
+    scanned, hits = scan_for_names(tmp_path, LOGIN_NAMES)
+
+    assert hits == [tmp_path / "__pycache__" / "hidden.py"]
+    assert scanned == {tmp_path / "__pycache__" / "hidden.py"}
