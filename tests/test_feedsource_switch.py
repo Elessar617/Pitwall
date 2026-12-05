@@ -106,14 +106,33 @@ async def test_no_switch_for_the_same_key_or_a_bad_key(name):
     assert [probe for _, probe in seen] == [(0, 0, None)] * 2
 
 
-def _practice_key_change(change: dict[str, Any]) -> list[Any]:
+def _practice_key_change(*changes: dict[str, Any]) -> list[Any]:
     records = fixture_records()
-    return [
-        sse(records[0]),
-        sse(records[1]),
-        sse(change_record("SessionInfo", change, STAMP)),
-        WaitFor(asyncio.Event()),
-    ]
+    stamped = [sse(change_record("SessionInfo", change, STAMP)) for change in changes]
+    return [sse(records[0]), sse(records[1]), *stamped, WaitFor(asyncio.Event())]
+
+
+def _names_and_generation(source: FeedSource) -> tuple[str | None, str | None, int]:
+    return source.session_name, source.session_type, source.generation
+
+
+async def test_a_later_session_info_change_keeps_the_cleared_name():
+    changes = ({"Key": 11999}, {"ArchiveStatus": {"Status": "Generating"}})
+    rig = make_rig(Conn(script=_practice_key_change(*changes)))
+
+    seen = await _observe(rig.source, 3, _names_and_generation)
+
+    assert seen[0][1] == ("Practice 2", "Practice", 0)
+    assert seen[1][1] == (None, None, 1)
+    assert seen[2][1] == (None, None, 1)
+
+
+async def test_a_name_after_a_switch_comes_without_the_old_type():
+    rig = make_rig(Conn(script=_practice_key_change({"Key": 11999}, {"Name": "Race"})))
+
+    seen = await _observe(rig.source, 3, _names_and_generation)
+
+    assert seen[2][1] == ("Race", None, 1)
 
 
 async def test_a_key_change_without_a_name_clears_the_session_name():

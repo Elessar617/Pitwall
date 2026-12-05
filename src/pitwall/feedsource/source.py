@@ -162,6 +162,8 @@ class FeedSource:
         self._snapshot_at: float | None = None
         # The last SessionInfo.Key of this connection that was an int, or None before the first one.
         self._session_key: int | None = None
+        # True after a switch until the next snapshot: the names then come from the changes alone.
+        self._names_from_change = False
         self._driver_skips = 0
         self._stint_skips = 0
         self.drivers: tuple[SessionDriver, ...] = ()
@@ -210,10 +212,29 @@ class FeedSource:
             stints = stints_from_state(event.state)
             self.stints, self._stint_skips = stints.items, stints.skipped
         if event.kind == "snapshot" or topic == "SessionInfo":
-            info = event.change if switched else event.state.topics.get("SessionInfo")
+            self._refresh_names(event, switched)
+        self.skipped = self._driver_skips + self._stint_skips
+
+    def _refresh_names(self, event: FeedEvent, switched: bool) -> None:
+        """Set the session name and type. A snapshot reads the merged SessionInfo.
+
+        A switch reads the change alone, and each later SessionInfo change sets a field only when the change holds its
+        key, until the next snapshot. The merged state keeps the names of the old session, so it is never read then.
+        """
+        if event.kind == "snapshot":
+            self._names_from_change = False
+        elif switched:
+            self._names_from_change = True
+        if not self._names_from_change:
+            info = event.state.topics.get("SessionInfo")
             info = info if isinstance(info, dict) else {}
             self.session_name, self.session_type = _name(info.get("Name")), _name(info.get("Type"))
-        self.skipped = self._driver_skips + self._stint_skips
+            return
+        change = event.change if isinstance(event.change, dict) else {}
+        if switched or "Name" in change:
+            self.session_name = _name(change.get("Name"))
+        if switched or "Type" in change:
+            self.session_type = _name(change.get("Type"))
 
     def _note_connection(self, event: FeedEvent) -> None:
         """Count a new generation when the client reconnects. The first snapshot is generation 0.
