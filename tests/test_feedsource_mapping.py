@@ -3,17 +3,21 @@
 import copy
 from datetime import UTC, datetime
 
+import pytest
 from feed_live_fakes import fixture_snapshot_state, race_state, state_of
 
 from pitwall.f1feed import FeedEvent, FeedState
 from pitwall.f1feed.merge import apply_change
 from pitwall.feedsource.mapping import (
+    MAX_PIT_EVENTS,
     DriverRow,
+    MapBook,
     book_from_state,
     change_events,
     driver_row,
     driver_rows,
     drivers_from_state,
+    session_key_of,
     session_kind,
     snapshot_events,
     stints_from_state,
@@ -501,3 +505,172 @@ def test_change_events_ignores_an_event_that_is_no_change():
 
     assert change_events(book, snapshot) == (book, [])
     assert change_events(book, untimed) == (book, [])
+
+
+@pytest.mark.parametrize(
+    ("topic", "expected"),
+    [
+        ({"Key": 11432}, 11432),
+        ({"Key": 1}, 1),
+        ({"Key": 10**9}, 10**9),
+        (None, None),
+        ("Qualifying", None),
+        ([{"Key": 11432}], None),
+        ({}, None),
+        ({"Key": None}, None),
+        ({"Key": True}, None),
+        ({"Key": "11432"}, None),
+        ({"Key": 11432.0}, None),
+        ({"Key": 0}, None),
+        ({"Key": -1}, None),
+        ({"Key": 10**9 + 1}, None),
+    ],
+    ids=lambda value: repr(value)[:30],
+)
+def test_session_key_of_reads_an_int_key_only(topic, expected):
+    state = state_of(Heartbeat={"Utc": "x"}) if topic is None else state_of(SessionInfo=topic)
+
+    assert session_key_of(state) == expected
+
+
+KEY_FRAME = {"NoEntries": [0, 0, 0], "SessionPart": 0, "Lines": {}, "Withheld": False, "_kf": True}
+
+
+def test_a_timing_key_frame_empties_the_book_rows():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    assert len(book.rows) == 22
+
+    reset = _event(state, "TimingData", KEY_FRAME)
+    book1, events1 = change_events(book, reset)
+    add_one = _event(reset.state, "TimingData", {"Lines": {"1": {"Position": "2"}}})
+    book2, events2 = change_events(book1, add_one)
+    add_three = _event(add_one.state, "TimingData", {"Lines": {"3": {"Position": "1"}}})
+    book3, events3 = change_events(book2, add_three)
+    again = _event(add_three.state, "TimingData", {"Lines": {"1": {"Position": "2"}}})
+    book4, events4 = change_events(book3, again)
+
+    assert reset.state.topics["TimingData"]["_kf"] is True
+    assert (book1.rows, events1) == ({}, [])
+    assert book1.messages == book.messages
+    assert _kinds(events2) == [("position", 1)]
+    assert sorted(book2.rows) == [1]
+    assert _kinds(events3) == [("position", 3)]
+    assert sorted(book3.rows) == [1, 3]
+    assert (book4, events4) == (book3, [])
+
+
+def test_a_race_control_key_frame_emits_the_message_at_a_reused_index():
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    assert 0 in book.messages
+    message = {"Utc": "2026-12-05T14:00:00", "Category": "Flag", "Message": "GREEN LIGHT - PIT EXIT OPEN"}
+    frame = _event(state, "RaceControlMessages", {"Messages": [message], "_kf": True})
+
+    book1, events = change_events(book, frame)
+    later = _event(frame.state, "RaceControlMessages", {"Messages": {"1": {**message, "Message": "NEXT"}}})
+    book2, events2 = change_events(book1, later)
+
+    assert [(e.kind, e.payload.message) for e in events] == [("race_control", "GREEN LIGHT - PIT EXIT OPEN")]
+    assert book1.messages == frozenset({0})
+    assert book1.rows == book.rows
+    assert [e.payload.message for e in events2] == ["NEXT"]
+    assert book2.messages == frozenset({0, 1})
+
+
+@pytest.mark.parametrize("marker", [False, "true", 1, None], ids=["False", "text", "one", "None"])
+def test_a_change_without_a_key_frame_keeps_the_book(marker):
+    state = fixture_snapshot_state()
+    book = book_from_state(state)
+    timing = _event(state, "TimingData", {"Lines": {"1": {"Position": "2"}}, "_kf": marker})
+    old_message = {"Utc": "2026-12-04T13:45:28", "Category": "Other", "Message": "CAR 87 DELETED"}
+    control = _event(state, "RaceControlMessages", {"Messages": {"0": old_message}, "_kf": marker})
+
+    timing_book, timing_events = change_events(book, timing)
+    control_book, control_events = change_events(book, control)
+
+    assert len(timing_book.rows) == 22
+    assert _kinds(timing_events) == [("position", 1)]
+    assert control_book == book
+    assert control_events == []
+
+
+def _pit_book(pits):
+    """Return a book with one row for car 5 that holds the pit count `pits`, or no row for `None`."""
+    return (
+        MapBook({}, frozenset())
+        if pits == "no row"
+        else MapBook({5: DriverRow(3, None, None, None, 7, pits)}, frozenset())
+    )
+
+
+def _pit_events(old, new):
+    state = state_of(TimingData={"Lines": {"5": {"Position": "3", "NumberOfLaps": 7}}})
+    event = _event(state, "TimingData", {"Lines": {"5": {"NumberOfPitStops": new}}})
+    book, events = change_events(_pit_book(old), event)
+    return book, [e for e in events if e.kind == "pit"], event
+
+
+@pytest.mark.parametrize("old", ["no row", None], ids=["no row", "row with no count"])
+def test_a_pit_count_that_the_book_has_not_seen_counts_from_zero(old):
+    book, pits, event = _pit_events(old, 1)
+
+    assert [(e.kind, e.payload.driver_number, e.ts) for e in pits] == [("pit", 5, event.timestamp)]
+    assert (pits[0].payload.lap_number, pits[0].payload.pit_duration) == (8, None)
+    assert book.rows[5].pits == 1
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "events"),
+    [
+        ("no row", 1, 1),
+        ("no row", 2, 2),
+        ("no row", 20, 8),
+        (None, 2, 2),
+        (None, 20, 8),
+        (0, 3, 3),
+        (2, 3, 1),
+        (2, 4, 2),
+        (0, 20, 8),
+        (2, 999, 8),
+    ],
+)
+def test_a_rise_of_k_gives_k_events_up_to_the_cap(old, new, events):
+    book, pits, _ = _pit_events(old, new)
+
+    assert len(pits) == events
+    assert len({e.ts for e in pits}) == 1
+    assert book.rows[5].pits == new
+    assert MAX_PIT_EVENTS == 8
+
+
+BAD_COUNTS = ["3", True, -1, 1000, 2.5, None]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (2, 2),
+        (2, 1),
+        (2, 0),
+        ("no row", 0),
+        (None, 0),
+        *((old, bad) for old in (2, "no row", None) for bad in BAD_COUNTS),
+    ],
+    ids=repr,
+)
+def test_a_repeat_a_fall_and_a_bad_count_give_no_event(old, new):
+    _, pits, _ = _pit_events(old, new)
+
+    assert pits == []
+
+
+def test_a_snapshot_gives_no_pit_event():
+    state = state_of(
+        TimingData={"Lines": {"5": {"Position": "3", "NumberOfPitStops": 3}, "7": {"NumberOfPitStops": 1}}}
+    )
+
+    events = snapshot_events(state, datetime(2026, 12, 5, 14, 0, tzinfo=UTC))
+
+    assert [e.kind for e in events] == ["position"]
+    assert all(e.kind != "pit" for e in snapshot_events(fixture_snapshot_state(), datetime(2026, 12, 5, tzinfo=UTC)))

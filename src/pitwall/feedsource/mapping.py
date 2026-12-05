@@ -43,7 +43,12 @@ MAX_MESSAGE_CHARS = 500
 # The fallback time of a message that has no valid Utc, when the code builds the book of a state and emits nothing.
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # `_kf` is a marker with no data. A topic that holds entries by key ignores it and does not count it.
+# A change with `_kf` set to True is the whole topic of a new session, and it resets the book (see change_events).
 _KEY_FRAME = "_kf"
+# A session key is a whole number of 1 to this limit. Any other value is no key.
+MAX_SESSION_KEY = 10**9
+# A rise of the pit count gives one event for each new stop, up to this many for one change. A real session has under 8.
+MAX_PIT_EVENTS = 8
 
 _GAP_NUMBER = re.compile(r"[+-]?[0-9]{1,9}(?:\.[0-9]{1,9})?")
 _LAP_TIME = re.compile(r"(?:(?P<minutes>[0-9]{1,4}):)?(?P<seconds>[0-9]{1,2})\.(?P<fraction>[0-9]{1,3})")
@@ -280,6 +285,12 @@ def session_kind(state: FeedState) -> Literal["practice", "race"]:
     return "race" if isinstance(info, dict) and info.get("Type") == "Race" else "practice"
 
 
+def session_key_of(state: FeedState) -> int | None:
+    """Return SessionInfo.Key when it is an int of 1 to MAX_SESSION_KEY. A bool, a text, a float and a missing key give None."""
+    key = _value_of(state.topics.get("SessionInfo"), "Key")
+    return key if type(key) is int and 1 <= key <= MAX_SESSION_KEY else None
+
+
 def _value_of(holder: Any, key: str) -> Any:
     """Return holder[key] for a dict, and None for any other holder."""
     return holder.get(key) if isinstance(holder, dict) else None
@@ -356,11 +367,13 @@ def _sorted(events: list[ReplayEvent]) -> list[ReplayEvent]:
     return sorted(events, key=lambda e: (e.ts, KIND_PRIORITY[e.kind], getattr(e.payload, "driver_number", None) or -1))
 
 
-def _row_events(number: int, old: DriverRow, new: DriverRow, ts: datetime) -> list[ReplayEvent]:
+def _row_events(number: int, old: DriverRow, new: DriverRow, ts: datetime, *, pits: bool = True) -> list[ReplayEvent]:
     """Return one event for each field of the row that differs from the old row.
 
     A position and a lap time that the new row lacks emit nothing, because the models hold no empty value for them.
     A gap that the new row lacks emits an interval event with no value, so the tower shows no stale gap.
+    A pit count that the old row lacks counts as 0. A rise of k gives k pit events, up to MAX_PIT_EVENTS. With
+    `pits` False (a snapshot) the row gives no pit event.
     """
     events: list[ReplayEvent] = []
     if new.position is not None and new.position != old.position:
@@ -372,9 +385,10 @@ def _row_events(number: int, old: DriverRow, new: DriverRow, ts: datetime) -> li
         events.append(ReplayEvent(ts, "lap_completed", done))
     if new.laps is not None and new.laps != old.laps:
         events.append(ReplayEvent(ts, "lap_started", Lap(number, new.laps + 1, ts, None)))
-    if old.pits is not None and new.pits is not None and new.pits > old.pits:
+    if pits and new.pits is not None and new.pits > (old.pits or 0):
         lap = None if new.laps is None else new.laps + 1
-        events.append(ReplayEvent(ts, "pit", PitStop(ts, number, lap, None)))
+        stops = min(new.pits - (old.pits or 0), MAX_PIT_EVENTS)
+        events.extend(ReplayEvent(ts, "pit", PitStop(ts, number, lap, None)) for _ in range(stops))
     return events
 
 
@@ -392,7 +406,7 @@ def snapshot_events(state: FeedState, ts: datetime) -> list[ReplayEvent]:
     events: list[ReplayEvent] = []
     # Bound: one pass over at most 999 rows.
     for number, row in sorted(driver_rows(state).items()):
-        events.extend(_row_events(number, EMPTY_ROW, row, ts))
+        events.extend(_row_events(number, EMPTY_ROW, row, ts, pits=False))
     events.extend(event for _, event in _message_events(state, frozenset(), ts))
     return _sorted(events)
 
@@ -423,17 +437,25 @@ def _message_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapB
     return MapBook(book.rows, seen), _sorted([e for _, e in found])
 
 
+def _is_key_frame(change: Any) -> bool:
+    """Return True for a dict change whose `_kf` is True. The merge replaces the topic for exactly these changes."""
+    return isinstance(change, dict) and change.get(_KEY_FRAME) is True
+
+
 def change_events(book: MapBook, event: FeedEvent) -> tuple[MapBook, list[ReplayEvent]]:
     """Return the new book and the replay events of one change. The code reads the merged state, never the partial change.
 
     A TimingData change re-derives each driver that it names. A RaceControlMessages change emits each new index.
-    Every other topic gives no event. The event, its change and its state stay as they are.
+    A key frame change (`_kf` True in the change itself, not in the state) first empties the rows or the message
+    indexes of its topic, because the merge replaced that topic. Every other topic gives no event.
+    The event, its change and its state stay as they are.
     """
     ts = event.timestamp
     if event.kind != "change" or ts is None:
         return book, []
+    key_frame = _is_key_frame(event.change)
     if event.topic == "TimingData":
-        return _timing_change(book, event, ts)
+        return _timing_change(MapBook({}, book.messages) if key_frame else book, event, ts)
     if event.topic == "RaceControlMessages":
-        return _message_change(book, event, ts)
+        return _message_change(MapBook(book.rows, frozenset()) if key_frame else book, event, ts)
     return book, []
