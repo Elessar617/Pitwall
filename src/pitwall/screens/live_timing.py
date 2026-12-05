@@ -9,6 +9,7 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
+from textual.css.query import NoMatches
 from textual.widgets import DataTable, Static
 from textual.worker import Worker
 
@@ -56,6 +57,8 @@ from pitwall.screens.track_map import (
 MAP_MIN_SPLIT_WIDTH = 100
 # The recorded replay carries no circuit field, so its caption uses this one name.
 REPLAY_CIRCUIT_LABEL = "Montreal"
+# The screen composes the table, the status line and the map pane. A query that finds fewer means a closing screen.
+_SCREEN_WIDGETS = 3
 
 
 def format_speed(speed: float) -> str:
@@ -268,12 +271,26 @@ class LiveTimingScreen(PitwallScreen):
             return plain_text(base_status)
         return plain_text(f"{base_status} · view: {view.label}")
 
-    def _refresh_display(self) -> None:
-        """Shared render logic for LiveTimingScreen using instance context."""
-        table = self.query_one("#live-table", DataTable)
-        map_widget = self.query_one("#live-map", Static)
-        status = self.query_one("#live-status", Static)
+    def _is_closing(self) -> bool:
+        """Return True when a widget of the screen has left the DOM.
 
+        Textual removes the widgets of a closing screen and awaits their tasks before it cancels the workers. A worker
+        tick in that gap finds no widget, so a worker that reads this stops without a query.
+        """
+        return len(self.query("#live-table, #live-status, #live-map")) < _SCREEN_WIDGETS
+
+    def _refresh_display(self) -> None:
+        """Draw the screen. Draw nothing when a widget has left the DOM, because the screen is closing."""
+        try:
+            table = self.query_one("#live-table", DataTable)
+            map_widget = self.query_one("#live-map", Static)
+            status = self.query_one("#live-status", Static)
+        except NoMatches:
+            return
+        self._draw_display(table, map_widget, status)
+
+    def _draw_display(self, table: DataTable, map_widget: Static, status: Static) -> None:
+        """Shared render logic for LiveTimingScreen using instance context."""
         if hasattr(self, "_status_base"):
             status.update(self._get_status_text(self._status_base))
 
@@ -408,6 +425,8 @@ class LiveTimingScreen(PitwallScreen):
             speed_str = format_speed(self.app.config.replay_speed)
             self._status_base = f"Replay {speed_str} · {tick.playhead.strftime('%H:%M:%S')} UTC"
             self._refresh_display()
+            if self._is_closing():
+                return
             last_playhead = tick.playhead
 
         if last_playhead:
