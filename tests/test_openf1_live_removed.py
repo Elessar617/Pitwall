@@ -81,3 +81,37 @@ def test_the_models_module_has_no_session():
 
     assert not hasattr(models, "Session")
     assert not hasattr(models, "parse_sessions")
+
+
+LOGIN_NAMES = (b"OPENF1_USERNAME", b"OPENF1_PASSWORD")
+SRC_PACKAGE = ROOT / "src" / "pitwall"
+
+
+def scan_for_names(folder: Path, names: tuple[bytes, ...]) -> tuple[set[Path], list[Path]]:
+    """Return the regular files under the folder that the scan read, and those that name one of the names."""
+    scanned = {
+        path for path in folder.rglob("*") if path.is_file() and "__pycache__" not in path.relative_to(folder).parts
+    }
+    hits = sorted(path for path in scanned if any(name in path.read_bytes() for name in names))
+    return scanned, hits
+
+
+def test_no_file_in_src_names_a_login_variable():
+    _, hits = scan_for_names(SRC_PACKAGE, LOGIN_NAMES)
+
+    assert hits == []
+
+
+def test_the_login_scan_reads_every_file_and_finds_a_planted_name(tmp_path):
+    (tmp_path / "deep").mkdir()
+    (tmp_path / "deep" / "data.json").write_text('{"x": "OPENF1_PASSWORD"}', encoding="utf-8")
+    (tmp_path / "plain.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "skipped.pyc").write_bytes(b"OPENF1_USERNAME")
+
+    scanned, hits = scan_for_names(tmp_path, LOGIN_NAMES)
+    real_scanned, _ = scan_for_names(SRC_PACKAGE, LOGIN_NAMES)
+
+    assert hits == [tmp_path / "deep" / "data.json"]
+    assert scanned == {tmp_path / "deep" / "data.json", tmp_path / "plain.py"}
+    assert {SRC_PACKAGE / "config.py", SRC_PACKAGE / "cli.py"} <= real_scanned
