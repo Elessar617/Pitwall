@@ -21,6 +21,7 @@ from check_wheel import (
 VERSION = "0.4.0"
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = "pitwall/demo_data/1285_11291_excerpt"
+TRACK_FILE = "pitwall/trackmodel/data/yas-marina-70.json"
 PACKAGE_FILES = (
     "pitwall/__init__.py",
     "pitwall/app.py",
@@ -61,6 +62,9 @@ PACKAGE_FILES = (
     "pitwall/openf1/models.py",
     "pitwall/openf1/pacer.py",
     "pitwall/openf1/replay.py",
+    "pitwall/trackmodel/__init__.py",
+    "pitwall/trackmodel/data.py",
+    TRACK_FILE,
     "pitwall/screens/__init__.py",
     "pitwall/screens/base.py",
     "pitwall/screens/cells.py",
@@ -120,7 +124,16 @@ GOOD_PROBE = {
 RECORDING_NAMES = ("drivers", "intervals", "laps", "location", "location_all")
 RECORDING_NAMES += ("manifest", "pit", "position", "race_control", "stints")
 MUST_HOLD = [f"{RECORDING}/{name}.json" for name in RECORDING_NAMES]
-MUST_HOLD += ["pitwall/__init__.py", f"{DIST_INFO}/entry_points.txt", f"{DIST_INFO}/METADATA"]
+MUST_HOLD += ["pitwall/__init__.py", TRACK_FILE, f"{DIST_INFO}/entry_points.txt", f"{DIST_INFO}/METADATA"]
+
+
+def test_wheel_names_flag_a_missing_track_file():
+    names = [name for name in WHEEL_NAMES if name != TRACK_FILE]
+
+    findings = check_wheel_names(names, VERSION)
+
+    assert len(findings) == 1
+    assert TRACK_FILE in findings[0]
 
 
 def test_wheel_names_accept_the_expected_layout():
@@ -338,3 +351,12 @@ def test_probe_check_flags(tmp_path, check, breaker):
 
     assert len(findings) == 1
     assert findings[0].startswith(f"{check}: ")
+
+
+def test_sdist_names_flag_a_missing_track_file():
+    names = [name for name in SDIST_NAMES if not name.endswith(TRACK_FILE)]
+
+    findings = check_sdist_names(names, VERSION)
+
+    assert len(findings) == 1
+    assert f"src/{TRACK_FILE}" in findings[0]

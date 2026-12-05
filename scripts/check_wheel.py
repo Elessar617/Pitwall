@@ -44,6 +44,7 @@ RECORDING_FILES = tuple(
         "stints",
     )
 )
+TRACK_FILE = f"{PACKAGE}/trackmodel/data/yas-marina-70.json"
 SDIST_TOP_FILES = (".gitignore", "LICENSE", "README.md", "pyproject.toml", "PKG-INFO")
 # The header lines of METADATA that the check pins. Each line must occur once, byte for byte.
 HEADER_AUTHOR = "Author: Pitwall contributors"
@@ -142,6 +143,7 @@ def check_wheel_names(names: Sequence[str], version: str) -> list[str]:
     required = (
         f"{PACKAGE}/__init__.py",
         *RECORDING_FILES,
+        TRACK_FILE,
         *(f"{dist_info}/{name}" for name in ("METADATA", "WHEEL", "entry_points.txt", "licenses/LICENSE", "RECORD")),
     )
     findings = _missing(required, files, "the wheel")
@@ -156,7 +158,7 @@ def check_sdist_names(names: Sequence[str], version: str) -> list[str]:
     files = [name for name in names if not name.endswith("/")]
     relative = [name.removeprefix(f"{root}/") for name in files if name.startswith(f"{root}/")]
     required = ("PKG-INFO", "pyproject.toml", "README.md", "LICENSE", f"src/{PACKAGE}/__init__.py")
-    required += tuple(f"src/{name}" for name in RECORDING_FILES)
+    required += tuple(f"src/{name}" for name in (*RECORDING_FILES, TRACK_FILE))
     findings = _missing(required, relative, "the source archive")
     findings += [
         f"outside the root folder {root}/ in the source archive: {name}"

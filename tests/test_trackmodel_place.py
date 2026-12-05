@@ -12,6 +12,7 @@ from trackmodel_fakes import golden_track, valid_track_dict
 from pitwall.screens.track_map import build_projection
 from pitwall.trackmodel.data import TrackModel, parse_track
 from pitwall.trackmodel.place import MapPoint, draw_points, point_at
+from pitwall.trackmodel.shipped import load_shipped
 
 TRACKMODEL = Path(__file__).resolve().parents[1] / "src" / "pitwall" / "trackmodel"
 
@@ -120,8 +121,10 @@ def test_draw_points_of_a_square_are_the_250_points_of_each_side():
     assert (points[1].x, points[1].y) == pytest.approx((0.4, 0))
 
 
-def test_draw_points_of_the_shipped_track_leave_no_hole():
-    track = golden_track()
+@pytest.mark.parametrize("source", ["golden", "shipped"])
+def test_draw_points_of_the_shipped_track_leave_no_hole(source):
+    track = golden_track() if source == "golden" else load_shipped(70)
+    assert isinstance(track, TrackModel)
 
     points = draw_points(track)
     scale = build_projection(points).scale
