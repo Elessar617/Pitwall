@@ -24,7 +24,6 @@ RECORDING_FILES = {
 }
 DERIVE_MODULES = [
     "derive_game_literals",
-    "derive_live_literals",
     "derive_map_literals",
     "derive_tower_literals",
     "derive_view_literals",

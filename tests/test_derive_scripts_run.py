@@ -1,4 +1,4 @@
-"""The five derive scripts run offline against the tracked recording, and each one reports a mismatch."""
+"""The four derive scripts run offline against the tracked recording, and each one reports a mismatch."""
 
 import importlib
 import json
@@ -28,7 +28,6 @@ class Case(NamedTuple):
 # Each seeded file feeds one or more pinned values of its script. The tower script adds a note to its verdict line.
 CASES = [
     Case("derive_game_literals.py", SUCCESS_LINE, FAILED_LINE, "stints.json"),
-    Case("derive_live_literals.py", SUCCESS_LINE, FAILED_LINE, "location.json"),
     Case("derive_map_literals.py", SUCCESS_LINE, FAILED_LINE, "location.json"),
     Case(
         "derive_tower_literals.py",

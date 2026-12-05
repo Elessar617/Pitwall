@@ -57,7 +57,7 @@ include = ["/src/pitwall", "/README.md", "/LICENSE", "/pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src/pitwall"]
-# The live-probe tooling in scripts/ is imported by its tests as top-level modules.
+# The scripts in scripts/ are imported by their tests as top-level modules.
 pythonpath = ["scripts"]
 addopts = "--doctest-modules"
 asyncio_mode = "auto"
@@ -112,15 +112,7 @@ ignore = [
 include = [
     "src",
     "tests",
-    "scripts/live_probe.py",
-    "scripts/live_probe_checks.py",
-    "scripts/live_probe_keychain.py",
-    "scripts/live_probe_ledger.py",
-    "scripts/live_probe_report.py",
-    "scripts/live_probe_refusals.py",
-    "scripts/schedule_live_probe.py",
     "scripts/capture_openf1_session.py",
-    "scripts/check_openf1_login.py",
     "scripts/make_openf1_excerpt.py",
     "scripts/make_f1feed_fixture.py",
     "scripts/derive_feed_live_literals.py",
@@ -134,5 +126,5 @@ include = [
 exclude = ["external", "lab"]
 
 [tool.ty.environment]
-# The live-probe tooling in scripts/ is imported by its tests as top-level modules.
+# The scripts in scripts/ are imported by their tests as top-level modules.
 extra-paths = ["scripts"]
