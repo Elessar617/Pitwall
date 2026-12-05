@@ -180,6 +180,23 @@ async def test_restarts_stop_at_20_in_one_call():
     assert rig.fake.negotiates == 21
 
 
+async def test_restart_notices_stay_within_the_policy_total():
+    gates = [asyncio.Event() for _ in range(21)]
+    conns = [Conn(conn_id=f"id-{n}", script=good_script(WaitFor(gate), _bad_change())) for n, gate in enumerate(gates)]
+    rig = make_rig(*conns)
+    pump = TickPump(rig.source)
+
+    for gate in gates[:20]:
+        await _crash_after_healthy_run(rig, pump, gate, 2.0)
+    await pump.next()
+    rig.clock.now += HEALTHY_S
+    gates[20].set()
+    await pump.finished()
+
+    assert len(rig.source.restart_notices) <= RestartPolicy().max_total == 20
+    assert rig.source.restart_notices == [notices.RESTARTING.format(n=1, m=3)] * 20
+
+
 @pytest.mark.parametrize("status", [401, 403, 404])
 async def test_refusal_stops_with_the_fixed_text_and_no_second_request(status):
     rig = make_rig(Conn(negotiate_status=status))

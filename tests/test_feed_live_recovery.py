@@ -56,6 +56,24 @@ async def test_restart_shows_a_warning_toast_once_and_resets_the_state():
         assert str(parts_of(rig)[0].content) == FRESH_RACE
 
 
+async def test_two_restarts_with_no_tick_give_two_toasts():
+    first = Conn(script=head_script(bad_change()))
+    second = Conn(conn_id="id-2", script=[sse({}), b"data: not json\x1e\n"])
+    third = Conn(conn_id="id-3", script=race_snapshot_script())
+    rig = make_screen_rig(first, second, third)
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 22)
+
+        (await rig.sleep.arrived(2.0)).release()
+        (await rig.sleep.arrived(4.0)).release()
+        await wait_until(pilot, lambda: table.row_count == 3, "tower of the third snapshot")
+
+        assert [text for text, _, _ in toasts_of(rig.app)] == [
+            notices.RESTARTING.format(n=1, m=3),
+            notices.RESTARTING.format(n=2, m=3),
+        ]
+
+
 @pytest.mark.parametrize("stamp", ["9999-12-31T23:59:59-05:00", "0001-01-01T00:00:00+05:00"])
 async def test_an_out_of_range_change_stamp_restarts_and_keeps_the_screen(stamp):
     first = Conn(script=head_script(sse(change_record("WeatherData", {"AirTemp": "20"}, stamp))))

@@ -239,3 +239,28 @@ async def test_the_pane_follows_a_circuit_switch_without_a_new_snapshot():
 
         assert map_widget.border_title == "Track"
         assert _braille(map_widget) == 0
+
+
+async def test_the_map_text_clears_the_subtitle():
+    gate = asyncio.Event()
+    changes = timing_records()
+    switch = change_record("SessionInfo", {"Meeting": {"Circuit": {"Key": 71}}}, changes[99]["arguments"][2])
+    script = [
+        *head_script(),
+        *(sse(r) for r in changes[:100]),
+        WaitFor(gate),
+        sse(switch),
+        *(sse(r) for r in changes[100:]),
+        WaitFor(asyncio.Event()),
+    ]
+    rig = make_screen_rig(Conn(script=script))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        _, _, map_widget = parts_of(rig)
+        await wait_until(pilot, lambda: _glyphs(map_widget) >= 1, "a marker before the switch")
+        assert _subtitle_of(map_widget).endswith("UTC")
+
+        gate.set()
+        await _wait_for_pane_text(pilot, map_widget, notices.MAP_NO_CIRCUIT)
+
+        assert map_widget.border_subtitle == ""

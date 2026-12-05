@@ -168,6 +168,8 @@ class FeedSource:
         self.restarts = 0
         self.stop: str | None = None
         self.notice: str | None = None
+        # The text of each restart, in order. Bound: one text for each counted restart, so at most RestartPolicy.max_total.
+        self.restart_notices: list[str] = []
         self.skipped = 0
 
     def age_s(self, now: datetime) -> float | None:
@@ -292,6 +294,7 @@ class FeedSource:
         self._connection = 0
         self._snapshot_at = None
         self.notice = RESTARTING.format(n=self._in_a_row, m=policy.max_in_a_row)
+        self.restart_notices.append(self.notice)
         await self._options.sleep(policy.wait_s(self._in_a_row))
         return True
 

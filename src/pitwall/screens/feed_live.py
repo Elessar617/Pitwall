@@ -40,6 +40,8 @@ class FeedLiveScreen(LiveTimingScreen):
         # The track and the text that the pane shows now. A tick that finds other values draws the pane again.
         self._drawn_track: TrackModel | None = None
         self._drawn_text: str | None = None
+        # The count of restart texts of the source that the screen has shown as toasts.
+        self._shown = 0
 
     def on_mount(self) -> None:
         # Textual runs this handler and then LiveTimingScreen.on_mount, which starts the worker. So no super() call.
@@ -96,6 +98,7 @@ class FeedLiveScreen(LiveTimingScreen):
         self._state = fold_events([])
         status.update(plain_text(notices.WAITING.format(session_name=choice.label)))
         generation = 0
+        self._shown = 0
         self._source = source
         # Bound: the loop ends with the stream of the source, which stops after its own bounds, or at a cancel.
         try:
@@ -103,18 +106,23 @@ class FeedLiveScreen(LiveTimingScreen):
                 async for tick in ticks:
                     if source.generation != generation:
                         generation = source.generation
-                        self._restart_view(source)
+                        self._restart_view()
+                    self._notify_restarts(source)
                     self._take_tick(tick, source, table, map_widget)
         finally:
             self._source = None
         if source.stop is not None:
             self._show_stop(source.stop)
 
-    def _restart_view(self, source: FeedSource) -> None:
-        """Drop the folded state of the old connection and tell the user, once for each restart."""
+    def _restart_view(self) -> None:
+        """Drop the folded state of the old connection."""
         self._state = fold_events([])
-        if source.notice is not None:
-            self.app.notify(source.notice, severity="warning", markup=False)
+
+    def _notify_restarts(self, source: FeedSource) -> None:
+        """Show one toast for each restart text that the screen has not shown. Two restarts with no tick give two toasts."""
+        for text in source.restart_notices[self._shown :]:
+            self.app.notify(text, severity="warning", markup=False)
+        self._shown = len(source.restart_notices)
 
     def _take_tick(self, tick: ReplayTick, source: FeedSource, table: DataTable, map_widget: Static) -> None:
         self._state = fold_events(tick.events, self._state)
@@ -157,6 +165,7 @@ class FeedLiveScreen(LiveTimingScreen):
         if not self._has_map:
             map_widget.update(plain_text(text or ""))
             map_widget.border_title = MAP_TITLE if map_widget.display else ""
+            map_widget.border_subtitle = ""
 
     def _refresh_display(self) -> None:
         """Draw the base view, then keep the estimated title. The base method sets the plain title on each call."""
