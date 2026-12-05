@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 from trackmodel_fakes import golden, valid_track_dict
 
-from pitwall.trackmodel.data import TrackModel
+from pitwall.trackmodel import shipped
+from pitwall.trackmodel.data import TrackDataError, TrackModel
 from pitwall.trackmodel.shipped import DATA_DIR, SHIPPED, TrackProblem, load_shipped
 
 SHIPPED_FILE = DATA_DIR / "yas-marina-70.json"
@@ -120,3 +121,40 @@ def test_shipped_lines_equal_the_spike_lines_in_the_golden_table():
         assert abs(mine["distance_m"] - theirs["distance_m"]) <= 1e-6
         assert abs(mine["reference_s"] - theirs["reference_s"]) <= 1e-9
     assert json.loads(SHIPPED_FILE.read_text(encoding="utf-8"))["outline"] == golden()["track"]["outline"]
+
+
+def test_load_shipped_parses_a_key_once(monkeypatch):
+    shipped._default_model.cache_clear()
+    calls = []
+    real = shipped.load_track_file
+
+    def counting(path, key):
+        calls.append(key)
+        return real(path, key)
+
+    monkeypatch.setattr(shipped, "load_track_file", counting)
+
+    first, second = load_shipped(70), load_shipped(70)
+
+    assert first is second
+    assert isinstance(first, TrackModel)
+    assert calls == [70]
+
+
+def test_a_failed_shipped_load_is_not_cached(monkeypatch):
+    shipped._default_model.cache_clear()
+    real = shipped.load_track_file
+    answers = [TrackDataError("track data: file is not valid"), None]
+
+    def flaky(path, key):
+        answer = answers.pop(0)
+        if answer is not None:
+            raise answer
+        return real(path, key)
+
+    monkeypatch.setattr(shipped, "load_track_file", flaky)
+
+    failed, recovered = load_shipped(70), load_shipped(70)
+
+    assert failed == TrackProblem("bad_file")
+    assert isinstance(recovered, TrackModel)

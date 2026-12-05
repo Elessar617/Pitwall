@@ -10,6 +10,9 @@ from typing import Any
 SCHEMA = 1
 MAX_FILE_BYTES = 262_144
 MAX_CIRCUIT_KEY = 99_999
+# The draw points cut the closed outline into pieces of at most 1/DRAW_POINT_BUDGET of its length.
+# The outline check and `draw_points` divide by this one value, so a step that is zero fails the check and not the draw.
+DRAW_POINT_BUDGET = 1_000
 MAX_LAP_M = 100_000.0
 MAX_SECTORS = 8
 MAX_SECTOR_LINES = 64
@@ -102,7 +105,7 @@ def _check_outline(raw: Any) -> tuple[tuple[float, float], ...]:
     if not isinstance(raw, list) or not MIN_OUTLINE_POINTS <= len(raw) <= MAX_OUTLINE_POINTS:
         raise ValueError
     points = tuple(_check_point(item) for item in raw)
-    if not _closed_length(points) > 0:
+    if not _closed_length(points) / DRAW_POINT_BUDGET > 0:
         raise ValueError
     return points
 

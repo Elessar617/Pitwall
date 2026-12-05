@@ -8,10 +8,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from itertools import accumulate, pairwise
 
-from pitwall.trackmodel.data import TrackModel
-
-# The draw points cut the closed outline into pieces of at most 1/DRAW_POINT_BUDGET of its length.
-DRAW_POINT_BUDGET = 1_000
+from pitwall.trackmodel.data import DRAW_POINT_BUDGET, TrackModel
 
 _BAD_DISTANCE = "point_at: distance_m must be a finite number"
 

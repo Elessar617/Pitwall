@@ -10,6 +10,7 @@ import pytest
 from trackmodel_fakes import golden_track, valid_track_dict
 
 from pitwall.screens.track_map import build_projection
+from pitwall.trackmodel import data, place
 from pitwall.trackmodel.data import TrackModel, parse_track
 from pitwall.trackmodel.place import MapPoint, draw_points, point_at
 from pitwall.trackmodel.shipped import load_shipped
@@ -155,3 +156,7 @@ def test_trackmodel_imports_only_the_standard_library():
 
     assert {path.name for path in files} >= {"__init__.py", "data.py", "estimate.py", "place.py"}
     assert foreign == set()
+
+
+def test_the_outline_check_and_the_draw_step_use_one_budget():
+    assert place.DRAW_POINT_BUDGET is data.DRAW_POINT_BUDGET

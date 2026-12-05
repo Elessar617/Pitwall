@@ -18,6 +18,7 @@ from pitwall.trackmodel.data import (
     load_track_file,
     parse_track,
 )
+from pitwall.trackmodel.place import DRAW_POINT_BUDGET, draw_points
 
 MARKER = "SECRET-MARKER-TEXT"
 
@@ -37,6 +38,26 @@ def test_parse_track_reads_a_valid_object():
         model.key = 71  # ty: ignore[invalid-assignment] - the test proves that the dataclass is frozen
     with pytest.raises(dataclasses.FrozenInstanceError):
         model.lines[0].distance_m = 1.0  # ty: ignore[invalid-assignment] - the test proves that the dataclass is frozen
+
+
+@pytest.mark.parametrize("tip", [5e-324, 1e-322])
+def test_parse_track_refuses_a_denormal_outline(tip):
+    obj = valid_track_dict()
+    obj["outline"] = [[0, 0], [tip, 0], [0, tip]]
+
+    with pytest.raises(TrackDataError) as caught:
+        parse_track(obj)
+
+    assert str(caught.value) == "track data: outline is not valid"
+
+
+def test_a_tiny_outline_that_is_accepted_draws_without_error():
+    obj = valid_track_dict()
+    obj["outline"] = [[0, 0], [1e-310, 0], [0, 1e-310]]
+
+    points = draw_points(parse_track(obj))
+
+    assert 3 <= len(points) <= DRAW_POINT_BUDGET + 1
 
 
 def test_parse_track_accepts_the_limits():

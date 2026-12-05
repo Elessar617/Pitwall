@@ -1,5 +1,6 @@
 """The circuits whose data ships in the wheel, and the loader of their data files. Standard library only."""
 
+import functools
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,15 @@ class TrackProblem:
     reason: Literal["unknown", "bad_file"]
 
 
+@functools.lru_cache(maxsize=len(SHIPPED))
+def _default_model(key: int) -> TrackModel:
+    """Return the model of a listed key from the shipped folder. A raised error is not cached, so a later call retries.
+
+    Bound: the cache holds at most one model for each key of SHIPPED.
+    """
+    return load_track_file(DATA_DIR / SHIPPED[key], key)
+
+
 def load_shipped(key: int, folder: Path = DATA_DIR) -> TrackModel | TrackProblem:
     """Return the shipped TrackModel for a circuit key, or a TrackProblem. It never raises for a hostile `key`.
 
@@ -33,7 +43,7 @@ def load_shipped(key: int, folder: Path = DATA_DIR) -> TrackModel | TrackProblem
     failed = False
     model = None
     try:
-        model = load_track_file(folder / name, key)
+        model = _default_model(key) if folder == DATA_DIR else load_track_file(folder / name, key)
     except TrackDataError:
         failed = True
     return TrackProblem("bad_file") if failed or model is None else model
