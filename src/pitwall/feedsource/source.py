@@ -119,10 +119,15 @@ def _utc_now() -> datetime:
 
 
 def _name(value: object) -> str | None:
-    """Return a session name or type as plain text, or None for an empty or non-text value."""
+    """Return a session name or type as plain text on one line, or None for an empty or non-text value.
+
+    Each run of white space (the set of `str.split`) folds to one space before the control characters leave, so a
+    line break cannot add a row to the status line.
+    """
     if not isinstance(value, str):
         return None
-    return without_control(value[: _MAX_NAME_CHARS * 2]).strip()[:_MAX_NAME_CHARS] or None
+    folded = " ".join(value[: _MAX_NAME_CHARS * 2].split())
+    return without_control(folded).strip()[:_MAX_NAME_CHARS] or None
 
 
 def _utc_stamp(stamp: datetime) -> datetime | None:

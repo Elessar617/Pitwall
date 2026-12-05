@@ -90,6 +90,18 @@ async def test_a_snapshot_sets_the_data_head_to_the_heartbeat():
     assert "data to 13:45:03 UTC" in notices.data_status(data_head, 0.0)
 
 
+async def test_the_source_folds_white_space_in_the_session_name():
+    def edit(result):
+        result["SessionInfo"]["Name"] = "Practice\n2"
+        result["SessionInfo"]["Type"] = "Prac\ttice"
+
+    rig = make_rig(Conn(script=edited_snapshot_script(edit, WaitFor(asyncio.Event()))))
+
+    await take(rig.source, 1)
+
+    assert (rig.source.session_name, rig.source.session_type) == ("Practice 2", "Prac tice")
+
+
 def _edit_heartbeat(utc):
     def edit(result):
         if utc is MISSING:

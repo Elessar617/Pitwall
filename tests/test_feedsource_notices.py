@@ -146,6 +146,15 @@ def test_the_status_name_is_cut_by_display_cells():
     assert data_status(head, 4, "e\u0301" * 40).endswith(" · " + "e\u0301" * 23 + "\u2026")
 
 
+def test_a_session_name_with_a_line_break_stays_on_one_line():
+    head = datetime(2026, 12, 4, 13, 45, 3, tzinfo=UTC)
+
+    assert data_status(head, 4, "Practice\n2").endswith(" \u00b7 Practice 2")
+    assert data_status(head, 4, "X\r\nY").endswith(" \u00b7 X Y")
+    assert data_status(head, 4, "A\tB\tC\tD").endswith(" \u00b7 A B C D")
+    assert data_status(head, 4, " \n\t ") == data_status(head, 4)
+
+
 def test_data_status_without_a_name_is_unchanged():
     head = datetime(2026, 12, 4, 13, 45, 3, tzinfo=UTC)
 
