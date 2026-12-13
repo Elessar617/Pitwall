@@ -426,9 +426,9 @@ def _plan_text(args: argparse.Namespace) -> str:
 
 
 def _removal_worked(remove: Callable[[Path, str], object], out_dir: Path, label: str) -> bool:
-    """Run the job removal. A raise goes to stderr with its traceback, and a False result counts as a failure."""
+    """Run the job removal. A raise goes to stderr with its traceback. Only the result True counts as a removal that worked."""
     try:
-        return remove(out_dir, label) is not False
+        return remove(out_dir, label) is True
     except Exception:
         traceback.print_exc()
         return False

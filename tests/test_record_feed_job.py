@@ -129,8 +129,9 @@ def test_the_command_line_entry_returns_the_run_code_and_removes_the_job_last(tm
     out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
     removed: list[tuple[str, bool]] = []
 
-    def fake_remove(path: Path, label: str) -> None:
+    def fake_remove(path: Path, label: str) -> bool:
         removed.append((label, (path / "summary.json").exists()))
+        return True
 
     with_job = record_feed.cli([str(out_dir), END_TEXT, "--remove-job", "dev.x"], env, remove=fake_remove)
     empty_dir, empty_env = make_cli_run(tmp_path / "empty", Server((200, b"", False)))
@@ -393,7 +394,11 @@ def test_an_end_time_that_is_past_says_so_and_exits_1(tmp_path, capsys):
     removed: list[str] = []
     argv = [str(tmp_path / "out"), END_TEXT, "--remove-job", "dev.pitwall.test"]
 
-    code = record_feed.cli(argv, env, remove=lambda _, label: removed.append(label))
+    def fake_remove(path: Path, label: str) -> bool:
+        removed.append(label)
+        return True
+
+    code = record_feed.cli(argv, env, remove=fake_remove)
 
     shown = capsys.readouterr().err
     assert code == 1
@@ -562,3 +567,28 @@ def test_a_bootout_that_times_out_is_a_failed_bootout(tmp_path, monkeypatch, cap
     assert direct_err == BOOTOUT_FAILED + "TimeoutExpired\n"
     assert code == 3
     assert capsys.readouterr().err == BOOTOUT_FAILED + "TimeoutExpired\n"
+
+
+NOT_TRUE_RESULTS = {"None": None, "False": False, "0": 0, "1": 1, "yes": "yes", "empty-list": []}
+
+
+@pytest.mark.parametrize("result", NOT_TRUE_RESULTS.values(), ids=NOT_TRUE_RESULTS.keys())
+def test_a_removal_result_that_is_not_true_exits_3(tmp_path, result):
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+
+    code = record_feed.cli(
+        [str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test"], env, remove=lambda _, __: result
+    )
+
+    assert code == 3
+
+
+def test_a_removal_result_of_true_keeps_the_run_code(tmp_path):
+    good_dir, good_env = make_cli_run(tmp_path / "good", Server((200, data_line(record("A", 1)), False)))
+    empty_dir, empty_env = make_cli_run(tmp_path / "empty", Server((200, b"", False)))
+    argv = [END_TEXT, "--remove-job", "dev.pitwall.test"]
+
+    with_record = record_feed.cli([str(good_dir), *argv], good_env, remove=lambda _, __: True)
+    with_none = record_feed.cli([str(empty_dir), *argv], empty_env, remove=lambda _, __: True)
+
+    assert (with_record, with_none) == (0, 1)
