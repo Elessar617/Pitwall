@@ -46,6 +46,7 @@ CHANGES = [
     "jumps by more than 8",
     "starts at the heartbeat time",
     "scripts/record_feed.py",
+    "0 with at least one record, 1 with none, 2 for a bad command line, and 3 when the run or the job removal fails",
     "more than 10 minutes from the local clock",
 ]
 
