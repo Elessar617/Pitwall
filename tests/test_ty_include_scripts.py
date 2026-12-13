@@ -17,6 +17,7 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
         "derive_circuit_lines.py",
         "make_session_switch_fixture.py",
         "derive_session_switch_literals.py",
+        "record_feed.py",
     ],
 )
 def test_ty_include_names_the_script(script):

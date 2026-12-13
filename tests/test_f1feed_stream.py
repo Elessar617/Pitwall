@@ -2,6 +2,7 @@
 
 import pytest
 
+from pitwall.f1feed import stream as stream_module
 from pitwall.f1feed.errors import FeedProtocolError, FeedTooLargeError
 from pitwall.f1feed.limits import MAX_LINE_BYTES
 from pitwall.f1feed.stream import iter_records
@@ -133,3 +134,38 @@ async def test_iter_records_keeps_the_records_before_a_bad_line():
         async for record in iter_records(feed([b'data:{"ok":1}\ndata:oops\n'])):
             seen.append(record)
     assert seen == [{"ok": 1}]
+
+
+async def collect_lines(chunks):
+    return [texts async for texts in stream_module.iter_data_lines(feed(chunks))]
+
+
+async def test_iter_data_lines_gives_the_records_of_each_line_as_a_list():
+    sample = (
+        'data: {"n":1}' + RS + '{"n":2}' + RS + "\n\n" + 'data:{"n":3}\r\n' + ": comment\n" + 'data:{"n":4}' + RS + "\n"
+    ).encode()
+    expected = [['{"n":1}', '{"n":2}'], ['{"n":3}'], ['{"n":4}']]
+
+    assert await collect_lines([sample]) == expected
+    for cut in range(len(sample) + 1):
+        assert await collect_lines([sample[:cut], sample[cut:]]) == expected, cut
+    assert await collect_lines([bytes([b]) for b in sample]) == expected
+
+
+async def test_a_line_ends_at_a_line_feed_only():
+    breaks = "".join(chr(code) for code in (0x0B, 0x0C, 0x1C, 0x1D, 0x85, 0x2028, 0x2029))
+    first, second = f"first{breaks}end", f"second{breaks}end"
+    stream = f"data:{first}{RS}{second}{RS}\n".encode()
+
+    assert await collect_lines([stream]) == [[first, second]]
+    for cut in range(len(stream) + 1):
+        assert await collect_lines([stream[:cut], stream[cut:]]) == [[first, second]], cut
+
+
+async def test_iter_records_parses_a_whole_line_before_it_yields_the_first_record():
+    seen = []
+    with pytest.raises(FeedProtocolError):
+        async for record in iter_records(feed([b'data:{"ok":1}' + RS.encode() + b"oops\n"])):
+            seen.append(record)
+
+    assert seen == []

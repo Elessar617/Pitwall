@@ -122,6 +122,7 @@ include = [
     "scripts/wheel_demo_probe.py",
     "scripts/check_wheel.py",
     "scripts/check_release_tag.py",
+    "scripts/record_feed.py",
 ]
 exclude = ["external", "lab"]
 

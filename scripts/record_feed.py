@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Record the free F1 live-timing feed (SignalR Core, server-sent events) until a set time.
+
+Usage: python -I record_feed.py OUT_DIR END_UTC [--remove-job LABEL]
+  END_UTC: the stop time, like 2026-12-05T15:30:00 (UTC).
+
+Writes OUT_DIR/raw-<n>.txt (one record of connection n on each line), OUT_DIR/log.txt (one event on each line)
+and OUT_DIR/summary.json.
+
+Exit codes: 0 when the run wrote at least one record, 1 when it wrote none, 2 for a bad command line.
+
+Bounds: the recording stops at END_UTC, also when no line comes. It makes at most MAX_CONNECTS connections.
+After a dropped connection it waits 5, 10, 20, 40, then 60 s (and never past END_UTC).
+
+The script imports pitwall.f1feed, so run it with the project interpreter (`uv run python scripts/record_feed.py`).
+"""
+
+import argparse
+import asyncio
+import contextlib
+import json
+import os
+import subprocess
+import sys
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TextIO
+
+import httpx
+
+from pitwall.f1feed import FeedError
+from pitwall.f1feed.stream import iter_data_lines
+
+BASE = "https://livetiming.formula1.com/signalrcore"
+RS = "\x1e"
+TOPICS = [
+    "Heartbeat",
+    "ExtrapolatedClock",
+    "TopThree",
+    "TimingStats",
+    "TimingAppData",
+    "WeatherData",
+    "TrackStatus",
+    "DriverList",
+    "RaceControlMessages",
+    "SessionInfo",
+    "SessionData",
+    "LapCount",
+    "TimingData",
+    "TeamRadio",
+    "PitLaneTimeCollection",
+    "CarData.z",
+    "Position.z",
+    "ChampionshipPrediction",
+]
+USER_AGENT = "pitwall-feed-recorder/0.1"
+MAX_CONNECTS = 40
+PING_S = 10.0
+READ_TIMEOUT_S = 60.0
+BACKOFF_BASE_S = 5
+BACKOFF_CAP_S = 60
+LAUNCHCTL = "/bin/launchctl"
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class Env:
+    """The seams of a run. A test gives a transport, a clock and a wait. A real run uses the defaults."""
+
+    transport: httpx.AsyncBaseTransport | None = None
+    now: Callable[[], datetime] = _utc_now
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+
+
+@dataclass
+class Tally:
+    """What the run wrote so far. A connection that the end time cancels keeps its count here."""
+
+    records: int = 0
+    feed_counts: Counter[str] = field(default_factory=Counter)
+
+
+def log(out_dir: Path, env: Env, text: str) -> None:
+    with (out_dir / "log.txt").open("a", encoding="utf-8") as handle:
+        handle.write(f"{env.now():%Y-%m-%dT%H:%M:%SZ} {text}\n")
+
+
+async def ping_loop(client: httpx.AsyncClient, url: str, headers: dict[str, str], end: datetime, env: Env) -> None:
+    """Send a ping every PING_S seconds until END: the server drops a client that is quiet for 30 s."""
+    while env.now() < end:
+        await env.sleep(PING_S)
+        await client.post(url, content=json.dumps({"type": 6}) + RS, headers=headers)
+
+
+def _count_topic(text: str, tally: Tally) -> None:
+    if '"target":"feed"' not in text:
+        return
+    try:
+        tally.feed_counts[json.loads(text)["arguments"][0]] += 1
+    except (ValueError, KeyError, IndexError, TypeError):
+        tally.feed_counts["<unparsed>"] += 1
+
+
+async def _read_stream(resp: httpx.Response, raw: TextIO, tally: Tally) -> None:
+    """Write each record of the stream to the raw file. Bound: the stream ends, or the end time cancels the read."""
+    chunks = resp.aiter_bytes()
+    async with contextlib.aclosing(iter_data_lines(chunks)) as lines:
+        async for texts in lines:
+            for text in texts:
+                raw.write(text + "\n")
+                tally.records += 1
+                _count_topic(text, tally)
+
+
+async def one_connection(n: int, out_dir: Path, end: datetime, tally: Tally, env: Env) -> None:
+    """Record one connection until it drops or END comes. The records go to `tally` as they are written."""
+    headers = {"Content-Type": "text/plain;charset=UTF-8"}
+    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20.0, transport=env.transport) as client:
+        neg = await client.post(f"{BASE}/negotiate", params={"negotiateVersion": "1"})
+        neg.raise_for_status()
+        url = f"{BASE}?id={neg.json()['connectionToken']}"
+        stream_timeout = httpx.Timeout(20.0, read=READ_TIMEOUT_S)
+        async with client.stream("GET", url, headers={"Accept": "text/event-stream"}, timeout=stream_timeout) as resp:
+            resp.raise_for_status()
+            await client.post(url, content=json.dumps({"protocol": "json", "version": 1}) + RS, headers=headers)
+            call = {"type": 1, "invocationId": "0", "target": "Subscribe", "arguments": [TOPICS]}
+            await client.post(url, content=json.dumps(call) + RS, headers=headers)
+            log(out_dir, env, f"connect {n} ok")
+            pinger = asyncio.create_task(ping_loop(client, url, headers, end, env))
+            try:
+                with (out_dir / f"raw-{n}.txt").open("a", encoding="utf-8", buffering=1) as raw:
+                    await _read_stream(resp, raw, tally)
+            finally:
+                pinger.cancel()
+
+
+async def _attempt(n: int, out_dir: Path, end: datetime, tally: Tally, env: Env) -> bool:
+    """Run connection n. Return True when it gave a record. A failure goes to the log and gives False.
+
+    The end time stops the read with no error: `asyncio.timeout` cancels the connection at END, also when no line
+    comes, and the count of the records that were written stays in `tally`.
+    """
+    before = tally.records
+    remaining = max((end - env.now()).total_seconds(), 0.0)
+    try:
+        async with asyncio.timeout(remaining):
+            await one_connection(n, out_dir, end, tally, env)
+    except TimeoutError:
+        pass
+    except (httpx.HTTPError, FeedError, ValueError, KeyError) as exc:
+        log(out_dir, env, f"connect {n} failed: {type(exc).__name__}: {str(exc)[:200]}")
+        return False
+    got = tally.records - before
+    log(out_dir, env, f"connect {n} ended, {got} records")
+    return got > 0
+
+
+async def main(out_dir: Path, end_text: str, env: Env | None = None) -> int:
+    """Record until END_UTC and return the exit code: 0 with at least one record, 1 with none."""
+    env = env or Env()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    end = datetime.fromisoformat(end_text).replace(tzinfo=UTC)
+    tally = Tally()
+    connects, failures = 0, 0
+    # Bound: at most MAX_CONNECTS passes, and a pass starts only before END.
+    for n in range(1, MAX_CONNECTS + 1):
+        if env.now() >= end:
+            break
+        connects = n
+        failures = 0 if await _attempt(n, out_dir, end, tally, env) else failures + 1
+        remaining = (end - env.now()).total_seconds()
+        if remaining > 0:
+            await env.sleep(min(BACKOFF_BASE_S * 2 ** max(failures - 1, 0), BACKOFF_CAP_S, remaining))
+    summary = {"connects": connects, "records": tally.records, "feed_counts": dict(tally.feed_counts), "end": end_text}
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    log(out_dir, env, f"done: {connects} connects, {tally.records} records")
+    return 0 if tally.records else 1
+
+
+def _run_launchctl(argv: list[str]) -> None:
+    subprocess.run(argv, check=False)  # noqa: S603 - fixed program and a label from our own job
+
+
+def remove_job(
+    out_dir: Path,
+    label: str,
+    env: Env | None = None,
+    *,
+    home: Path | None = None,
+    run: Callable[[list[str]], object] = _run_launchctl,
+    uid: int | None = None,
+) -> None:
+    """Delete the job's property list, then take the job out of launchd.
+
+    The bootout stops this process, so the file must be gone before it. A test gives `home`, `run` and `uid`.
+    """
+    plist = (home or Path.home()) / "Library" / "LaunchAgents" / f"{label}.plist"
+    plist.unlink(missing_ok=True)
+    log(out_dir, env or Env(), f"job {label} removes itself")
+    run([LAUNCHCTL, "bootout", f"gui/{os.getuid() if uid is None else uid}/{label}"])
+
+
+def _parse(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="record_feed.py", description="Record the free F1 live-timing feed.")
+    parser.add_argument("out_dir", metavar="OUT_DIR", type=Path)
+    parser.add_argument("end_utc", metavar="END_UTC", help="stop time like 2026-12-05T15:30:00 (UTC)")
+    parser.add_argument("--remove-job", metavar="LABEL", default=None, help="remove this launchd job at the end")
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    args = _parse(sys.argv[1:])
+    code = asyncio.run(main(args.out_dir, args.end_utc))
+    if args.remove_job:
+        remove_job(args.out_dir, args.remove_job)
+    sys.exit(code)
