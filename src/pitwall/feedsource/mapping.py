@@ -391,6 +391,18 @@ def _sorted(events: list[ReplayEvent]) -> list[ReplayEvent]:
     return sorted(events, key=lambda e: (e.ts, KIND_PRIORITY[e.kind], getattr(e.payload, "driver_number", None) or -1))
 
 
+def pit_stops(old: int | None, new: int | None, budget: int) -> int:
+    """Return the count of pit events for a pit count that goes from `old` to `new`.
+
+    A count that the old row lacks is 0. A fall, an unchanged count and a missing count give 0. A rise of more than
+    MAX_PIT_EVENTS in one change gives 0 (a count that jumps is not a list of stops). Else the rise, up to `budget`.
+    """
+    rise = 0 if new is None else new - (old or 0)
+    if not 0 < rise <= MAX_PIT_EVENTS:
+        return 0
+    return min(rise, max(budget, 0))
+
+
 def _row_events(
     number: int, old: DriverRow, new: DriverRow, ts: datetime, *, pit_limit: int = MAX_PIT_EVENTS
 ) -> list[ReplayEvent]:
@@ -398,8 +410,8 @@ def _row_events(
 
     A position and a lap time that the new row lacks emit nothing, because the models hold no empty value for them.
     A gap that the new row lacks emits an interval event with no value, so the tower shows no stale gap.
-    A pit count that the old row lacks counts as 0. A rise of k gives k pit events, up to MAX_PIT_EVENTS and up to
-    `pit_limit`. With `pit_limit` 0 (a snapshot) the row gives no pit event.
+    A rise of the pit count gives one event for each new stop (see pit_stops), up to `pit_limit`.
+    With `pit_limit` 0 (a snapshot) the row gives no pit event.
     """
     events: list[ReplayEvent] = []
     if new.position is not None and new.position != old.position:
@@ -411,17 +423,27 @@ def _row_events(
         events.append(ReplayEvent(ts, "lap_completed", done))
     if new.laps is not None and new.laps != old.laps:
         events.append(ReplayEvent(ts, "lap_started", Lap(number, new.laps + 1, ts, None)))
-    if pit_limit and new.pits is not None and new.pits > (old.pits or 0):
-        lap = None if new.laps is None else new.laps + 1
-        stops = min(new.pits - (old.pits or 0), MAX_PIT_EVENTS, pit_limit)
-        events.extend(ReplayEvent(ts, "pit", PitStop(ts, number, lap, None)) for _ in range(stops))
+    lap = None if new.laps is None else new.laps + 1
+    events.extend(
+        ReplayEvent(ts, "pit", PitStop(ts, number, lap, None)) for _ in range(pit_stops(old.pits, new.pits, pit_limit))
+    )
     return events
 
 
-def book_from_state(state: FeedState) -> MapBook:
-    """Return the book that matches a whole state: its rows and the (time, text) of its race-control messages."""
+def book_from_state(state: FeedState, previous: MapBook | None = None) -> MapBook:
+    """Return the book that matches a whole state: its rows and the (time, text) of its race-control messages.
+
+    With the `previous` book of the same session, a row keeps the highest pit count that the car showed, so a count
+    that falls and returns gives no second event. Bound: one pass over at most 999 rows.
+    """
     signatures, _ = _message_events(state, {}, _EPOCH)
-    return MapBook(driver_rows(state), signatures)
+    rows = driver_rows(state)
+    if previous is not None:
+        rows = {
+            number: replace(row, pits=_highest(previous.rows.get(number, EMPTY_ROW).pits, row.pits))
+            for number, row in rows.items()
+        }
+    return MapBook(rows, signatures)
 
 
 def snapshot_events(state: FeedState, ts: datetime) -> list[ReplayEvent]:
@@ -444,7 +466,11 @@ def _highest(old: int | None, new: int | None) -> int | None:
 
 
 def _timing_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapBook, list[ReplayEvent]]:
-    """Re-derive the row of each driver that the change names, from the merged state, and diff it with the book."""
+    """Re-derive the row of each driver that the change names, from the merged state, and diff it with the book.
+
+    The stored pit count rises only by the stops that gave an event, so a stop that the budget held back comes with
+    the next change that names the car. A count that jumps by more than MAX_PIT_EVENTS, falls, or reads None changes nothing.
+    """
     lines = _value_of(event.change, "Lines")
     state_lines = _entries(event.state, "TimingData")
     kind = session_kind(event.state)
@@ -459,10 +485,21 @@ def _timing_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapBo
             continue
         new, old = driver_row(line, kind), rows.get(number, EMPTY_ROW)
         found = _row_events(number, old, new, ts, pit_limit=budget)
-        budget -= sum(1 for found_event in found if found_event.kind == "pit")
+        stops = sum(1 for found_event in found if found_event.kind == "pit")
+        budget -= stops
         events.extend(found)
-        rows[number] = replace(new, pits=_highest(old.pits, new.pits))
+        rows[number] = replace(new, pits=_next_pits(old.pits, new.pits, stops))
     return MapBook(rows, book.messages), _sorted(events)
+
+
+def _next_pits(old: int | None, new: int | None, stops: int) -> int | None:
+    """Return the stored pit count after a change: the old count plus the stops that gave an event.
+
+    A car that shows a count of 0 for the first time stores 0. A car with no count stays at None until it has one.
+    """
+    if stops:
+        return (old or 0) + stops
+    return 0 if old is None and new == 0 else old
 
 
 def _message_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapBook, list[ReplayEvent]]:

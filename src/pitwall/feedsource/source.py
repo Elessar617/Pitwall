@@ -303,7 +303,9 @@ class FeedSource:
             self._snapshot_at = self._options.monotonic()
             playhead = self._heartbeat_head(event) or now
             events = snapshot_events(event.state, now)
-            self._book = book_from_state(event.state)
+            key = session_key_of(event.state)
+            same_session = key is not None and key == self._session_key
+            self._book = book_from_state(event.state, self._book if same_session else None)
             self._map = LiveMap.open(event.state, self._options.tracks, self._map_seed(event, now))
             switched = self._note_session_key(event, now)
         else:

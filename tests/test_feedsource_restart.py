@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
-from f1feed_fakes import Conn, Drop, Raise, WaitFor, change_record, good_script, sse
+from f1feed_fakes import Conn, Drop, Raise, WaitFor, change_record, good_script, snapshot_record, sse
 from feed_live_fakes import TickPump, drain, fixture_script, fixture_snapshot_state, make_rig
 
 from pitwall.f1feed import FeedDroppedError, FeedPolicy, FeedProtocolError, FeedRefusedError, FeedTooLargeError
@@ -263,3 +263,53 @@ def test_options_reject_bad_values():
     assert RestartPolicy() == RestartPolicy(3, 20, 2.0, 8.0, 300.0)
     assert dataclasses.is_dataclass(FeedOptions(transport=httpx.MockTransport(lambda r: httpx.Response(200))))
     assert FeedOptions().policy == FeedPolicy()
+
+
+def _pit_snapshot(pits, key=100):
+    """Return a snapshot record for one car with the pit count `pits`. A `key` of None leaves out the session key."""
+    result = {
+        "Heartbeat": {"Utc": "2026-12-04T13:45:03Z"},
+        "SessionInfo": {"Type": "Race"} if key is None else {"Key": key, "Type": "Race"},
+        "TimingData": {"Lines": {"5": {"Position": "3", "NumberOfLaps": 7, "NumberOfPitStops": pits}}},
+    }
+    return sse(snapshot_record(result))
+
+
+def _pit_change(pits, stamp="2026-12-04T13:45:10Z"):
+    return sse(change_record("TimingData", {"Lines": {"5": {"NumberOfPitStops": pits}}}, stamp))
+
+
+def _pit_count(tick):
+    return sum(1 for event in tick.events if event.kind == "pit")
+
+
+async def _pit_events_after_restart(second_snapshot):
+    """Run stops 2 then 1, restart once, then read the second snapshot and a change that names 2 again.
+
+    Return the count of pit events of the first connection and of the change after the restart.
+    """
+    script = [sse({}), _pit_snapshot(0), _pit_change(2), _pit_change(1, "2026-12-04T13:45:20Z"), _bad_change()]
+    after = [sse({}), second_snapshot, _pit_change(2, "2026-12-04T13:46:00Z"), WaitFor(asyncio.Event())]
+    rig = make_rig(Conn(script=script), Conn(conn_id="id-2", script=after))
+    pump = TickPump(rig.source)
+    first = [_pit_count(await pump.next()) for _ in range(3)]
+    (await rig.sleep.arrived(2.0)).release()
+    await pump.next()
+    later = _pit_count(await pump.next())
+    await pump.stop()
+    return first, later
+
+
+async def test_a_restart_with_a_lower_count_gives_no_second_event_for_the_same_stop():
+    first, later = await _pit_events_after_restart(_pit_snapshot(1))
+
+    assert first == [0, 2, 0]
+    assert later == 0
+
+
+@pytest.mark.parametrize("key", [101, None], ids=["a different key", "a missing key"])
+async def test_a_snapshot_of_a_new_or_unknown_session_starts_a_new_book(key):
+    first, later = await _pit_events_after_restart(_pit_snapshot(1, key))
+
+    assert first == [0, 2, 0]
+    assert later == 1

@@ -693,27 +693,32 @@ def test_a_pit_count_that_the_book_has_not_seen_counts_from_zero(old):
     assert book.rows[5].pits == 1
 
 
+# The stored count after a jump of more than MAX_PIT_EVENTS: the old count, and None for a car with no count.
+JUMP_BASE_LINE = {("no row", 20): None, (None, 20): None, (0, 20): 0, (2, 999): 2}
+
+
 @pytest.mark.parametrize(
     ("old", "new", "events"),
     [
         ("no row", 1, 1),
         ("no row", 2, 2),
-        ("no row", 20, 8),
+        ("no row", 20, 0),
         (None, 2, 2),
-        (None, 20, 8),
+        (None, 20, 0),
         (0, 3, 3),
         (2, 3, 1),
         (2, 4, 2),
-        (0, 20, 8),
-        (2, 999, 8),
+        (0, 20, 0),
+        (2, 999, 0),
     ],
 )
 def test_a_rise_of_k_gives_k_events_up_to_the_cap(old, new, events):
     book, pits, _ = _pit_events(old, new)
 
     assert len(pits) == events
-    assert len({e.ts for e in pits}) == 1
-    assert book.rows[5].pits == new
+    assert len({e.ts for e in pits}) == min(events, 1)
+    # A rise of more than MAX_PIT_EVENTS gives no event, so the base line stays as it was (decision D9).
+    assert book.rows[5].pits == (JUMP_BASE_LINE.get((old, new), new))
     assert MAX_PIT_EVENTS == 8
 
 
