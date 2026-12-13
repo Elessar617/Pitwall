@@ -164,8 +164,12 @@ def driver_number(key: Any) -> int | None:
 
 
 def _text(value: Any, limit: int = MAX_TEXT_CHARS) -> str | None:
-    """Return a feed text without control characters and cut to `limit`, or None for an empty or non-text value."""
-    return clean_text(value, limit)
+    """Return a one-line feed text for a cell, or None for an empty or non-text value.
+
+    The text has no control and no format character, and each run of white space is one space, so it holds no tab
+    and no line break. It is cut to `limit`.
+    """
+    return clean_text(value, limit, fold=True)
 
 
 def _count(value: Any, limit: int = MAX_COUNT) -> int | None:

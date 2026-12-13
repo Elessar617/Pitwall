@@ -65,3 +65,14 @@ def test_clean_text_reads_at_most_scan_chars():
     assert textsafe.SCAN_CHARS == 1_024
     assert textsafe.clean_text("a" * textsafe.SCAN_CHARS + "b" * 5, 5000) == "a" * textsafe.SCAN_CHARS
     assert textsafe.clean_text("a" * 10**6, 64) == "a" * 64
+
+
+def test_clean_text_removes_each_format_character():
+    wrong = [
+        code_point
+        for code_point in range(0xE01F0)
+        if unicodedata.category(chr(code_point)) == "Cf" and textsafe.clean_text(f"A{chr(code_point)}B", 64) != "AB"
+    ]
+
+    assert wrong == []
+    assert textsafe.clean_text("A\u200fB\u00adC", 64, fold=True) == "ABC"

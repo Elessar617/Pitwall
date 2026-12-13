@@ -752,3 +752,30 @@ def test_a_snapshot_gives_no_pit_event():
 
     assert [e.kind for e in events] == ["position"]
     assert all(e.kind != "pit" for e in snapshot_events(fixture_snapshot_state(), datetime(2026, 12, 5, tzinfo=UTC)))
+
+
+def test_cell_texts_are_one_line_with_no_format_character():
+    entry = {"Tla": "VE\nR", "FullName": "A\u200fB", "TeamName": "T\u200eX", "TeamColour": "ff\n00"}
+    stint = {"Compound": "SO\tFT", "TotalLaps": 3, "StartLaps": 0}
+    message = {
+        "Utc": "2026-12-04T13:00:00",
+        "Message": "X\nY\u200d",
+        "Category": "Fl\nag",
+        "Flag": "GRE\tEN",
+        "Scope": "Tr\u200fack\r\nA",
+    }
+    ts = datetime(2026, 12, 4, 13, 50, tzinfo=UTC)
+
+    driver = _by_number(drivers_from_state(state_of(DriverList={"7": entry})).items)[7]
+    stints = stints_from_state(state_of(TimingAppData={"Lines": {"5": {"Stints": [stint]}}})).items
+    (event,) = snapshot_events(state_of(RaceControlMessages={"Messages": [message]}), ts)
+
+    assert (driver.name_acronym, driver.full_name, driver.team_name, driver.team_colour) == (
+        "VE R",
+        "AB",
+        "TX",
+        "ff 00",
+    )
+    assert [item.compound for item in stints] == ["SO FT"]
+    assert event.payload.message == "X Y"
+    assert (event.payload.category, event.payload.flag, event.payload.scope) == ("Fl ag", "GRE EN", "Track A")

@@ -7,7 +7,11 @@ import unicodedata
 # - U+D800 to U+DFFF: a lone surrogate (a JSON escape such as \ud800) makes a UTF-8 write raise.
 # - U+2028 and U+2029: line and paragraph separators can fake a new row.
 # - U+202A to U+202E and U+2066 to U+2069: bidirectional controls can reorder the text of a row.
-# Deleting them leaves every printable character.
+# Deleting them leaves every printable character. `without_control` keeps tab and line feed, because the product
+# record parser reads them as data.
+# `clean_text` is the rule for a one-line text of a table cell: it removes these code points, then each format
+# character (category Cf, such as the marks that reorder text), and with `fold` it makes one space of each run of
+# white space, so a cell holds no line break and no tab.
 _CONTROL_CODE_POINTS = dict.fromkeys(
     [
         *range(0x00, 0x09),
@@ -38,14 +42,16 @@ def without_format(text: str) -> str:
 
 
 def clean_text(value: object, limit: int, *, fold: bool = False) -> str | None:
-    """Return a feed text with no control character, trimmed and cut to `limit`, or None for an empty or non-text value.
+    """Return a feed text with no control and no format character, trimmed and cut to `limit`, or None for an
+    empty or non-text value.
 
-    Only the first SCAN_CHARS characters are read, and the cut to `limit` comes after the removal of white space and
-    control characters. With `fold` each run of white space (the set of `str.split`) becomes one space first.
+    Only the first SCAN_CHARS characters are read, and the cut to `limit` comes after the removal of white space,
+    control characters and format characters. With `fold` each run of white space (the set of `str.split`) becomes
+    one space first.
     """
     if not isinstance(value, str):
         return None
     head = value[:SCAN_CHARS]
     cleaned = " ".join(head.split()) if fold else head
-    cleaned = without_control(cleaned).strip()[:limit]
+    cleaned = without_format(without_control(cleaned)).strip()[:limit]
     return cleaned or None
