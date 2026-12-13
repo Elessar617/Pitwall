@@ -1,8 +1,11 @@
 """The fixed texts of the Live screen (SPEC 23, criteria 12 and 13)."""
 
+import unicodedata
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from rich._unicode_data import load
+from rich._unicode_data._versions import VERSIONS
 from rich.cells import cell_len, get_character_cell_size
 
 from pitwall.f1feed import FeedDroppedError, FeedError, FeedProtocolError, FeedRefusedError, FeedTooLargeError
@@ -145,7 +148,7 @@ def test_the_status_name_is_cut_by_display_cells():
     assert data_status(head, 4, "N" * 21).endswith(" · " + "N" * 21)
     assert data_status(head, 4, "\uff2e" * 10).endswith(" · " + "\uff2e" * 10)
     assert data_status(head, 120, "N" * 64).endswith(" · " + "N" * 20 + "\u2026 · stale")
-    assert data_status(head, 4, "\u00e9" * 40).endswith(" · " + "\u00e9" * 10 + "\u2026")
+    assert data_status(head, 4, "\u00e9" * 40).endswith(" · " + "\u00e9" * 20 + "\u2026")
     assert data_status(head, 4, "e\u0301" * 40).endswith(" · " + "e\u0301" * 6 + "e\u2026")
 
 
@@ -205,3 +208,59 @@ def test_a_cut_name_fits_the_rich_cell_count(name, version):
 
     assert cell_len(part, version) <= STATUS_NAME_CELLS
     assert not part.endswith("\u200d\u2026")
+
+
+HEAD = datetime(2026, 12, 4, 13, 45, 3, tzinfo=UTC)
+FORMAT_ENDINGS = ["\u200b", "\u200c", "\u200d", "\u200e", "\u200f", "\u2060", "\u061c", "\ufeff", "\u00ad"]
+
+
+def _format_characters(text):
+    return [char for char in text if unicodedata.category(char) == "Cf"]
+
+
+@pytest.mark.parametrize("ending", FORMAT_ENDINGS, ids=lambda char: f"U+{ord(char):04X}")
+@pytest.mark.parametrize("age", [4, 120])
+def test_a_whole_session_name_has_no_format_character(ending, age):
+    text = data_status(HEAD, age, "Race" + ending)
+
+    assert _format_characters(text) == []
+    assert text.endswith(" \u00b7 Race" if age < 120 else " \u00b7 Race \u00b7 stale")
+
+
+@pytest.mark.parametrize("age", [4, 120])
+def test_a_cut_session_name_has_no_format_character(age):
+    name = "".join(f"{letter}\u200d" for letter in "abcdefghijklmnopqrstuvwxyzABCDEF")
+    assert len(name) == 64
+
+    text = data_status(HEAD, age, name)
+
+    assert _format_characters(text) == []
+    assert " \u00b7 abcdefghijklmnopqrst\u2026" in text
+
+
+def test_a_21_cell_name_with_accents_stays_whole():
+    name = "Gran Premio de M\u00e9xico"
+
+    text = data_status(HEAD, 119, name)
+
+    assert cell_len(name) == STATUS_NAME_CELLS
+    assert text.endswith(" \u00b7 " + name)
+    assert "\u2026" not in text
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_cell_count_is_never_below_the_rich_count_in_each_unicode_table(version):
+    table = load(version)
+    narrow = [chr(code) for low, high in notices._NARROW_RANGES for code in range(low, high + 1)]
+    strings = ["\u2764\ufe0f" * 24, "#\ufe0f" * 24, "\U0001f468\u200d\U0001f469\u200d\U0001f467" * 9, "\u00e9" * 40]
+
+    assert [char for char in narrow if cell_len(char, version) != 1] == []
+    assert [entry for entry in table.widths if entry[2] > 2] == []
+    assert [text for text in strings if cell_len(text, version) > sum(_cells(char) for char in text)] == []
+
+
+def test_a_character_that_rich_counts_as_one_cell_counts_as_one():
+    ascii_and_latin = [*range(0x20, 0x7F), *range(0xC0, 0x250)]
+
+    assert [code for code in ascii_and_latin if _cells(chr(code)) != 1] == []
+    assert [_cells(char) for char in ("\u4e2d", "\U0001f600", "\u0301")] == [2, 2, 2]

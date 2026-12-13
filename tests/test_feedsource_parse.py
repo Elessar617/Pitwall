@@ -3,8 +3,16 @@
 import math
 
 import pytest
+from feed_live_fakes import state_of
 
-from pitwall.feedsource.mapping import MAX_LIST_ITEMS, as_items, parse_gap, parse_lap_time, parse_position
+from pitwall.feedsource.mapping import (
+    MAX_LIST_ITEMS,
+    as_items,
+    drivers_from_state,
+    parse_gap,
+    parse_lap_time,
+    parse_position,
+)
 
 
 def test_as_items_returns_a_list_as_is_with_none_items():
@@ -134,3 +142,17 @@ def test_parse_position_accepts_one_to_ninety_nine_only(text, expected):
 @pytest.mark.parametrize("value", ["0", "100", "٣", "", "1.0", "-1", " 1", True, False, None, 3, 3.0, [], "00"])
 def test_parse_position_rejects_everything_else(value):
     assert parse_position(value) is None
+
+
+def test_a_padded_driver_name_is_kept():
+    padded = {
+        "Tla": " " * 128 + "VER",
+        "FullName": "\x00" * 200 + "Max VERSTAPPEN",
+        "TeamName": "\t" * 300 + "Red Bull",
+    }
+
+    result = drivers_from_state(state_of(DriverList={"1": padded}))
+
+    assert result.skipped == 0
+    (driver,) = result.items
+    assert (driver.name_acronym, driver.full_name, driver.team_name) == ("VER", "Max VERSTAPPEN", "Red Bull")

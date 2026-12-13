@@ -21,7 +21,7 @@ from pitwall.openf1.models import (
     parse_timestamp,
 )
 from pitwall.openf1.replay import KIND_PRIORITY, ReplayEvent
-from pitwall.textsafe import without_control
+from pitwall.textsafe import clean_text, without_control
 
 # A gap or an interval shows as a number or as a short text, such as "1 LAP". A longer text is not a gap.
 MAX_GAP_TEXT = 16
@@ -161,10 +161,7 @@ def driver_number(key: Any) -> int | None:
 
 def _text(value: Any, limit: int = MAX_TEXT_CHARS) -> str | None:
     """Return a feed text without control characters and cut to `limit`, or None for an empty or non-text value."""
-    if not isinstance(value, str):
-        return None
-    cleaned = without_control(value[: limit * 2]).strip()[:limit]
-    return cleaned or None
+    return clean_text(value, limit)
 
 
 def _count(value: Any, limit: int = MAX_COUNT) -> int | None:

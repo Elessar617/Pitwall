@@ -102,6 +102,18 @@ async def test_the_source_folds_white_space_in_the_session_name():
     assert (rig.source.session_name, rig.source.session_type) == ("Practice 2", "Prac tice")
 
 
+async def test_a_padded_session_name_is_kept():
+    def edit(result):
+        result["SessionInfo"]["Name"] = " " * 128 + "Race"
+        result["SessionInfo"]["Type"] = "\x00" * 128 + "Race"
+
+    rig = make_rig(Conn(script=edited_snapshot_script(edit, WaitFor(asyncio.Event()))))
+
+    await take(rig.source, 1)
+
+    assert (rig.source.session_name, rig.source.session_type) == ("Race", "Race")
+
+
 def _edit_heartbeat(utc):
     def edit(result):
         if utc is MISSING:

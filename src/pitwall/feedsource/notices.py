@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from pitwall.f1feed import FeedDroppedError, FeedError, FeedProtocolError, FeedRefusedError, FeedTooLargeError
+from pitwall.textsafe import without_format
 
 CONNECTING = "Connecting to live session…"
 WAITING = "Live: {session_name} — waiting for data…"
@@ -68,32 +69,34 @@ def _clock_text(moment: datetime) -> str:
         return "--:--:--"
 
 
+# Code points that every Unicode table of Rich counts as 1 cell: printable ASCII and U+00A0 to U+02FF.
+_NARROW_RANGES = ((0x20, 0x7E), (0xA0, 0x2FF))
+
+
 def _cells(char: str) -> int:
-    """Return the display cells of one character for the cut: 1 for printable ASCII, else 2.
+    """Return the display cells of one character for the cut: 1 inside _NARROW_RANGES, else 2.
 
-    Invariant: Rich gives at most 2 cells to one character and 1 cell to printable ASCII. A variation selector
-    (U+FE0F) adds at most 1 cell and U+200D adds none. So this count is never below the count of Rich or Textual,
-    for each Unicode table of Rich. The package keeps `rich` out, so the count is local.
+    Invariant: Rich gives at most 2 cells to one character, and a variation selector (U+FE0F) adds at most 1 cell
+    and U+200D adds none. So this count is never below the count of Rich, for each Unicode table of Rich. The package
+    keeps `rich` out, so the count is local and a test compares it with Rich.
     """
-    return 1 if " " <= char <= "~" else 2
+    code = ord(char)
+    return 1 if any(low <= code <= high for low, high in _NARROW_RANGES) else 2
 
 
-def _cut_name(name: str) -> str:
-    """Return the name when it fits STATUS_NAME_CELLS cells. Else keep its first characters below that width, then `…`.
-
-    A cut name never ends with U+200D, because a joiner at the end would join the `…`.
-    """
-    if sum(_cells(char) for char in name) <= STATUS_NAME_CELLS:
+def _cut_name(name: str, cells: int) -> str:
+    """Return the name when it fits `cells` cells. Else keep its first characters below that width, then `…`."""
+    if sum(_cells(char) for char in name) <= cells:
         return name
     kept: list[str] = []
     width = 0
     # Bound: one pass over the name, which holds at most 64 characters.
     for char in name:
         width += _cells(char)
-        if width >= STATUS_NAME_CELLS:
+        if width >= cells:
             break
         kept.append(char)
-    return "".join(kept).rstrip("\u200d") + "…"
+    return "".join(kept) + "…"
 
 
 def data_status(data_head: datetime, age_s: float, session: str | None = None) -> str:
@@ -102,7 +105,7 @@ def data_status(data_head: datetime, age_s: float, session: str | None = None) -
     A session name that the feed reports ends the line, cut by display cells, and ` · stale` follows it. With no name the line has no name.
     """
     text = f"Live · data to {_clock_text(data_head)} UTC · last change {format_age(age_s)} ago"
-    name = " ".join((session or "").split())
+    name = " ".join(without_format(session or "").split())
     if name:
-        text = f"{text} · {_cut_name(name)}"
+        text = f"{text} · {_cut_name(name, STATUS_NAME_CELLS)}"
     return f"{text} · stale" if age_s >= STALE_AFTER_S else text

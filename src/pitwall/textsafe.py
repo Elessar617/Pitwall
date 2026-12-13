@@ -1,5 +1,7 @@
 """Control-character removal for text that comes from outside the program."""
 
+import unicodedata
+
 # Invariant: this table lists each code point that a terminal can read as a command, or that can spoof or break a row.
 # - C0 without tab and line feed, DEL, and C1: a terminal reads them as commands.
 # - U+D800 to U+DFFF: a lone surrogate (a JSON escape such as \ud800) makes a UTF-8 write raise.
@@ -23,3 +25,27 @@ _CONTROL_CODE_POINTS = dict.fromkeys(
 def without_control(text: str) -> str:
     """Remove each control character from a text, and keep tab, line feed and all printable characters."""
     return text.translate(_CONTROL_CODE_POINTS)
+
+
+# Bound: one value is read for at most this many raw characters, so leading white space and control characters
+# up to this count do not use the cap of the text. A longer lead gives no text.
+SCAN_CHARS = 1_024
+
+
+def without_format(text: str) -> str:
+    """Remove each format character (Unicode category Cf): joiners, bidirectional marks, tags and the soft hyphen."""
+    return "".join(char for char in text if unicodedata.category(char) != "Cf")
+
+
+def clean_text(value: object, limit: int, *, fold: bool = False) -> str | None:
+    """Return a feed text with no control character, trimmed and cut to `limit`, or None for an empty or non-text value.
+
+    Only the first SCAN_CHARS characters are read, and the cut to `limit` comes after the removal of white space and
+    control characters. With `fold` each run of white space (the set of `str.split`) becomes one space first.
+    """
+    if not isinstance(value, str):
+        return None
+    head = value[:SCAN_CHARS]
+    cleaned = " ".join(head.split()) if fold else head
+    cleaned = without_control(cleaned).strip()[:limit]
+    return cleaned or None

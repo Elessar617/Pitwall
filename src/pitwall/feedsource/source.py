@@ -35,7 +35,7 @@ from pitwall.feedsource.mapping import (
 from pitwall.feedsource.notices import RESTARTING, notice_for
 from pitwall.openf1.models import MAX_DATE_YEAR, MIN_DATE_YEAR, SessionDriver, Stint
 from pitwall.openf1.replay import ReplayEvent, ReplayTick
-from pitwall.textsafe import without_control
+from pitwall.textsafe import clean_text
 from pitwall.trackmodel import MapPoint, TrackModel, TrackProblem, load_shipped
 
 # A session name or type is cut to this many characters. It reaches the status line.
@@ -122,12 +122,9 @@ def _name(value: object) -> str | None:
     """Return a session name or type as plain text on one line, or None for an empty or non-text value.
 
     Each run of white space (the set of `str.split`) folds to one space before the control characters leave, so a
-    line break cannot add a row to the status line.
+    line break cannot add a row to the status line. White space and controls at the start do not count toward the cap.
     """
-    if not isinstance(value, str):
-        return None
-    folded = " ".join(value[: _MAX_NAME_CHARS * 2].split())
-    return without_control(folded).strip()[:_MAX_NAME_CHARS] or None
+    return clean_text(value, _MAX_NAME_CHARS, fold=True)
 
 
 def _utc_stamp(stamp: datetime) -> datetime | None:
