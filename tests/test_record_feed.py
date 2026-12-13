@@ -427,3 +427,53 @@ def test_the_script_exits_2_for_a_bad_end_time_with_no_traceback(tmp_path):
     assert "usage:" in done.stderr
     assert "Traceback" not in done.stderr
     assert not (tmp_path / "out").exists()
+
+
+BAD_LABELS = {
+    "dot-dot-slash": "../x",
+    "slash": "a/b",
+    "leading-dash": "-x",
+    "leading-dot": ".x",
+    "empty": "",
+    "space": "a b",
+    "line-feed": "a\nb",
+    "nul": "a\x00b",
+    "129-characters": "a" * 129,
+    "trailing-line-feed": "a\n",
+}
+GOOD_LABEL = "dev.pitwall.record-2026-12-06_race"
+
+
+@pytest.mark.parametrize("label", BAD_LABELS.values(), ids=BAD_LABELS.keys())
+def test_a_bad_job_label_is_refused_before_any_change(tmp_path, label):
+    home, out_dir = tmp_path / "home", tmp_path / "out"
+    (home / "Library" / "LaunchAgents").mkdir(parents=True)
+    (home / "Library" / "x.plist").write_text("x", encoding="utf-8")
+    before = sorted(home.rglob("*"))
+    ran: list[list[str]] = []
+
+    def fail_remove(path: Path, name: str) -> None:
+        pytest.fail("the job removal must not run")
+
+    with pytest.raises(SystemExit) as refused:
+        record_feed.cli([str(out_dir), END_TEXT, f"--remove-job={label}"], remove=fail_remove)
+    with pytest.raises(ValueError, match="label"):
+        record_feed.remove_job(out_dir, label, home=home, run=ran.append, uid=UID)
+
+    assert refused.value.code == 2
+    assert sorted(home.rglob("*")) == before
+    assert (home / "Library" / "x.plist").exists()
+    assert ran == []
+    assert not out_dir.exists()
+
+
+def test_a_launchd_label_is_accepted(tmp_path):
+    home, out_dir = tmp_path / "home", tmp_path / "out"
+    out_dir.mkdir()
+    ran: list[list[str]] = []
+
+    parsed = record_feed._parse([str(out_dir), END_TEXT, "--remove-job", GOOD_LABEL])
+    record_feed.remove_job(out_dir, GOOD_LABEL, home=home, run=ran.append, uid=UID)
+
+    assert parsed.remove_job == GOOD_LABEL
+    assert ran == [[record_feed.LAUNCHCTL, "bootout", f"gui/{UID}/{GOOD_LABEL}"]]

@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import traceback
@@ -69,6 +70,9 @@ BACKOFF_CAP_S = 60
 LAUNCHCTL = "/bin/launchctl"
 END_NOT_ISO = "END_UTC is not an ISO 8601 time"
 END_BAD_OFFSET = "END_UTC must have no offset or a zero offset (Z or +00:00)"
+# A launchd label: it starts with a letter or digit, so it is never an option, and it has no slash or white space.
+LABEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+BAD_LABEL = "the job label must match [A-Za-z0-9][A-Za-z0-9._-]{0,127}"
 
 
 def _utc_now() -> datetime:
@@ -243,6 +247,21 @@ def _write_summary(out_dir: Path, env: Env, connects: int, tally: Tally, end_tex
     log(out_dir, env, f"done: {connects} connects, {tally.records} records")
 
 
+def check_label(label: str) -> str:
+    """Return the label. Raise ValueError unless it is a launchd label (`fullmatch`, so a final line feed fails)."""
+    if not LABEL_PATTERN.fullmatch(label):
+        raise ValueError(BAD_LABEL)
+    return label
+
+
+def _label_argument(text: str) -> str:
+    """The argparse check of the job label: a bad label ends the command line with exit 2."""
+    try:
+        return check_label(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def _run_launchctl(argv: list[str]) -> None:
     subprocess.run(argv, check=False)  # noqa: S603 - fixed program and a label from our own job
 
@@ -259,7 +278,9 @@ def remove_job(
     """Delete the job's property list, then take the job out of launchd.
 
     The bootout stops this process, so the file must be gone before it. A test gives `home`, `run` and `uid`.
+    Raise ValueError for a label that is not a launchd label, before any file or program is touched.
     """
+    check_label(label)
     plist = (home or Path.home()) / "Library" / "LaunchAgents" / f"{label}.plist"
     plist.unlink(missing_ok=True)
     log(out_dir, env or Env(), f"job {label} removes itself")
@@ -272,7 +293,9 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "end_utc", metavar="END_UTC", type=_end_argument, help="stop time like 2026-12-05T15:30:00 (UTC, no offset)"
     )
-    parser.add_argument("--remove-job", metavar="LABEL", default=None, help="remove this launchd job at the end")
+    parser.add_argument(
+        "--remove-job", metavar="LABEL", type=_label_argument, default=None, help="remove this launchd job at the end"
+    )
     return parser.parse_args(argv)
 
 
