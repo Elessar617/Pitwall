@@ -8,6 +8,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Literal
 
 import httpx
 
@@ -28,6 +29,9 @@ from pitwall.feedsource.mapping import (
     change_events,
     drivers_from_state,
     heartbeat_of,
+    is_key_frame,
+    kind_of,
+    rebase_timing,
     session_key_of,
     snapshot_events,
     stints_from_state,
@@ -42,6 +46,11 @@ from pitwall.trackmodel import MapPoint, TrackModel, TrackProblem, load_shipped
 # sends a stale heartbeat in a snapshot before a session starts (recordings: 6,688 s and 71,110 s old), and a stale
 # seed would make the clock lag until it caught up at MAX_CLOCK_STEP_S for each change.
 MAP_SEED_TOLERANCE_S = 600.0
+
+# After a session switch the TimingData of the old session stays in the merged state until a key frame replaces it.
+# A TimingData change that comes before the key frame is held. If no key frame comes within this many seconds of the
+# stamps, the next TimingData change ends the hold, and the book is rebuilt from the merged state.
+KEY_FRAME_WAIT_S = 60.0
 
 # A session name or type is cut to this many characters. It reaches the status line.
 _MAX_NAME_CHARS = 64
@@ -166,6 +175,10 @@ class FeedSource:
         self._session_key: int | None = None
         # True after a switch until the next snapshot: the names then come from the changes alone.
         self._names_from_change = False
+        # The kind of the session type that the names hold, so the row reader and `session_type` always agree.
+        self._kind: Literal["practice", "race"] = "practice"
+        # The stamp of the last switch while no key frame of the new TimingData has come, else None.
+        self._timing_hold: datetime | None = None
         self._driver_skips = 0
         self._stint_skips = 0
         self.drivers: tuple[SessionDriver, ...] = ()
@@ -231,12 +244,14 @@ class FeedSource:
             info = event.state.topics.get("SessionInfo")
             info = info if isinstance(info, dict) else {}
             self.session_name, self.session_type = _name(info.get("Name")), _name(info.get("Type"))
+            self._kind = kind_of(self.session_type)
             return
         change = event.change if isinstance(event.change, dict) else {}
         if switched or "Name" in change:
             self.session_name = _name(change.get("Name"))
         if switched or "Type" in change:
             self.session_type = _name(change.get("Type"))
+            self._kind = kind_of(self.session_type)
 
     def _note_connection(self, event: FeedEvent) -> None:
         """Count a new generation when the client reconnects. The first snapshot is generation 0.
@@ -250,12 +265,13 @@ class FeedSource:
                 self.notice = None
             self._connection = event.connection
 
-    def _note_session_key(self, event: FeedEvent, now: datetime) -> bool:
+    def _note_session_key(self, event: FeedEvent, now: datetime, stamp: datetime) -> bool:
         """Follow SessionInfo.Key. A key that differs from the known key is a session switch.
 
         A snapshot sets the known key. A change with no valid key, or the first valid key, is no switch. A switch starts a
         new generation (the screen then drops its folded state), clears `notice` (the text of the last restart; the
-        screen shows its toasts from `restart_notices`), resets the pit rows of the book (the only reset of a pit count), and opens the map again from the merged state, which clears the crossings of the old session.
+        screen shows its toasts from `restart_notices`), resets the pit rows of the book (the only reset of a pit count), holds the TimingData changes until the key
+        frame of the new session, and opens the map again from the merged state, which clears the crossings of the old session.
         The loader runs at most once for one change, because `observe` finds the map already at the new circuit key.
         Return True for a switch.
         """
@@ -270,6 +286,7 @@ class FeedSource:
             self.generation += 1
             self.notice = None
             self._book = MapBook({}, self._book.messages)
+            self._timing_hold = stamp
             self._map = LiveMap.open(event.state, self._options.tracks, self._map_seed(event, now))
         return known is not None and known != key
 
@@ -278,6 +295,21 @@ class FeedSource:
         """Return the UTC heartbeat of a snapshot when its year is inside the model limits, else None."""
         heartbeat = heartbeat_of(event.state)
         return None if heartbeat is None else _utc_stamp(heartbeat)
+
+    def _change(self, event: FeedEvent, playhead: datetime) -> tuple[MapBook, list[ReplayEvent]]:
+        """Return the book and the events of a change. After a switch the TimingData waits for its key frame.
+
+        The key frame (or a change after KEY_FRAME_WAIT_S seconds of stamps with no key frame) replaces the rows with
+        the merged state and sets the base line of the pit counts. Before it, a TimingData change gives no event and no
+        row, because the merged state still holds the lines of the old session.
+        """
+        hold = self._timing_hold
+        if hold is None or event.topic != "TimingData":
+            return change_events(self._book, dataclasses.replace(event, timestamp=playhead), self._kind)
+        if is_key_frame(event.change) or (playhead - hold).total_seconds() > KEY_FRAME_WAIT_S:
+            self._timing_hold = None
+            return rebase_timing(self._book, event.state, playhead, self._kind)
+        return self._book, []
 
     def _map_seed(self, event: FeedEvent, now: datetime) -> datetime | None:
         """Return the heartbeat of the state as the seed of the map clock, or None.
@@ -306,12 +338,13 @@ class FeedSource:
             key = session_key_of(event.state)
             same_session = key is not None and key == self._session_key
             self._book = book_from_state(event.state, self._book if same_session else None)
+            self._timing_hold = None
             self._map = LiveMap.open(event.state, self._options.tracks, self._map_seed(event, now))
-            switched = self._note_session_key(event, now)
+            switched = self._note_session_key(event, now, now)
         else:
             playhead = stamp or now
-            self._book, events = change_events(self._book, dataclasses.replace(event, timestamp=playhead))
-            switched = self._note_session_key(event, now)
+            switched = self._note_session_key(event, now, playhead)
+            self._book, events = self._change(event, playhead)
             self._map.observe(event, playhead)
         self._refresh_people(event, switched)
         self.data_head = playhead

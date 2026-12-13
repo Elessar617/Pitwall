@@ -9,7 +9,7 @@ from typing import Any
 
 import derive_session_switch_literals as derive
 import pytest
-from f1feed_fakes import GUARD_S, Conn, WaitFor, change_record, sse
+from f1feed_fakes import GUARD_S, Conn, WaitFor, change_record, snapshot_record, sse
 from feed_live_fakes import (
     TickPump,
     fixture_records,
@@ -274,3 +274,163 @@ async def test_a_switch_clears_the_crossings_of_the_old_session(circuit, text, l
     assert seen[200][1] == (1, 19, None, 0)
     assert seen[201][1] == (2, 0, text, 1)
     assert loader.keys == loaded
+
+
+# A small session of one car, for the tests of the key frame wait. The snapshot shows 2 stops of the old session.
+SWITCH_AT = datetime.fromisoformat("2026-12-05T13:47:47.61+00:00")
+
+
+def _at(seconds: float) -> str:
+    moment = SWITCH_AT + timedelta(seconds=seconds)
+    return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _old_session(kind: str = "Practice", pits: int = 2) -> bytes:
+    lines = {"5": {"Position": "3", "NumberOfLaps": 7, "NumberOfPitStops": pits}}
+    info = {"Key": 100, "Name": "Old", "Type": kind}
+    result = {"Heartbeat": {"Utc": "2026-12-05T13:47:00Z"}, "SessionInfo": info, "TimingData": {"Lines": lines}}
+    return sse(snapshot_record(result))
+
+
+def _info_change(seconds: float, **info: Any) -> bytes:
+    return sse(change_record("SessionInfo", {"Key": 101, **info}, _at(seconds)))
+
+
+def _timing_change(seconds: float, car: dict[str, Any], *, key_frame: bool = False) -> bytes:
+    change: dict[str, Any] = {"Lines": {"5": car}}
+    if key_frame:
+        change["_kf"] = True
+    return sse(change_record("TimingData", change, _at(seconds)))
+
+
+def _script(*items: Any) -> list[Any]:
+    return [sse({}), *items, WaitFor(asyncio.Event())]
+
+
+def _kinds_of(tick: ReplayTick) -> list[str]:
+    return [event.kind for event in tick.events]
+
+
+def _row_of(source: FeedSource) -> Any:
+    return source._book.rows.get(5)
+
+
+KEY_FRAME_CAR = {
+    "Position": "2",
+    "NumberOfLaps": 3,
+    "NumberOfPitStops": 2,
+    "TimeDiffToPositionAhead": "+0.500",
+    "LastLapTime": {"Value": "1:30.000"},
+}
+
+
+async def test_a_timing_change_before_the_key_frame_gives_no_event_and_no_row():
+    rig = make_rig(Conn(script=_script(_old_session(), _info_change(0), _timing_change(1, {"Position": "4"}))))
+
+    seen = await _observe(rig.source, 3, _row_of)
+
+    assert seen[2][0].events == ()
+    assert rig.source._book.rows == {}
+    assert seen[1][1] is None
+
+
+async def test_the_key_frame_sets_the_base_line_without_pit_events():
+    script = _script(
+        _old_session(),
+        _info_change(0),
+        _timing_change(2, KEY_FRAME_CAR, key_frame=True),
+        _timing_change(30, {"NumberOfPitStops": 3}),
+    )
+    rig = make_rig(Conn(script=script))
+
+    seen = await _observe(rig.source, 4, _row_of)
+
+    key_frame, later = seen[2][0], seen[3][0]
+    assert sorted(_kinds_of(key_frame)) == ["interval", "lap_completed", "lap_started", "position"]
+    assert seen[2][1].pits == 2
+    assert _kinds_of(later) == ["pit"]
+    assert seen[3][1].pits == 3
+
+
+async def test_no_old_pit_count_becomes_the_base_line_of_the_new_session():
+    script = _script(
+        _old_session(pits=2),
+        _info_change(0),
+        _timing_change(1, {"Position": "2"}),
+        _timing_change(2, {**KEY_FRAME_CAR, "NumberOfPitStops": 0}, key_frame=True),
+        _timing_change(30, {"NumberOfPitStops": 1}),
+    )
+    rig = make_rig(Conn(script=script))
+
+    seen = await _observe(rig.source, 5, _row_of)
+
+    assert "pit" not in _kinds_of(seen[3][0])
+    assert _kinds_of(seen[4][0]) == ["pit"]
+    assert seen[4][1].pits == 1
+
+
+async def test_a_timing_change_after_the_wait_without_a_key_frame_rebuilds_the_book():
+    script = _script(
+        _old_session(),
+        _info_change(0),
+        _timing_change(59, {"Position": "4"}),
+        _timing_change(61, {"Position": "1"}),
+        _timing_change(70, {"NumberOfPitStops": 3}),
+    )
+    rig = make_rig(Conn(script=script))
+
+    seen = await _observe(rig.source, 5, _row_of)
+
+    assert seen[2][0].events == ()
+    assert seen[2][1] is None
+    assert "pit" not in _kinds_of(seen[3][0])
+    assert "position" in _kinds_of(seen[3][0])
+    assert seen[3][1].pits == 2
+    assert _kinds_of(seen[4][0]) == ["pit"]
+
+
+async def test_a_snapshot_ends_the_hold():
+    bad = sse(change_record("WeatherData", {"AirTemp": "20"}, "not a time"))
+    first = Conn(script=[sse({}), _old_session(), _info_change(0), bad])
+    second = Conn(conn_id="id-2", script=_script(_old_session(pits=2), _timing_change(5, {"NumberOfPitStops": 3})))
+    rig = make_rig(first, second)
+    pump = TickPump(rig.source)
+
+    await pump.next()
+    await pump.next()
+    (await rig.sleep.arrived(2.0)).release()
+    await pump.next()
+    after = await pump.next()
+
+    assert _kinds_of(after) == ["pit"]
+    await pump.stop()
+
+
+def _race_session() -> bytes:
+    lines = {"5": {"Position": "1", "NumberOfLaps": 3, "IntervalToPositionAhead": {"Value": "+1.000"}}}
+    info = {"Key": 100, "Name": "Old", "Type": "Race"}
+    result = {"Heartbeat": {"Utc": "2026-12-05T13:47:00Z"}, "SessionInfo": info, "TimingData": {"Lines": lines}}
+    return sse(snapshot_record(result))
+
+
+async def test_a_key_only_switch_reads_the_rows_as_practice():
+    script = _script(_race_session(), _info_change(0), _timing_change(2, KEY_FRAME_CAR, key_frame=True))
+    rig = make_rig(Conn(script=script))
+
+    seen = await _observe(rig.source, 3)
+
+    intervals = [event.payload for event in seen[2][0].events if event.kind == "interval"]
+    assert rig.source.session_type is None
+    assert [(payload.interval, payload.gap_to_leader) for payload in intervals] == [(0.5, None)]
+
+
+async def test_a_switch_with_a_race_type_reads_the_rows_as_race():
+    race_car = {"Position": "2", "GapToLeader": "+12.300", "IntervalToPositionAhead": {"Value": "+0.500"}}
+    script = _script(_old_session(), _info_change(0, Type="Race"), _timing_change(2, race_car, key_frame=True))
+    rig = make_rig(Conn(script=script))
+
+    seen = await _observe(rig.source, 3)
+
+    intervals = [event.payload for event in seen[2][0].events if event.kind == "interval"]
+    assert rig.source.session_type == "Race"
+    assert [(payload.interval, payload.gap_to_leader) for payload in intervals] == [(0.5, 12.3)]

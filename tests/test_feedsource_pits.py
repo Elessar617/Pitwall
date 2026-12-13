@@ -1,9 +1,11 @@
 """The pit events of the feed: one event for each stop, a base line that only real stops raise, and the book of a restart."""
 
+import asyncio
 from datetime import datetime
 
 import pytest
-from feed_live_fakes import state_of
+from f1feed_fakes import Conn, WaitFor, snapshot_record, sse
+from feed_live_fakes import make_rig, state_of, take
 
 from pitwall.f1feed import FeedEvent
 from pitwall.f1feed.merge import apply_change
@@ -15,6 +17,7 @@ from pitwall.feedsource.mapping import (
     MapBook,
     book_from_state,
     change_events,
+    session_kind,
 )
 
 STAMP = datetime.fromisoformat("2026-12-04T13:46:00+00:00")
@@ -107,3 +110,16 @@ def test_a_snapshot_of_the_same_session_keeps_the_highest_pit_count():
     assert book.rows[6].pits == 1
     assert book.rows[7].pits is None
     assert book_from_state(lower).rows[5].pits == 1
+
+
+async def test_the_row_kind_follows_the_folded_session_type():
+    result = {"Heartbeat": {"Utc": "x"}, "SessionInfo": {"Key": 100, "Type": " Race "}, "TimingData": {"Lines": {}}}
+    rig = make_rig(Conn(script=[sse({}), sse(snapshot_record(result)), WaitFor(asyncio.Event())]))
+
+    await take(rig.source, 1)
+
+    assert rig.source.session_type == "Race"
+    assert session_kind(state_of(SessionInfo={"Type": " Race "})) == "race"
+    assert session_kind(state_of(SessionInfo={"Type": "\x00" * 200 + "Race"})) == "race"
+    assert session_kind(state_of(SessionInfo={"Type": "Racer"})) == "practice"
+    assert session_kind(state_of(SessionInfo={})) == "practice"

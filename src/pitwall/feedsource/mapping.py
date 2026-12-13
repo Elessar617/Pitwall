@@ -281,10 +281,15 @@ class MapBook:
     messages: Mapping[int, tuple[datetime | None, str]]
 
 
+def kind_of(session_type: str | None) -> Literal["practice", "race"]:
+    """Return "race" for the session type "Race". Every other type, and a missing type, gives "practice"."""
+    return "race" if session_type == "Race" else "practice"
+
+
 def session_kind(state: FeedState) -> Literal["practice", "race"]:
-    """Return "race" when SessionInfo.Type is "Race". Every other type, and a missing type, gives "practice"."""
+    """Return the kind of the SessionInfo.Type of a whole state, read like the session type of the source."""
     info = state.topics.get("SessionInfo")
-    return "race" if isinstance(info, dict) and info.get("Type") == "Race" else "practice"
+    return kind_of(clean_text(info.get("Type") if isinstance(info, dict) else None, MAX_TEXT_CHARS, fold=True))
 
 
 def session_key_of(state: FeedState) -> int | None:
@@ -333,9 +338,12 @@ def driver_row(line: Any, kind: Literal["practice", "race"]) -> DriverRow:
     )
 
 
-def driver_rows(state: FeedState) -> dict[int, DriverRow]:
-    """Return the row of each driver that TimingData holds. An invalid key and a non-dict line are left out."""
-    kind = session_kind(state)
+def driver_rows(state: FeedState, kind: Literal["practice", "race"] | None = None) -> dict[int, DriverRow]:
+    """Return the row of each driver that TimingData holds. An invalid key and a non-dict line are left out.
+
+    The kind is that of the SessionInfo.Type of the state, unless the caller gives the kind of its session.
+    """
+    kind = kind or session_kind(state)
     # Bound: one pass over the finite Lines dict. A valid key is 1 to 999, so the result holds at most 999 rows.
     return {
         number: driver_row(line, kind)
@@ -446,17 +454,39 @@ def book_from_state(state: FeedState, previous: MapBook | None = None) -> MapBoo
     return MapBook(rows, signatures)
 
 
+def _row_base_events(
+    state: FeedState, ts: datetime, kind: Literal["practice", "race"] | None = None
+) -> list[ReplayEvent]:
+    """Return the events of the TimingData rows of a whole state, with no pit event."""
+    events: list[ReplayEvent] = []
+    # Bound: one pass over at most 999 rows.
+    for number, row in sorted(driver_rows(state, kind).items()):
+        events.extend(_row_events(number, EMPTY_ROW, row, ts, pit_limit=0))
+    return events
+
+
 def snapshot_events(state: FeedState, ts: datetime) -> list[ReplayEvent]:
     """Return the events of a whole state, sorted like the replay engine. A snapshot gives no pit event.
 
     A row gives an event for each field that is not None. A race-control message gives an event with its Utc time.
     """
-    events: list[ReplayEvent] = []
-    # Bound: one pass over at most 999 rows.
-    for number, row in sorted(driver_rows(state).items()):
-        events.extend(_row_events(number, EMPTY_ROW, row, ts, pit_limit=0))
-    events.extend(_message_events(state, {}, ts)[1])
-    return _sorted(events)
+    return _sorted([*_row_base_events(state, ts), *_message_events(state, {}, ts)[1]])
+
+
+def rebase_timing(
+    book: MapBook, state: FeedState, ts: datetime, kind: Literal["practice", "race"]
+) -> tuple[MapBook, list[ReplayEvent]]:
+    """Return the book and the events of the TimingData of a whole state that replaces the old rows.
+
+    The rows come from the state alone, read as the `kind` of the session, so no old value stays. The pit counts are
+    the new base line and give no event.
+    """
+    return MapBook(driver_rows(state, kind), book.messages), _sorted(_row_base_events(state, ts, kind))
+
+
+def is_key_frame(change: Any) -> bool:
+    """Return True for a dict change whose `_kf` is True. False, "true", 1 and None are no key frame."""
+    return isinstance(change, dict) and change.get(_KEY_FRAME) is True
 
 
 def _highest(old: int | None, new: int | None) -> int | None:
@@ -465,7 +495,9 @@ def _highest(old: int | None, new: int | None) -> int | None:
     return max(counts) if counts else None
 
 
-def _timing_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapBook, list[ReplayEvent]]:
+def _timing_change(
+    book: MapBook, event: FeedEvent, ts: datetime, kind: Literal["practice", "race"]
+) -> tuple[MapBook, list[ReplayEvent]]:
     """Re-derive the row of each driver that the change names, from the merged state, and diff it with the book.
 
     The stored pit count rises only by the stops that gave an event, so a stop that the budget held back comes with
@@ -473,7 +505,6 @@ def _timing_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapBo
     """
     lines = _value_of(event.change, "Lines")
     state_lines = _entries(event.state, "TimingData")
-    kind = session_kind(event.state)
     rows = dict(book.rows)
     budget = MAX_PIT_EVENTS_PER_CHANGE
     events: list[ReplayEvent] = []
@@ -508,19 +539,22 @@ def _message_change(book: MapBook, event: FeedEvent, ts: datetime) -> tuple[MapB
     return MapBook(book.rows, signatures), _sorted(found)
 
 
-def change_events(book: MapBook, event: FeedEvent) -> tuple[MapBook, list[ReplayEvent]]:
+def change_events(
+    book: MapBook, event: FeedEvent, kind: Literal["practice", "race"] | None = None
+) -> tuple[MapBook, list[ReplayEvent]]:
     """Return the new book and the replay events of one change. The code reads the merged state, never the partial change.
 
     A TimingData change re-derives each driver that it names. A key frame changes nothing in the book: a pit count
     is the highest that the car showed, and only a session switch of the source resets the rows. A
     RaceControlMessages change emits each index that is new or holds another time or text. The book then holds the
-    messages of the merged state. Every other topic gives no event. The event, its change and its state stay as they are.
+    messages of the merged state. The row reader takes `kind` from the caller, or from the merged state when it is None.
+    Every other topic gives no event. The event, its change and its state stay as they are.
     """
     ts = event.timestamp
     if event.kind != "change" or ts is None:
         return book, []
     if event.topic == "TimingData":
-        return _timing_change(book, event, ts)
+        return _timing_change(book, event, ts, kind or session_kind(event.state))
     if event.topic == "RaceControlMessages":
         return _message_change(book, event, ts)
     return book, []
