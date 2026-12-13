@@ -193,18 +193,47 @@ def test_the_real_environment_points_at_this_checkout_and_the_user_launch_agents
     assert env.clock().utcoffset() == timedelta(0)
 
 
-def test_a_command_path_that_reaches_the_real_world_fails_the_test():
-    run, popen = subprocess.run, subprocess.Popen
+NO_PROGRAM = "/nonexistent/program"
+
+
+def _run_with_subprocess() -> None:
+    run = subprocess.run
+    run([NO_PROGRAM], check=False)
+
+
+def _start_with_popen() -> None:
+    popen = subprocess.Popen
+    popen([NO_PROGRAM])
+
+
+def _connect_with_a_socket() -> None:
     with socket.socket() as sock:
-        guarded = [
-            lambda: sched.run_launchctl(["print", STATE_TARGET]),
-            lambda: run(["true"], check=False),
-            lambda: popen(["true"]),
-            lambda: sock.connect(("127.0.0.1", 9)),
-        ]
-        for reach in guarded:
-            with pytest.raises(pytest.fail.Exception, match="the real world"):
-                reach()
+        sock.connect(("127.0.0.1", 9))
+
+
+def _connect_ex_with_a_socket() -> None:
+    with socket.socket() as sock:
+        sock.connect_ex(("127.0.0.1", 9))
+
+
+# Each reach uses arguments that stay on this Mac: no program of that name exists, and port 9 is on the loopback.
+REACHES = {
+    "run_launchctl": lambda: sched.run_launchctl(["print", STATE_TARGET]),
+    "subprocess.run": _run_with_subprocess,
+    "subprocess.Popen": _start_with_popen,
+    "socket.connect": _connect_with_a_socket,
+    "os.posix_spawn": lambda: os.posix_spawn(NO_PROGRAM, [NO_PROGRAM], {}),
+    "os.posix_spawnp": lambda: os.posix_spawnp(NO_PROGRAM, [NO_PROGRAM], {}),
+    "socket.getaddrinfo": lambda: socket.getaddrinfo("localhost", 9),
+    "socket.create_connection": lambda: socket.create_connection(("127.0.0.1", 9)),
+    "socket.connect_ex": _connect_ex_with_a_socket,
+}
+
+
+@pytest.mark.parametrize("reach", REACHES.values(), ids=REACHES.keys())
+def test_a_command_path_that_reaches_the_real_world_fails_the_test(reach):
+    with pytest.raises(pytest.fail.Exception, match="the real world"):
+        reach()
 
 
 def raising(error: BaseException):

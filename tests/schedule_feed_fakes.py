@@ -64,13 +64,18 @@ def _refuse(name: str):
 
 @pytest.fixture
 def no_real_world(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Give the test an empty home folder, and fail it when a command path starts a program or opens a connection."""
+    """Give the test an empty home folder, and fail it when a command path starts a program, looks up a name or opens a connection."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(subprocess, "run", _refuse("subprocess.run"))
     monkeypatch.setattr(subprocess, "Popen", _refuse("subprocess.Popen"))
     monkeypatch.setattr(os, "system", _refuse("os.system"))
+    monkeypatch.setattr(os, "posix_spawn", _refuse("os.posix_spawn"))
+    monkeypatch.setattr(os, "posix_spawnp", _refuse("os.posix_spawnp"))
     monkeypatch.setattr(socket.socket, "connect", _refuse("socket.socket.connect"))
+    monkeypatch.setattr(socket.socket, "connect_ex", _refuse("socket.socket.connect_ex"))
+    monkeypatch.setattr(socket, "getaddrinfo", _refuse("socket.getaddrinfo"))
+    monkeypatch.setattr(socket, "create_connection", _refuse("socket.create_connection"))
     return home
 
 
