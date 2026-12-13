@@ -68,14 +68,17 @@ class TrackModel:
     lines: tuple[TrackLine, ...]
 
     def __post_init__(self) -> None:
-        """Refuse an outline that `draw_points` or `point_at` cannot draw, and a lap length that `point_at` cannot divide by.
+        """Refuse a field of the wrong type, an outline that `draw_points` or `point_at` cannot draw, and a lap length
+        that `point_at` cannot divide by. Raise TrackDataError with the field name.
 
-        Raise TrackDataError. This is the check that `parse_track` runs, so no TrackModel can exist that cannot be drawn.
-
-        The fields become tuples first (the layout, the outline, each point and the lines), so the checked data is
-        the stored data, a later change to a list of the caller changes nothing, and `hash(model)` works. Then each
-        container is a tuple, each layout item is an int that is not a bool, and each line is a TrackLine.
+        The key is an int that is not a bool. The fields become tuples first (the layout, the outline, each point
+        and the lines), so the checked data is the stored data, a later change to a list of the caller changes
+        nothing, and `hash(model)` works. Then each container is a tuple, each layout item is an int that is not a
+        bool, and each line is a TrackLine. The checks of the line values (ranges, order and finite numbers) are not
+        here: `parse_track`, the only builder of a model in `src/`, runs them.
         """
+        if type(self.key) is not int:
+            raise _bad("key")
         self._store_tuples()
         field = "outline"
         try:

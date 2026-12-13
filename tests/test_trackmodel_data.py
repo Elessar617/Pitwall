@@ -411,3 +411,16 @@ def test_every_track_model_and_line_that_exists_has_a_hash():
     assert isinstance(hash(TrackLine(0, 100.0, None)), int)
     assert isinstance(hash(parse_track(valid_track_dict())), int)
     assert replace_model(lines=(ints, TrackLine(1, 300, None))).lines[0] is ints
+
+
+BAD_KEYS = {"list": [1], "dict": {"a": 1}, "text": "1", "none": None, "float": 1.0, "true": True}
+
+
+@pytest.mark.parametrize("key", BAD_KEYS.values(), ids=BAD_KEYS.keys())
+def test_a_track_model_refuses_a_key_that_is_not_an_int(key):
+    with pytest.raises(TrackDataError, match="key"):
+        replace_model(key=key)
+
+    model = replace_model(key=7)
+    assert model.key == 7
+    assert isinstance(hash(model), int)
