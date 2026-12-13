@@ -222,6 +222,28 @@ def test_status_marks_an_unreadable_property_list_and_lists_the_others(tmp_path,
     assert list(shown[0]) == STATUS_KEYS
 
 
+# The two edges of every time range, in one job file each. `fires_local` is the text that `status` builds from them.
+EDGES = {
+    "all-low-edges": ({"Month": 1, "Day": 1, "Hour": 0, "Minute": 0}, "01-01 00:00"),
+    "all-high-edges": ({"Month": 12, "Day": 31, "Hour": 23, "Minute": 59}, "12-31 23:59"),
+}
+
+
+@pytest.mark.parametrize(("fields", "fires_local"), EDGES.values(), ids=EDGES.keys())
+def test_status_reads_the_edge_values_of_each_time_field(tmp_path, capsys, fields, fires_local):
+    world = weekend_world(tmp_path)
+    capsys.readouterr()
+    rewrite_plist(world, RACE, lambda plist: plist["StartCalendarInterval"].update(fields))
+
+    code = world.main("status")
+
+    shown = rows(capsys)
+    assert code == 0
+    assert list(shown[1]) == STATUS_KEYS
+    assert shown[1]["label"] == RACE
+    assert shown[1]["fires_local"] == fires_local
+
+
 FIFO_WAIT_LIMIT_S = 5  # The timer stops a status run that waits on a FIFO. A run with no wait ends in far less time.
 
 
