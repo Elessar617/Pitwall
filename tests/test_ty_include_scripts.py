@@ -18,6 +18,7 @@ PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
         "make_session_switch_fixture.py",
         "derive_session_switch_literals.py",
         "record_feed.py",
+        "schedule_feed_recorder.py",
     ],
 )
 def test_ty_include_names_the_script(script):
