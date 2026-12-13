@@ -132,12 +132,25 @@ def break_program_type(world: World, label: str) -> None:
     rewrite_plist(world, label, lambda plist: plist.update(ProgramArguments="not a list of arguments"))
 
 
+def break_out_dir_type(world: World, label: str) -> None:
+    def change(plist: dict) -> None:
+        plist["ProgramArguments"][5] = b"/not/text"
+
+    rewrite_plist(world, label, change)
+
+
+def break_minute_type(world: World, label: str) -> None:
+    rewrite_plist(world, label, lambda plist: plist["StartCalendarInterval"].update(Minute=True))
+
+
 BREAKERS = {
     "garbage": break_garbage,
     "missing-key": break_missing_key,
     "short-program": break_short_program,
     "bad-end-text": break_end_text,
     "program-not-a-list": break_program_type,
+    "out-dir-not-text": break_out_dir_type,
+    "minute-is-a-bool": break_minute_type,
 }
 
 

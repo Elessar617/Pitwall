@@ -467,14 +467,27 @@ def installed_labels(host: Host) -> tuple[list[str], bool]:
     return labels[:MAX_LISTED_JOBS], len(labels) > MAX_LISTED_JOBS
 
 
+def _is_whole(value: object) -> bool:
+    """True for an int that is not a bool, because a bool is an int in Python."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _read_job_file(path: Path) -> dict[str, Any] | None:
-    """The fields of a job file that `status` shows, or None when the file is not a job of this script."""
+    """The fields of a job file that `status` shows, or None when the file is not a job of this script.
+
+    The file is outside input, so each value that a row holds must have the type that the row needs.
+    """
     try:
         with path.open("rb") as handle:
             plist = plistlib.load(handle)
         program = plist["ProgramArguments"]
         when = plist["StartCalendarInterval"]
         if not isinstance(program, list) or len(program) != PROGRAM_ITEMS:
+            return None
+        texts = (program[2], program[4], program[5], program[6])
+        if not all(isinstance(item, str) for item in texts):
+            return None
+        if not all(_is_whole(when[key]) for key in ("Month", "Day", "Hour", "Minute")):
             return None
         return {
             "fires_local": f"{when['Month']:02d}-{when['Day']:02d} {when['Hour']:02d}:{when['Minute']:02d}",
