@@ -543,14 +543,23 @@ def _time_fields_fit(when: dict[str, Any]) -> bool:
     return all(_is_whole(when[key]) and low <= when[key] <= high for key, low, high in TIME_FIELD_RANGES)
 
 
+def _open_without_waiting(path: str, flags: int) -> int:
+    """Open a file for `open()` with O_NONBLOCK, so a FIFO or a device in the agents folder cannot block `status`.
+
+    A read of a FIFO then raises io.UnsupportedOperation (an OSError) at once, and a folder raises IsADirectoryError.
+    """
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
 def _read_job_file(path: Path) -> dict[str, Any] | None:
     """The fields of a job file that `status` shows, or None when the file is not a job of this script.
 
     The file is outside input, so each value that a row holds must have the type that the row needs.
     A binary property list of deeply nested arrays makes `plistlib` raise RecursionError, so that error is caught too.
+    The open never waits: a FIFO with that name gives an error row at once.
     """
     try:
-        with path.open("rb") as handle:
+        with open(path, "rb", opener=_open_without_waiting) as handle:
             plist = plistlib.load(handle)
         program = plist["ProgramArguments"]
         when = plist["StartCalendarInterval"]

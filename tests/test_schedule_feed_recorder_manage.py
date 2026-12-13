@@ -1,7 +1,9 @@
 """The status and uninstall commands of the feed recorder scheduler, through main with a fake launchd."""
 
 import json
+import os
 import plistlib
+import signal
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -212,6 +214,35 @@ def test_status_marks_an_unreadable_property_list_and_lists_the_others(tmp_path,
     breaker(world, RACE)
 
     code = world.main("status")
+
+    shown = rows(capsys)
+    assert code == 1
+    assert shown[1] == {"label": RACE, "error": "unreadable property list"}
+    assert shown[0]["label"] == QUALIFYING
+    assert list(shown[0]) == STATUS_KEYS
+
+
+FIFO_WAIT_LIMIT_S = 5  # The timer stops a status run that waits on a FIFO. A run with no wait ends in far less time.
+
+
+def test_status_does_not_wait_on_a_job_file_that_is_a_fifo(tmp_path, capsys):
+    world = weekend_world(tmp_path)
+    capsys.readouterr()
+    fifo = world.agents / f"{RACE}.plist"
+    fifo.unlink()
+    os.mkfifo(fifo)
+
+    def on_timer(signum, frame):
+        # pytest.fail raises a BaseException, so the command runner does not catch it.
+        pytest.fail("status waited on a FIFO")
+
+    old_handler = signal.signal(signal.SIGALRM, on_timer)
+    signal.alarm(FIFO_WAIT_LIMIT_S)
+    try:
+        code = world.main("status")
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old_handler)
 
     shown = rows(capsys)
     assert code == 1
