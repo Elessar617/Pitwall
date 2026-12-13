@@ -356,20 +356,25 @@ def remove_job(
 
     The bootout stops this process, so it is the last act in each case: a failed delete or a failed log line goes to
     stderr (the step and the exception type), and the bootout still runs. Return False after such a failure, else True.
+    The bootout runs in a `finally` block, so it also runs when a step raises an exception that is not an OSError
+    (for example Path.home() on a host with no home folder) or when the stderr line of a failed step raises. That
+    exception then goes on to the caller.
     A test gives `home`, `run` and `uid`. Raise ValueError for a label that is not a launchd label, before any file
     or program is touched.
     """
     check_label(label)
     done = True
     try:
-        _plist_path(label, home).unlink(missing_ok=True)
-    except OSError as exc:
-        done = _step_failed("delete the property list", exc)
-    try:
-        log(out_dir, env or Env(), f"job {label} removes itself")
-    except OSError as exc:
-        done = _step_failed("write the log line", exc)
-    run(_bootout_argv(label, uid))
+        try:
+            _plist_path(label, home).unlink(missing_ok=True)
+        except OSError as exc:
+            done = _step_failed("delete the property list", exc)
+        try:
+            log(out_dir, env or Env(), f"job {label} removes itself")
+        except OSError as exc:
+            done = _step_failed("write the log line", exc)
+    finally:
+        run(_bootout_argv(label, uid))
     return done
 
 

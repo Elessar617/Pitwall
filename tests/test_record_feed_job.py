@@ -1,5 +1,7 @@
 """The command line and the job removal of the feed recorder: the exit codes, the dry run and the launchd job steps."""
 
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -304,6 +306,35 @@ def test_the_bootout_runs_after_a_failed_delete_or_log(tmp_path, capsys, breaker
     assert step in shown
     assert error_type in shown
     assert done is False
+
+
+def test_the_bootout_runs_when_the_delete_raises_an_error_that_is_not_an_os_error(tmp_path):
+    ran: list[list[str]] = []
+
+    with pytest.raises(ValueError, match="null"):
+        record_feed.remove_job(
+            tmp_path / "out", "dev.pitwall.test", home=tmp_path / "bad\0home", run=ran.append, uid=UID
+        )
+
+    assert ran == [[record_feed.LAUNCHCTL, "bootout", f"gui/{UID}/dev.pitwall.test"]]
+
+
+class ClosedStderr(io.StringIO):
+    """A stderr whose pipe is closed: each write raises BrokenPipeError."""
+
+    def write(self, text: str, /) -> int:
+        raise BrokenPipeError
+
+
+def test_the_bootout_runs_when_stderr_is_closed(tmp_path):
+    home, out_dir = tmp_path / "home", tmp_path / "out"
+    plist_is_a_folder(home, out_dir)
+    ran: list[list[str]] = []
+
+    with contextlib.redirect_stderr(ClosedStderr()), pytest.raises(BrokenPipeError):
+        record_feed.remove_job(out_dir, "dev.pitwall.test", home=home, run=ran.append, uid=UID)
+
+    assert ran == [[record_feed.LAUNCHCTL, "bootout", f"gui/{UID}/dev.pitwall.test"]]
 
 
 REMOVAL_FAILED = "the removal failed"
