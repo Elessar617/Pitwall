@@ -63,6 +63,7 @@ TOPICS = [
 ]
 USER_AGENT = "pitwall-feed-recorder/0.1"
 MAX_CONNECTS = 40
+MAX_RAW_BYTES = 268_435_456
 PING_S = 10.0
 READ_TIMEOUT_S = 60.0
 BACKOFF_BASE_S = 5
@@ -111,6 +112,7 @@ class Env:
     transport: httpx.AsyncBaseTransport | None = None
     now: Callable[[], datetime] = _utc_now
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    max_raw_bytes: int = MAX_RAW_BYTES
 
 
 @dataclass
@@ -118,6 +120,7 @@ class Tally:
     """What the run wrote so far. A connection that the end time cancels keeps its count here."""
 
     records: int = 0
+    raw_bytes: int = 0
     feed_counts: Counter[str] = field(default_factory=Counter)
 
 
@@ -141,10 +144,13 @@ async def ping_loop(
 
 
 def _count_topic(text: str, tally: Tally) -> None:
+    """Count the topic of a feed record. A name outside TOPICS counts as <other>, so the counter has at most
+    len(TOPICS) + 2 keys."""
     if '"target":"feed"' not in text:
         return
     try:
-        tally.feed_counts[json.loads(text)["arguments"][0]] += 1
+        topic = json.loads(text)["arguments"][0]
+        tally.feed_counts[topic if topic in TOPICS else "<other>"] += 1
     except (ValueError, KeyError, IndexError, TypeError, RecursionError):
         # A record that nests deeper than the interpreter allows raises RecursionError. The run must go on.
         tally.feed_counts["<unparsed>"] += 1
@@ -162,15 +168,22 @@ def _negotiate_token(answer: httpx.Response) -> str:
     return token
 
 
-async def _read_stream(resp: httpx.Response, raw: TextIO, tally: Tally) -> None:
-    """Write each record of the stream to the raw file. Bound: the stream ends, or the end time cancels the read."""
+async def _read_stream(resp: httpx.Response, raw: TextIO, tally: Tally, env: Env) -> None:
+    """Write each record of the stream to the raw file.
+
+    Bound: the stream ends, the end time cancels the read, or the raw files of the run pass `env.max_raw_bytes`.
+    The record that passes the cap stays in the file, and the read stops there.
+    """
     chunks = resp.aiter_bytes()
     async with contextlib.aclosing(iter_data_lines(chunks)) as lines:
         async for texts in lines:
             for text in texts:
                 raw.write(text + "\n")
                 tally.records += 1
+                tally.raw_bytes += len(text.encode("utf-8")) + 1
                 _count_topic(text, tally)
+                if tally.raw_bytes > env.max_raw_bytes:
+                    return
 
 
 async def one_connection(n: int, out_dir: Path, end: datetime, tally: Tally, env: Env) -> None:
@@ -192,7 +205,7 @@ async def one_connection(n: int, out_dir: Path, end: datetime, tally: Tally, env
             pinger = asyncio.create_task(ping_loop(client, BASE, headers, end, env, params))
             try:
                 with (out_dir / f"raw-{n}.txt").open("a", encoding="utf-8", buffering=1) as raw:
-                    await _read_stream(resp, raw, tally)
+                    await _read_stream(resp, raw, tally, env)
             finally:
                 pinger.cancel()
 
@@ -232,6 +245,9 @@ async def main(out_dir: Path, end_text: str, env: Env | None = None) -> int:
                 break
             connects = n
             failures = 0 if await _attempt(n, out_dir, end, tally, env) else failures + 1
+            if tally.raw_bytes > env.max_raw_bytes:
+                log(out_dir, env, "stop: byte cap")
+                break
             remaining = (end - env.now()).total_seconds()
             if remaining > 0:
                 await env.sleep(min(BACKOFF_BASE_S * 2 ** max(failures - 1, 0), BACKOFF_CAP_S, remaining))

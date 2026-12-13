@@ -137,13 +137,14 @@ async def run(tmp_path: Path, server: Server, start: datetime, waits_kwargs: dic
 
 
 async def test_every_record_of_a_data_line_is_kept(tmp_path):
-    server = Server((200, data_line(record("A", 1), record("B", 2), record("C", 3)), False))
+    texts = [record("Heartbeat", 1), record("TimingData", 2), record("WeatherData", 3)]
+    server = Server((200, data_line(*texts), False))
 
     code, _ = await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
 
-    assert raw_lines(tmp_path, 1) == [record("A", 1), record("B", 2), record("C", 3)]
+    assert raw_lines(tmp_path, 1) == texts
     assert summary(tmp_path)["records"] == 3
-    assert summary(tmp_path)["feed_counts"] == {"A": 1, "B": 1, "C": 1}
+    assert summary(tmp_path)["feed_counts"] == {"Heartbeat": 1, "TimingData": 1, "WeatherData": 1}
     assert code == 0
 
 
@@ -477,3 +478,40 @@ def test_a_launchd_label_is_accepted(tmp_path):
 
     assert parsed.remove_job == GOOD_LABEL
     assert ran == [[record_feed.LAUNCHCTL, "bootout", f"gui/{UID}/{GOOD_LABEL}"]]
+
+
+async def test_feed_counts_hold_only_known_topics(tmp_path):
+    unknown = [record(f"Unknown{n}", n) for n in range(2_000)]
+    server = Server((200, data_line(*unknown, record("TimingData", 1)), False))
+
+    code, _ = await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
+
+    assert summary(tmp_path)["feed_counts"] == {"<other>": 2_000, "TimingData": 1}
+    assert code == 0
+
+
+def sized_record(topic: str, size: int) -> str:
+    """A feed record of exactly `size` characters."""
+    base = json.dumps({"target": "feed", "arguments": [topic], "pad": ""}, separators=(",", ":"))
+    return base.replace('"pad":""', '"pad":"' + "x" * (size - len(base)) + '"')
+
+
+async def test_the_recording_stops_at_the_byte_cap(tmp_path):
+    texts = [sized_record("TimingData", 59) for _ in range(3)]
+    server = Server((200, data_line(*texts), False))
+    clock = FakeClock(END - timedelta(seconds=1_000))
+    env = record_feed.Env(transport=server.transport(), now=clock.now, sleep=Waits(clock), max_raw_bytes=100)
+
+    code = await record_feed.main(tmp_path, END_TEXT, env)
+
+    assert raw_lines(tmp_path, 1) == texts[:2]
+    assert "stop: byte cap" in (tmp_path / "log.txt").read_text(encoding="utf-8")
+    assert server.negotiates == 1
+    assert summary(tmp_path)["connects"] == 1
+    assert summary(tmp_path)["records"] == 2
+    assert code == 0
+
+
+def test_the_default_byte_cap_is_256_mib():
+    assert record_feed.MAX_RAW_BYTES == 268_435_456
+    assert record_feed.Env().max_raw_bytes == record_feed.MAX_RAW_BYTES
