@@ -215,6 +215,12 @@ def _call_fork() -> None:
     os.fork()
 
 
+def _call_forkpty() -> None:
+    # The same rule as for `os.fork`: the call stands after the identity check, because a real call copies the process.
+    assert os.forkpty.__name__ == "refuse"
+    os.forkpty()
+
+
 def _replace_with_execv() -> None:
     os.execv(NO_PROGRAM, [NO_PROGRAM])  # noqa: S606 - the program does not exist and the guard stops the call
 
@@ -231,6 +237,16 @@ def _connect_with_a_socket() -> None:
 def _connect_ex_with_a_socket() -> None:
     with socket.socket() as sock:
         sock.connect_ex(("127.0.0.1", 9))
+
+
+def _send_to_with_a_udp_socket() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.sendto(b"", ("127.0.0.1", 9))
+
+
+def _send_message_with_a_udp_socket() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.sendmsg([b""], [], 0, ("127.0.0.1", 9))
 
 
 def _connect_with_create_connection() -> None:
@@ -253,6 +269,9 @@ REACHES = {
     "socket.create_connection": ("socket.create_connection", _connect_with_create_connection),
     "socket.connect_ex": ("socket.socket.connect_ex", _connect_ex_with_a_socket),
     "os.fork": ("os.fork", _call_fork),
+    "os.forkpty": ("os.forkpty", _call_forkpty),
+    "socket.sendto": ("socket.socket.sendto", _send_to_with_a_udp_socket),
+    "socket.sendmsg": ("socket.socket.sendmsg", _send_message_with_a_udp_socket),
     "os.execv": ("os.execv", _replace_with_execv),
     "os.execve": ("os.execve", _replace_with_execve),
     "socket.gethostbyname": ("socket.gethostbyname", lambda: socket.gethostbyname("localhost")),
