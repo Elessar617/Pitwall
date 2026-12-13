@@ -1,18 +1,22 @@
 """Fakes of the feed recorder scheduler tests: a fixed clock and zone, a race maker and the guard against the real world."""
 
 import os
+import plistlib
 import socket
 import subprocess
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import schedule_feed_recorder as sched
 
 from pitwall.models import Circuit, Race
 
 # The fixed clock of a test, and the fixed zone (UTC+4, no daylight saving). A test that needs more says so.
 NOW = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
 TZ = timezone(timedelta(hours=4))
+UID = 501
 # A race start that lies past each window of a test, so a kind that a test leaves out gives no job.
 FAR = datetime(2030, 1, 1, tzinfo=UTC)
 STUB_CIRCUIT = Circuit("stub", "https://example.invalid/stub", "Stub Circuit", 0.0, 0.0, "Stub", "Stubland")
@@ -67,3 +71,98 @@ def no_real_world(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Temp
     monkeypatch.setattr(os, "system", _refuse("os.system"))
     monkeypatch.setattr(socket.socket, "connect", _refuse("socket.socket.connect"))
     return home
+
+
+class FakeLaunchctl:
+    """A launchd that keeps the state of each label, like the real one.
+
+    `print` of an unloaded label gives 113. A `bootout` answers at once, but the label stays for `lingering` more
+    `print` calls (launchd lets go of a job late). A label in `stuck` never goes. A verb in `refuse` answers with a
+    failure code, and a verb in `raises` raises its exception.
+    """
+
+    def __init__(self, states: dict[str, str] | None = None, *, lingering: int = 1) -> None:
+        self.states: dict[str, str] = dict(states or {})
+        self.lingering = lingering
+        self.calls: list[list[str]] = []
+        self.refuse: dict[str, tuple[int, str]] = {}
+        self.raises: dict[str, BaseException] = {}
+        self.stuck: set[str] = set()
+        self._leaving: dict[str, int] = {}
+
+    def verbs(self) -> list[str]:
+        return [call[0] for call in self.calls]
+
+    def __call__(self, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(args))
+        verb = args[0]
+        if verb in self.raises:
+            raise self.raises[verb]
+        if verb in self.refuse:
+            code, text = self.refuse[verb]
+            return subprocess.CompletedProcess(list(args), code, "", text)
+        return getattr(self, f"_{verb}")(list(args))
+
+    def _answer(self, args: list[str], code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, code, out, err)
+
+    def _print(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        label = args[1].rsplit("/", 1)[1]
+        if label in self._leaving:
+            if label not in self.stuck:
+                self._leaving[label] -= 1
+            if self._leaving[label] >= 0:
+                return self._answer(args, out="state = waiting\n")
+            del self._leaving[label]
+        if label not in self.states:
+            return self._answer(args, sched.LAUNCHD_NO_SERVICE, err="Could not find service in domain")
+        return self._answer(args, out=f"state = {'running' if self.states[label] == 'running' else 'waiting'}\n")
+
+    def _bootout(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        label = args[1].rsplit("/", 1)[1]
+        if self.states.pop(label, None) is not None:
+            self._leaving[label] = self.lingering
+        return self._answer(args)
+
+    def _bootstrap(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        with Path(args[2]).open("rb") as handle:
+            self.states[plistlib.load(handle)["Label"]] = "idle"
+        return self._answer(args)
+
+
+class World:
+    """One Mac for a test: a repo with the project Python, an agents folder, a fake launchd, a clock and the schedule."""
+
+    def __init__(self, tmp_path: Path, races: Sequence[Race] = (), now: datetime = NOW) -> None:
+        self.repo = tmp_path / "repo"
+        (self.repo / ".venv" / "bin").mkdir(parents=True)
+        (self.repo / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
+        self.agents = tmp_path / "LaunchAgents"
+        self.launchctl = FakeLaunchctl()
+        self.races = list(races)
+        self.now = now
+        self.fetched: list[int] = []
+        self.sleeps: list[float] = []
+
+    def host(self) -> sched.Host:
+        return sched.Host(repo=self.repo, agents_dir=self.agents, uid=UID)
+
+    def fetch(self, year: int) -> list[Race]:
+        self.fetched.append(year)
+        return [race for race in self.races if race.season == year]
+
+    def env(self, host: sched.Host | None = None) -> sched.Env:
+        return sched.Env(
+            host=host or self.host(),
+            clock=lambda: self.now,
+            launchctl=self.launchctl,
+            fetch=self.fetch,
+            sleep=self.sleeps.append,
+            tz=TZ,
+        )
+
+    def main(self, *argv: str) -> int:
+        return sched.main(list(argv), self.env())
+
+    def plist_files(self) -> list[Path]:
+        return sorted(self.agents.glob("*")) if self.agents.exists() else []
