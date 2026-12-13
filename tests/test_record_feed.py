@@ -739,3 +739,60 @@ def test_an_end_time_after_the_start_gives_no_end_time_message(tmp_path, capsys)
     assert code == 0
     assert "is not after the start" not in capsys.readouterr().err
     assert "is not after the start" not in (out_dir / "log.txt").read_text(encoding="utf-8")
+
+
+async def test_a_negotiate_answer_past_the_cap_fails_only_that_connection(tmp_path):
+    big = {"connectionToken": "a" * 70_000}
+    server = Server((200, b"", False), (200, data_line(record("A", 1)), False), negotiate_answers=(big,))
+
+    code, waits = await run(tmp_path, server, END - timedelta(seconds=1_000), {"jump_to_end_after": 2})
+
+    log = (tmp_path / "log.txt").read_text(encoding="utf-8")
+    assert "connect 1 failed: FeedTooLargeError" in log
+    assert waits.seen[0] == 5
+    assert raw_lines(tmp_path, 2) == [record("A", 1)]
+    assert code == 0
+
+
+async def test_the_longest_token_under_the_cap_reaches_the_stream(tmp_path):
+    size = 16_384 - len(json.dumps({"connectionToken": ""}))
+    token = "&" * size
+    answer = {"connectionToken": token}
+    assert len(json.dumps(answer).encode()) == 16_384
+    server = Server((200, data_line(record("A", 1)), False), negotiate_answers=(answer,))
+
+    code, _ = await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
+
+    assert server.stream_ids == [token]
+    assert raw_lines(tmp_path, 1) == [record("A", 1)]
+    assert code == 0
+
+
+async def test_a_negotiate_content_encoding_that_is_refused_fails_only_that_connection(tmp_path):
+    server = Server((200, b"", False), (200, data_line(record("A", 1)), False))
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("negotiate") and server.negotiates == 0:
+            server.negotiates += 1
+            return httpx.Response(200, headers={"Content-Encoding": "gzip, gzip"}, stream=Stream(b"x", False))
+        return server._handle(request)
+
+    clock = FakeClock(END - timedelta(seconds=1_000))
+    waits = Waits(clock, jump_to_end_after=2)
+    env = record_feed.Env(transport=httpx.MockTransport(handle), now=clock.now, sleep=waits)
+
+    code = await record_feed.main(tmp_path, END_TEXT, env)
+
+    assert "connect 1 failed: DecodingError" in (tmp_path / "log.txt").read_text(encoding="utf-8")
+    assert raw_lines(tmp_path, 2) == [record("A", 1)]
+    assert code == 0
+
+
+async def test_a_negotiate_error_status_is_logged_before_the_token_is_read(tmp_path):
+    server = Server(
+        (503, b"", False), (200, data_line(record("A", 1)), False), negotiate_answers=("not a token object",)
+    )
+
+    await run(tmp_path, server, END - timedelta(seconds=1_000), {"jump_to_end_after": 2})
+
+    assert "connect 1 failed: HTTPStatusError: 503" in (tmp_path / "log.txt").read_text(encoding="utf-8")

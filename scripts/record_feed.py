@@ -43,9 +43,11 @@ from typing import TextIO
 import httpx
 
 from pitwall.f1feed import FeedError
-from pitwall.f1feed.errors import NO_CONNECTION_ID, FeedProtocolError
+from pitwall.f1feed.errors import NO_CONNECTION_ID, FeedProtocolError, FeedTooLargeError
+from pitwall.f1feed.limits import MAX_ANSWER_BYTES
 from pitwall.f1feed.records import parse_record
 from pitwall.f1feed.stream import iter_data_lines
+from pitwall.http_cap import read_capped
 
 BASE = "https://livetiming.formula1.com/signalrcore"
 RS = "\x1e"
@@ -176,6 +178,24 @@ def _negotiate_token(answer: httpx.Response) -> str:
     return token
 
 
+async def _negotiate(client: httpx.AsyncClient) -> str:
+    """Send the negotiate request and return the token. The answer is read with a size cap, as the product client does.
+
+    Bound: `read_capped` keeps at most MAX_ANSWER_BYTES plus one decoded chunk. So a token holds at most 16,384
+    UTF-8 bytes, its percent code takes at most 3 characters for each byte, and the stream address stays below the
+    httpx limit of 65,536 characters. The status check comes before the read of the token.
+    Raise httpx.DecodingError for a content encoding that `read_capped` refuses, FeedTooLargeError for a body past
+    the cap, and httpx.HTTPStatusError for a bad status.
+    """
+    request = client.build_request("POST", f"{BASE}/negotiate", params={"negotiateVersion": "1"})
+    response = await client.send(request, stream=True)
+    answer, over = await read_capped(response, MAX_ANSWER_BYTES, request)
+    answer.raise_for_status()
+    if over:
+        raise FeedTooLargeError
+    return _negotiate_token(answer)
+
+
 async def _read_stream(resp: httpx.Response, raw: TextIO, tally: Tally, env: Env) -> None:
     """Write each record of the stream to the raw file.
 
@@ -198,9 +218,7 @@ async def one_connection(n: int, out_dir: Path, end: datetime, tally: Tally, env
     """Record one connection until it drops or END comes. The records go to `tally` as they are written."""
     headers = {"Content-Type": "text/plain;charset=UTF-8"}
     async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20.0, transport=env.transport) as client:
-        neg = await client.post(f"{BASE}/negotiate", params={"negotiateVersion": "1"})
-        neg.raise_for_status()
-        params = {"id": _negotiate_token(neg)}
+        params = {"id": await _negotiate(client)}
         stream_timeout = httpx.Timeout(20.0, read=READ_TIMEOUT_S)
         accept = {"Accept": "text/event-stream"}
         async with client.stream("GET", BASE, params=params, headers=accept, timeout=stream_timeout) as resp:
