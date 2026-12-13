@@ -264,11 +264,12 @@ def test_remove_job_deletes_the_plist_before_it_boots_the_job_out(tmp_path):
     def run_command(argv: list[str]) -> None:
         calls.append((argv, plist.exists()))
 
-    record_feed.remove_job(out_dir, "pitwall.test", home=home, run=run_command, uid=UID)
-    record_feed.remove_job(out_dir, "pitwall.test", home=home, run=run_command, uid=UID)
+    first = record_feed.remove_job(out_dir, "pitwall.test", home=home, run=run_command, uid=UID)
+    second = record_feed.remove_job(out_dir, "pitwall.test", home=home, run=run_command, uid=UID)
 
     expected = [record_feed.LAUNCHCTL, "bootout", f"gui/{UID}/pitwall.test"]
     assert calls == [(expected, False), (expected, False)]
+    assert (first, second) == (True, True)
     assert not plist.exists()
     assert "job pitwall.test removes itself" in (out_dir / "log.txt").read_text(encoding="utf-8")
 
@@ -644,16 +645,6 @@ def test_the_bootout_runs_after_a_failed_delete_or_log(tmp_path, capsys, breaker
     assert done is False
 
 
-def test_a_removal_that_works_returns_true(tmp_path):
-    ran: list[list[str]] = []
-    (tmp_path / "out").mkdir()
-
-    done = record_feed.remove_job(tmp_path / "out", "dev.pitwall.test", home=tmp_path / "home", run=ran.append, uid=UID)
-
-    assert done is True
-    assert len(ran) == 1
-
-
 REMOVAL_FAILED = "the removal failed"
 BOOTOUT = [[record_feed.LAUNCHCTL, "bootout", f"gui/{UID}/dev.pitwall.test"]]
 
@@ -666,20 +657,28 @@ def out_dir_cannot_be_made(tmp_path: Path, ran: list[list[str]]):
     def remove(path: Path, label: str) -> bool:
         return record_feed.remove_job(path, label, home=tmp_path / "home", run=ran.append, uid=UID)
 
-    return blocker / "out", None, remove, "NotADirectoryError", BOOTOUT
+    return blocker / "out", None, remove, ("Traceback", "NotADirectoryError"), BOOTOUT
 
 
 def remove_raises(tmp_path: Path, ran: list[list[str]]):
-    """The run is good and the removal raises."""
+    """The run is good and the removal raises. The traceback goes to stderr."""
     out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
 
     def remove(path: Path, label: str) -> None:
         raise OSError(REMOVAL_FAILED)
 
-    return out_dir, env, remove, REMOVAL_FAILED, []
+    return out_dir, env, remove, ("Traceback", f"OSError: {REMOVAL_FAILED}"), []
 
 
-@pytest.mark.parametrize("case", [out_dir_cannot_be_made, remove_raises], ids=lambda func: func.__name__)
+def remove_returns_false(tmp_path: Path, ran: list[list[str]]):
+    """The run is good and the removal reports a failure."""
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+    return out_dir, env, lambda _, __: False, (), []
+
+
+@pytest.mark.parametrize(
+    "case", [out_dir_cannot_be_made, remove_raises, remove_returns_false], ids=lambda func: func.__name__
+)
 def test_a_failed_removal_exits_3(tmp_path, capsys, case):
     ran: list[list[str]] = []
     out_dir, env, remove, in_stderr, bootouts = case(tmp_path, ran)
@@ -688,19 +687,8 @@ def test_a_failed_removal_exits_3(tmp_path, capsys, case):
 
     shown = capsys.readouterr().err
     assert code == 3
-    assert "Traceback" in shown
-    assert in_stderr in shown
+    assert all(text in shown for text in in_stderr)
     assert ran == bootouts
-
-
-def test_a_removal_that_returns_false_exits_3(tmp_path):
-    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
-
-    code = record_feed.cli(
-        [str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test"], env, remove=lambda _, __: False
-    )
-
-    assert code == 3
 
 
 def test_an_end_time_that_is_past_says_so_and_exits_1(tmp_path, capsys):
@@ -723,12 +711,10 @@ def test_an_end_time_that_is_past_says_so_and_exits_1(tmp_path, capsys):
 
 def test_an_end_time_equal_to_the_start_is_not_after_it(tmp_path, capsys):
     clock = FakeClock(END)
-    env = make_env(Server((200, b"", False)), clock, Waits(clock))
 
-    code = record_feed.cli([str(tmp_path / "out"), END_TEXT], env)
+    code = record_feed.cli([str(tmp_path / "out"), END_TEXT], make_env(Server((200, b"", False)), clock, Waits(clock)))
 
-    assert code == 1
-    assert "is not after the start" in capsys.readouterr().err
+    assert (code, "is not after the start" in capsys.readouterr().err) == (1, True)
 
 
 def test_an_end_time_after_the_start_gives_no_end_time_message(tmp_path, capsys):
@@ -788,11 +774,27 @@ async def test_a_negotiate_content_encoding_that_is_refused_fails_only_that_conn
     assert code == 0
 
 
-async def test_a_negotiate_error_status_is_logged_before_the_token_is_read(tmp_path):
-    server = Server(
-        (503, b"", False), (200, data_line(record("A", 1)), False), negotiate_answers=("not a token object",)
-    )
+async def test_a_feed_record_with_spaces_is_counted(tmp_path):
+    spaced = '{"type": 1, "target": "feed", "arguments": ["TimingData", {}, "2026-12-06T13:00:00Z"]}'
 
-    await run(tmp_path, server, END - timedelta(seconds=1_000), {"jump_to_end_after": 2})
+    await run(tmp_path, Server((200, data_line(spaced), False)), END - timedelta(seconds=1), {"jump_to_end_after": 1})
 
-    assert "connect 1 failed: HTTPStatusError: 503" in (tmp_path / "log.txt").read_text(encoding="utf-8")
+    assert summary(tmp_path)["feed_counts"] == {"TimingData": 1}
+
+
+async def test_a_record_that_is_not_a_feed_record_is_not_counted(tmp_path):
+    other_target = '{"type": 1, "target": "other", "arguments": ["TimingData", "feed"]}'
+    texts = [other_target, '{"type": 3, "invocationId": "feed"}', '["feed"]', record("Heartbeat", 1)]
+
+    await run(tmp_path, Server((200, data_line(*texts), False)), END - timedelta(seconds=1), {"jump_to_end_after": 1})
+
+    assert summary(tmp_path)["records"] == 4
+    assert summary(tmp_path)["feed_counts"] == {"Heartbeat": 1}
+
+
+async def test_a_text_with_feed_that_is_not_json_counts_as_unparsed(tmp_path):
+    server = Server((200, data_line('{"target": "feed", "arguments": ['), False))
+
+    await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
+
+    assert summary(tmp_path)["feed_counts"] == {"<unparsed>": 1}

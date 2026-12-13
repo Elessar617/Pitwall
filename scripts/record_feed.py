@@ -154,12 +154,18 @@ async def ping_loop(
 
 
 def _count_topic(text: str, tally: Tally) -> None:
-    """Count the topic of a feed record. A name outside TOPICS counts as <other>, so the counter has at most
-    len(TOPICS) + 2 keys."""
-    if '"target":"feed"' not in text:
+    """Count the topic of a feed record, for any spacing of its JSON text.
+
+    A text that holds "feed" is parsed, and it counts when the parsed record is an object with `target` equal to
+    `feed`. A name outside TOPICS counts as <other>, so the counter has at most len(TOPICS) + 2 keys.
+    """
+    if '"feed"' not in text:
         return
     try:
-        topic = json.loads(text)["arguments"][0]
+        record = json.loads(text)
+        if not isinstance(record, dict) or record.get("target") != "feed":
+            return
+        topic = record["arguments"][0]
         tally.feed_counts[topic if topic in TOPICS else "<other>"] += 1
     except (ValueError, KeyError, IndexError, TypeError, RecursionError):
         # A record that nests deeper than the interpreter allows raises RecursionError. The run must go on.
