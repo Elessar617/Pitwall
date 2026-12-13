@@ -301,3 +301,13 @@ async def test_a_text_with_feed_that_is_not_json_counts_as_unparsed(tmp_path):
     await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
 
     assert summary(tmp_path)["feed_counts"] == {"<unparsed>": 1}
+
+
+async def test_a_negotiate_error_status_is_logged_before_the_token_is_read(tmp_path):
+    server = Server(
+        (503, b"", False), (200, data_line(record("A", 1)), False), negotiate_answers=("not a token object",)
+    )
+
+    await run(tmp_path, server, END - timedelta(seconds=1_000), {"jump_to_end_after": 2})
+
+    assert "connect 1 failed: HTTPStatusError: 503" in (tmp_path / "log.txt").read_text(encoding="utf-8")
