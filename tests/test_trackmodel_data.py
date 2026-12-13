@@ -4,6 +4,7 @@ import dataclasses
 import io
 import json
 import math
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -369,3 +370,44 @@ def test_a_track_model_keeps_no_list():
     assert model == base
     assert isinstance(hash(model), int)
     assert model.outline == ((0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0))
+
+
+def replace_model(**changes: Any) -> TrackModel:
+    return dataclasses.replace(parse_track(valid_track_dict()), **changes)
+
+
+def replace_line(**changes: Any) -> TrackLine:
+    return dataclasses.replace(TrackLine(1, 300.5, 2.0), **changes)
+
+
+BAD_TYPES = {
+    "deque_layout": (lambda: replace_model(layout=deque([2, 2])), "layout"),
+    "list_in_layout": (lambda: replace_model(layout=([2], 2)), "layout"),
+    "true_in_layout": (lambda: replace_model(layout=(True, 2)), "layout"),
+    "text_in_layout": (lambda: replace_model(layout=("2", 2)), "layout"),
+    "deque_outline": (lambda: replace_model(outline=deque([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)])), "outline"),
+    "set_point": (lambda: replace_model(outline=((0.0, 0.0), (1.0, 0.0), {1.0, 2.0})), "outline"),
+    "dict_in_lines": (lambda: replace_model(lines=({"id": 0}, {"id": 1})), "lines"),
+    "deque_lines": (lambda: replace_model(lines=deque(parse_track(valid_track_dict()).lines)), "lines"),
+    "line_with_a_list_id": (lambda: replace_line(id=[1]), "id"),
+    "line_with_a_true_id": (lambda: replace_line(id=True), "id"),
+    "line_with_a_text_distance": (lambda: replace_line(distance_m="3"), "distance_m"),
+    "line_with_a_bool_distance": (lambda: replace_line(distance_m=False), "distance_m"),
+    "line_with_a_text_reference": (lambda: replace_line(reference_s="2"), "reference_s"),
+    "line_with_a_list_reference": (lambda: replace_line(reference_s=[2.0]), "reference_s"),
+}
+
+
+@pytest.mark.parametrize(("build", "field"), BAD_TYPES.values(), ids=BAD_TYPES.keys())
+def test_a_track_model_refuses_a_container_or_item_of_the_wrong_type(build, field):
+    with pytest.raises(TrackDataError, match=field):
+        build()
+
+
+def test_every_track_model_and_line_that_exists_has_a_hash():
+    ints = TrackLine(0, 100, 2)
+
+    assert isinstance(hash(ints), int)
+    assert isinstance(hash(TrackLine(0, 100.0, None)), int)
+    assert isinstance(hash(parse_track(valid_track_dict())), int)
+    assert replace_model(lines=(ints, TrackLine(1, 300, None))).lines[0] is ints

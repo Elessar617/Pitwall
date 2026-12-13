@@ -44,6 +44,18 @@ class TrackLine:
     distance_m: float
     reference_s: float | None
 
+    def __post_init__(self) -> None:
+        """Refuse a field of the wrong type (an int id that is not a bool, an int or float distance, and a reference that
+        is None, an int or a float), so each line that exists has a hash. Raise TrackDataError with the field name.
+        The checks of the values (ranges and order) stay in `parse_track`.
+        """
+        if type(self.id) is not int:
+            raise _bad("id")
+        if not _is_real(self.distance_m):
+            raise _bad("distance_m")
+        if self.reference_s is not None and not _is_real(self.reference_s):
+            raise _bad("reference_s")
+
 
 @dataclass(frozen=True)
 class TrackModel:
@@ -61,7 +73,8 @@ class TrackModel:
         Raise TrackDataError. This is the check that `parse_track` runs, so no TrackModel can exist that cannot be drawn.
 
         The fields become tuples first (the layout, the outline, each point and the lines), so the checked data is
-        the stored data, a later change to a list of the caller changes nothing, and `hash(model)` works.
+        the stored data, a later change to a list of the caller changes nothing, and `hash(model)` works. Then each
+        container is a tuple, each layout item is an int that is not a bool, and each line is a TrackLine.
         """
         self._store_tuples()
         field = "outline"
@@ -69,6 +82,10 @@ class TrackModel:
             _check_outline(self.outline)
             field = "lap_length_m"
             _lap_length(self.lap_length_m)
+            field = "layout"
+            _check_item_types(self.layout, int)
+            field = "lines"
+            _check_item_types(self.lines, TrackLine)
         except ValueError:
             failed = True
         else:
@@ -89,6 +106,17 @@ class TrackModel:
 def _tuple_of(value: Any) -> Any:
     """Return a list or a tuple as a tuple. Any other value stays as it is, and the check refuses it."""
     return tuple(value) if isinstance(value, list | tuple) else value
+
+
+def _is_real(value: Any) -> bool:
+    """True for an int or a float (not a bool). The value itself is not checked."""
+    return type(value) in (int, float)
+
+
+def _check_item_types(raw: Any, item_type: type) -> None:
+    """Raise ValueError unless `raw` is a tuple whose items all have exactly `item_type` (a bool is no int)."""
+    if type(raw) is not tuple or any(type(item) is not item_type for item in raw):
+        raise ValueError
 
 
 def _bad(field: str) -> TrackDataError:
