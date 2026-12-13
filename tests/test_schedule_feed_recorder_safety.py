@@ -19,6 +19,7 @@ from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by na
     FakeLaunchctl,
     World,
     at,
+    closed_stringio,
     make_race,
     no_real_world,
 )
@@ -273,6 +274,15 @@ def test_main_maps_each_error_class_to_its_exit_code(tmp_path, capsys, case):
         assert f"RuntimeError: {CRASH_TEXT}" in shown
     else:
         assert shown == f"schedule_feed_recorder: {error}\n"
+
+
+def test_an_internal_error_with_a_closed_stderr_gives_70(tmp_path, monkeypatch):
+    env = replace(race_world(tmp_path).env(), fetch=raising(RuntimeError(CRASH_TEXT)))
+    monkeypatch.setattr(sys, "stderr", closed_stringio())
+
+    result = sched.main(["install"], env)
+
+    assert result == 70
 
 
 DAYS_TEXT = "argument --days: must be a whole number from 1 to 30"

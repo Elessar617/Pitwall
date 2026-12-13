@@ -167,9 +167,26 @@ class Job:
         return self.end_at.strftime(END_FORMAT)
 
 
+def _stderr(text: str) -> None:
+    """Write text to stderr and flush it. Each stderr text of this script goes through this function.
+
+    Python sets `sys.stderr` to None when descriptor 2 is closed at the start, and `print` with a None file writes to
+    stdout, so a None stderr gets no write here. A failed write or flush (OSError or ValueError) points the descriptor
+    at the null device and returns, so the run goes on and its exit code does not change.
+    """
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        stream.write(text)
+        stream.flush()
+    except (OSError, ValueError):
+        _point_at_null_device(stream)
+
+
 def _say(text: str) -> None:
     """Write one line to stderr, in the form of each message of this script."""
-    print(f"{PROGRAM}: {text}", file=sys.stderr)
+    _stderr(f"{PROGRAM}: {text}\n")
 
 
 class Output:
@@ -695,7 +712,7 @@ def _run_command(args: argparse.Namespace, env: Env | None, out: Output) -> int:
         _say(str(exc))
         return exc.exit_code
     except Exception:  # Last resort: Python would exit 1, and 1 means a refused job here.
-        traceback.print_exc()
+        _stderr(traceback.format_exc())
         return EXIT_INTERNAL
 
 

@@ -96,3 +96,18 @@ def test_a_closed_stdout_descriptor_gives_exit_74(tmp_path):
 
     assert done.returncode == 74
     assert done.stderr == "schedule_feed_recorder: the output closed before all rows printed\n"
+
+
+def test_both_streams_on_a_closed_pipe_give_exit_74(tmp_path):
+    # The shape of `install 2>&1 | head -n 0`: stdout and stderr are one pipe whose reader is gone.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    command = [sys.executable, "-c", CLOSED_PIPE_CHILD, str(SCRIPT.parent), str(Path(__file__).parent), str(tmp_path)]
+    try:
+        done = subprocess.run(  # noqa: S603 - the command is a fixed list built in this test
+            command, stdout=write_end, stderr=write_end, text=True, check=False, env={"HOME": str(tmp_path)}
+        )
+    finally:
+        os.close(write_end)
+
+    assert done.returncode == 74
