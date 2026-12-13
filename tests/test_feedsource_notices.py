@@ -147,7 +147,7 @@ def test_the_status_name_is_cut_by_display_cells():
     assert wide.endswith(" · " + "\uff2e" * 10 + "\u2026")
     assert data_status(head, 4, "N" * 21).endswith(" · " + "N" * 21)
     assert data_status(head, 4, "\uff2e" * 10).endswith(" · " + "\uff2e" * 10)
-    assert data_status(head, 120, "N" * 64).endswith(" · " + "N" * 20 + "\u2026 · stale")
+    assert data_status(head, 120, "N" * 64).endswith(" · " + "N" * 12 + "\u2026 · stale")
     assert data_status(head, 4, "\u00e9" * 40).endswith(" · " + "\u00e9" * 20 + "\u2026")
     assert data_status(head, 4, "e\u0301" * 40).endswith(" · " + "e\u0301" * 6 + "e\u2026")
 
@@ -227,15 +227,15 @@ def test_a_whole_session_name_has_no_format_character(ending, age):
     assert text.endswith(" \u00b7 Race" if age < 120 else " \u00b7 Race \u00b7 stale")
 
 
-@pytest.mark.parametrize("age", [4, 120])
-def test_a_cut_session_name_has_no_format_character(age):
+@pytest.mark.parametrize(("age", "kept"), [(4, "abcdefghijklmnopqrst"), (120, "abcdefghijkl")])
+def test_a_cut_session_name_has_no_format_character(age, kept):
     name = "".join(f"{letter}\u200d" for letter in "abcdefghijklmnopqrstuvwxyzABCDEF")
     assert len(name) == 64
 
     text = data_status(HEAD, age, name)
 
     assert _format_characters(text) == []
-    assert " \u00b7 abcdefghijklmnopqrst\u2026" in text
+    assert f" \u00b7 {kept}\u2026" in text
 
 
 def test_a_21_cell_name_with_accents_stays_whole():
@@ -264,3 +264,62 @@ def test_a_character_that_rich_counts_as_one_cell_counts_as_one():
 
     assert [code for code in ascii_and_latin if _cells(chr(code)) != 1] == []
     assert [_cells(char) for char in ("\u4e2d", "\U0001f600", "\u0301")] == [2, 2, 2]
+
+
+GRID_AGES = [0, 59, 60, 119, 120, 599, 3_599, 3_600, 359_999, 360_000, 10**9]
+GRID_VIEWS = [None, "lead fight", "podium fight", "points fight"]
+GRID_NAMES = [
+    None,
+    "",
+    "Race",
+    "Gran Premio de M\u00e9xico",
+    "N" * 64,
+    "\uff2e" * 64,
+    "\u00e9" * 64,
+    "\U0001f468\u200d\U0001f469\u200d\U0001f467" * 9,
+    "A\u200d" * 30,
+]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_the_status_line_is_at_most_80_cells_in_each_state(version):
+    states = [(age, view, name) for age in GRID_AGES for view in GRID_VIEWS for name in GRID_NAMES]
+    texts = {state: data_status(HEAD, state[0], state[2], state[1]) for state in states}
+
+    assert [state for state, text in texts.items() if cell_len(text, version) > 80] == []
+    assert [state for state, text in texts.items() if "\n" in text or "\r" in text] == []
+
+
+def test_the_widest_fields_fill_the_row_exactly():
+    widest = data_status(HEAD, 3_599, None, "points fight")
+
+    assert len(widest) == cell_len(widest) == 80
+    assert widest.endswith(" \u00b7 stale \u00b7 points fight")
+    assert "view:" not in widest
+    assert cell_len(data_status(HEAD, 119)) == 56
+
+
+@pytest.mark.parametrize("name", ["N" * 64, "\uff2e" * 64, "Gran Premio de M\u00e9xico", "\u00e9" * 64])
+@pytest.mark.parametrize("age", [120, 3_599, 3_600])
+@pytest.mark.parametrize("view", [None, "lead fight", "points fight"])
+def test_stale_and_the_view_keep_their_text_when_the_name_is_long(name, age, view):
+    text = data_status(HEAD, age, name, view)
+
+    assert " \u00b7 stale" in text
+    assert text.endswith(" \u00b7 stale" if view is None else view)
+    assert view is None or text.count(view) == 1
+
+
+def test_a_name_with_less_than_two_cells_of_room_is_left_out():
+    text = data_status(HEAD, 3_599, "Race", "lead fight")
+
+    assert text == data_status(HEAD, 3_599, None, "lead fight")
+    assert "Race" not in text
+    assert " \u00b7  \u00b7 " not in text
+    assert text.endswith(" \u00b7 stale \u00b7 lead fight")
+
+
+def test_format_age_shows_over_99_h_for_a_huge_age():
+    assert format_age(359_999) == "99 h 59 min"
+    assert format_age(360_000) == "over 99 h"
+    assert format_age(10**9) == "over 99 h"

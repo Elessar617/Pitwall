@@ -5,6 +5,7 @@ import sqlite3
 from datetime import UTC
 from typing import Any
 
+from rich.text import Text
 from textual import work
 from textual.widgets import DataTable, Static
 
@@ -13,7 +14,7 @@ from pitwall.feedsource import FeedOptions, FeedSource, SessionChoice, choose_se
 from pitwall.openf1.replay import ReplayTick
 from pitwall.screens.cells import plain_text
 from pitwall.screens.live_timing import LiveTimingScreen, fold_events
-from pitwall.screens.live_views import driver_styles
+from pitwall.screens.live_views import VIEWS, driver_styles
 from pitwall.screens.track_map import build_outline, build_projection
 from pitwall.trackmodel import TrackModel, draw_points
 
@@ -144,7 +145,19 @@ class FeedLiveScreen(LiveTimingScreen):
         age = source.age_s(self.app.clock())
         if source.data_head is None or age is None:
             return None
-        return notices.data_status(source.data_head, age, source.session_name)
+        view = VIEWS[self.view_index]
+        return notices.data_status(
+            source.data_head, age, source.session_name, None if view.key == "all" else view.label
+        )
+
+    def _get_status_text(self, base_status: str) -> Text:
+        """Return the status as plain text. The data status of the feed holds its own view text, so none follows it."""
+        return plain_text(base_status)
+
+    def action_cycle_view(self) -> None:
+        """Change the view, then rebuild the status line, which holds the view text."""
+        super().action_cycle_view()
+        self._refresh_age()
 
     def _show_map(self, source: FeedSource, table: DataTable, map_widget: Static) -> None:
         """Follow the map state of the source on each tick, and hide the pane when the terminal is narrow.

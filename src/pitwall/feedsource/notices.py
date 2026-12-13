@@ -28,8 +28,11 @@ MAP_BAD_DATA = "No estimated map. The circuit data in Pitwall is not valid."
 STALE_AFTER_S = 120
 _MINUTE_S = 60
 _HOUR_S = 3_600
+# An age of this many hours or more shows as `over 99 h`, so the age text is at most 11 cells wide.
+_MAX_AGE_HOURS = 99
+# The status line is built to fit one row of this many cells, the width of the narrowest supported terminal.
+STATUS_ROW_CELLS = 80
 # A session name wider than this many display cells is cut. A cut name keeps fewer cells than this, then `…`.
-# The longest fresh line before the name is 59 cells, and the status line is 80 cells wide at the narrowest width.
 STATUS_NAME_CELLS = 21
 
 # The text of a stop for each error type. Each error has a fixed text (iteration 22), so `{exc}` is safe to show.
@@ -50,10 +53,12 @@ def notice_for(exc: FeedError) -> str:
 
 
 def format_age(seconds: float) -> str:
-    """Return an age as `{s} s`, `{m} min {ss} s` or `{h} h {mm} min`. A negative or non-finite age is `0 s`."""
+    """Return an age as `{s} s`, `{m} min {ss} s`, `{h} h {mm} min` or `over 99 h`. A negative or non-finite age is `0 s`."""
     if not math.isfinite(seconds) or seconds < 0:
         return "0 s"
     whole = int(seconds)
+    if whole >= (_MAX_AGE_HOURS + 1) * _HOUR_S:
+        return f"over {_MAX_AGE_HOURS} h"
     if whole < _MINUTE_S:
         return f"{whole} s"
     if whole < _HOUR_S:
@@ -99,13 +104,26 @@ def _cut_name(name: str, cells: int) -> str:
     return "".join(kept) + "…"
 
 
-def data_status(data_head: datetime, age_s: float, session: str | None = None) -> str:
-    """Return the status line of a live session. It starts with `Live · `, so the screen reads it as data-bearing.
+def _view_suffix(core_cells: int, view_label: str | None) -> str:
+    """Return the text of the view that follows the line: the full form, or the short form when the full one is too wide."""
+    if not view_label:
+        return ""
+    full = f" · view: {view_label}"
+    return full if core_cells + len(full) <= STATUS_ROW_CELLS else f" · {view_label}"
 
-    A session name that the feed reports ends the line, cut by display cells, and ` · stale` follows it. With no name the line has no name.
+
+def data_status(data_head: datetime, age_s: float, session: str | None = None, view_label: str | None = None) -> str:
+    """Return the status line of a live session, at most STATUS_ROW_CELLS cells wide. It starts with `Live · `.
+
+    The line is the clock, the age, then the session name, then ` · stale` at an age of STALE_AFTER_S or more, then the
+    view. The view and `stale` keep their text, and the name gives way: it is cut to the cells that remain (at most
+    STATUS_NAME_CELLS), and a name with no room of 2 cells or more is left out. A view that does not fit in full
+    loses the word `view:`. The name has no format character and one space between words.
     """
-    text = f"Live · data to {_clock_text(data_head)} UTC · last change {format_age(age_s)} ago"
+    head = f"Live · data to {_clock_text(data_head)} UTC · last change {format_age(age_s)} ago"
+    tail = " · stale" if age_s >= STALE_AFTER_S else ""
+    view = _view_suffix(len(head) + len(tail), view_label)
     name = " ".join(without_format(session or "").split())
-    if name:
-        text = f"{text} · {_cut_name(name, STATUS_NAME_CELLS)}"
-    return f"{text} · stale" if age_s >= STALE_AFTER_S else text
+    room = min(STATUS_NAME_CELLS, STATUS_ROW_CELLS - len(head) - len(tail) - len(view) - len(" · "))
+    shown = f" · {_cut_name(name, room)}" if name and room >= 2 else ""
+    return f"{head}{shown}{tail}{view}"
