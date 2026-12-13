@@ -147,6 +147,10 @@ class FakeLaunchctl:
     def _answer(self, args: list[str], code: int = 0, out: str = "", err: str = "") -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args, code, out, err)
 
+    def _described(self, args: list[str], state: str) -> subprocess.CompletedProcess[str]:
+        """The text of `launchctl print` for one agent, as macOS 27.0.1 gives it: the target, a block, a state line."""
+        return self._answer(args, out=f"{args[1]} = {{\n\tstate = {state}\n}}\n")
+
     def _print(self, args: list[str]) -> subprocess.CompletedProcess[str]:
         label = args[1].rsplit("/", 1)[1]
         if label in self.refuse_print_of:
@@ -156,11 +160,11 @@ class FakeLaunchctl:
             if label not in self.stuck:
                 self._leaving[label] -= 1
             if self._leaving[label] >= 0:
-                return self._answer(args, out="state = waiting\n")
+                return self._described(args, "not running")
             del self._leaving[label]
         if label not in self.states:
             return self._answer(args, sched.LAUNCHD_NO_SERVICE, err="Could not find service in domain")
-        return self._answer(args, out=f"state = {'running' if self.states[label] == 'running' else 'waiting'}\n")
+        return self._described(args, "running" if self.states[label] == "running" else "not running")
 
     def _bootout(self, args: list[str]) -> subprocess.CompletedProcess[str]:
         label = args[1].rsplit("/", 1)[1]

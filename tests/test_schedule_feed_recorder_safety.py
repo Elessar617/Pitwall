@@ -16,6 +16,7 @@ import schedule_feed_recorder as sched
 from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by name
     UID,
     BrokenStdout,
+    FakeLaunchctl,
     World,
     at,
     make_race,
@@ -48,6 +49,29 @@ def test_the_launchd_state_reads_113_as_absent_and_any_other_failure_raises(tmp_
     assert failing.launchctl.verbs() == ["print"]
     assert running.launchctl.verbs() == ["print"]
     assert "bootout" in idle.launchctl.verbs()
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"), [("not running", "idle"), ("running", "running")], ids=["not-running", "running"]
+)
+def test_the_launchd_state_reads_the_state_line_of_the_real_print_text(tmp_path, state, expected):
+    text = f"{STATE_TARGET} = {{\n\tstate = {state}\n}}\n"
+    env = replace(
+        race_world(tmp_path).env(), launchctl=lambda args: subprocess.CompletedProcess(list(args), 0, text, "")
+    )
+
+    assert sched._launchd_state(env, LABEL) == expected
+
+
+def test_the_fake_launchd_prints_the_real_shape_for_a_loaded_a_running_and_a_lingering_job():
+    fake = FakeLaunchctl({LABEL: "idle", "other": "running"})
+    idle = fake(["print", STATE_TARGET]).stdout
+    running = fake(["print", "gui/501/other"]).stdout
+    fake(["bootout", STATE_TARGET])
+    lingering = fake(["print", STATE_TARGET]).stdout
+
+    assert idle == lingering == f"{STATE_TARGET} = {{\n\tstate = not running\n}}\n"
+    assert running == "gui/501/other = {\n\tstate = running\n}\n"
 
 
 def test_the_launchctl_runner_returns_the_code_and_the_output_with_a_time_limit(monkeypatch):
