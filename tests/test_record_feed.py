@@ -594,3 +594,110 @@ def test_a_dry_run_still_exits_2_for_a_bad_end_time_or_label(tmp_path, bad):
         record_feed.cli([str(tmp_path / "out"), *bad, "--dry-run"])
 
     assert refused.value.code == 2
+
+
+def test_a_keyboard_interrupt_still_removes_the_job(tmp_path):
+    def interrupt(request: httpx.Request) -> httpx.Response:
+        raise KeyboardInterrupt
+
+    clock = FakeClock(END - timedelta(seconds=1))
+    env = record_feed.Env(transport=httpx.MockTransport(interrupt), now=clock.now, sleep=Waits(clock))
+    removed: list[str] = []
+    argv = [str(tmp_path / "out"), END_TEXT, "--remove-job", "dev.pitwall.test"]
+
+    with pytest.raises(KeyboardInterrupt):
+        record_feed.cli(argv, env, remove=lambda _, label: removed.append(label))
+
+    assert removed == ["dev.pitwall.test"]
+
+
+def plist_is_a_folder(home: Path, out_dir: Path) -> tuple[str, str]:
+    """Break the delete step. Return the step name and the exception type that the break raises."""
+    plist = home / "Library" / "LaunchAgents" / "dev.pitwall.test.plist"
+    plist.mkdir(parents=True)
+    out_dir.mkdir()
+    with pytest.raises(OSError) as raised:
+        plist.unlink()
+    return "delete the property list", type(raised.value).__name__
+
+
+def log_cannot_be_written(home: Path, out_dir: Path) -> tuple[str, str]:
+    """Break the log step: OUT_DIR is a regular file. Return the step name and the exception type."""
+    out_dir.write_text("x", encoding="utf-8")
+    with pytest.raises(OSError) as raised:
+        (out_dir / "log.txt").open("a", encoding="utf-8")
+    return "write the log line", type(raised.value).__name__
+
+
+@pytest.mark.parametrize("breaker", [plist_is_a_folder, log_cannot_be_written], ids=lambda func: func.__name__)
+def test_the_bootout_runs_after_a_failed_delete_or_log(tmp_path, capsys, breaker):
+    home, out_dir = tmp_path / "home", tmp_path / "out"
+    step, error_type = breaker(home, out_dir)
+    ran: list[list[str]] = []
+
+    done = record_feed.remove_job(out_dir, "dev.pitwall.test", home=home, run=ran.append, uid=UID)
+
+    shown = capsys.readouterr().err
+    assert ran == [[record_feed.LAUNCHCTL, "bootout", f"gui/{UID}/dev.pitwall.test"]]
+    assert step in shown
+    assert error_type in shown
+    assert done is False
+
+
+def test_a_removal_that_works_returns_true(tmp_path):
+    ran: list[list[str]] = []
+    (tmp_path / "out").mkdir()
+
+    done = record_feed.remove_job(tmp_path / "out", "dev.pitwall.test", home=tmp_path / "home", run=ran.append, uid=UID)
+
+    assert done is True
+    assert len(ran) == 1
+
+
+REMOVAL_FAILED = "the removal failed"
+BOOTOUT = [[record_feed.LAUNCHCTL, "bootout", f"gui/{UID}/dev.pitwall.test"]]
+
+
+def out_dir_cannot_be_made(tmp_path: Path, ran: list[list[str]]):
+    """OUT_DIR is below a regular file. The removal is the real `remove_job` with a temporary home and a fake runner."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+
+    def remove(path: Path, label: str) -> bool:
+        return record_feed.remove_job(path, label, home=tmp_path / "home", run=ran.append, uid=UID)
+
+    return blocker / "out", None, remove, "NotADirectoryError", BOOTOUT
+
+
+def remove_raises(tmp_path: Path, ran: list[list[str]]):
+    """The run is good and the removal raises."""
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+
+    def remove(path: Path, label: str) -> None:
+        raise OSError(REMOVAL_FAILED)
+
+    return out_dir, env, remove, REMOVAL_FAILED, []
+
+
+@pytest.mark.parametrize("case", [out_dir_cannot_be_made, remove_raises], ids=lambda func: func.__name__)
+def test_a_failed_removal_exits_3(tmp_path, capsys, case):
+    ran: list[list[str]] = []
+    out_dir, env, remove, in_stderr, bootouts = case(tmp_path, ran)
+
+    code = record_feed.cli([str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test"], env, remove=remove)
+
+    shown = capsys.readouterr().err
+    assert code == 3
+    assert "Traceback" in shown
+    assert in_stderr in shown
+    assert ran == bootouts
+
+
+def test_a_removal_that_returns_false_exits_3(tmp_path):
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+
+    code = record_feed.cli(
+        [str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test"], env, remove=lambda _, __: False
+    )
+
+    assert code == 3

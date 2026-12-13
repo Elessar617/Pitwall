@@ -13,7 +13,9 @@ raw-N.txt holds each record as the feed sent it, control characters included. A 
 terminal as it is. log.txt holds no stream address and no connection token.
 
 Exit codes: 0 when the run wrote at least one record, 1 when it wrote none, 2 for a bad command line, and 3 when
-the run stopped on an error (stderr then holds the traceback, and OUT_DIR/summary.json still holds the counts).
+the run stopped on an error or the job removal failed (stderr then holds the traceback or the failed step, and
+OUT_DIR/summary.json still holds the counts). With --remove-job the job removal runs on each exit path, also after a
+KeyboardInterrupt.
 
 Bounds: the recording stops at END_UTC, also when no line comes. It makes at most MAX_CONNECTS connections.
 After a dropped connection it waits 5, 10, 20, 40, then 60 s (and never past END_UTC).
@@ -306,6 +308,12 @@ def _bootout_argv(label: str, uid: int | None = None) -> list[str]:
     return [LAUNCHCTL, "bootout", f"gui/{os.getuid() if uid is None else uid}/{label}"]
 
 
+def _step_failed(step: str, exc: Exception) -> bool:
+    """Write one line to stderr that names the step and the exception type. Return False, the result of a failed step."""
+    print(f"record_feed.py: job removal step '{step}' failed: {type(exc).__name__}", file=sys.stderr)
+    return False
+
+
 def remove_job(
     out_dir: Path,
     label: str,
@@ -314,17 +322,26 @@ def remove_job(
     home: Path | None = None,
     run: Callable[[list[str]], object] = _run_launchctl,
     uid: int | None = None,
-) -> None:
-    """Delete the job's property list, then take the job out of launchd.
+) -> bool:
+    """Delete the job's property list, log the removal, then take the job out of launchd.
 
-    The bootout stops this process, so the file must be gone before it. A test gives `home`, `run` and `uid`.
-    Raise ValueError for a label that is not a launchd label, before any file or program is touched.
+    The bootout stops this process, so it is the last act in each case: a failed delete or a failed log line goes to
+    stderr (the step and the exception type), and the bootout still runs. Return False after such a failure, else True.
+    A test gives `home`, `run` and `uid`. Raise ValueError for a label that is not a launchd label, before any file
+    or program is touched.
     """
     check_label(label)
-    plist = _plist_path(label, home)
-    plist.unlink(missing_ok=True)
-    log(out_dir, env or Env(), f"job {label} removes itself")
+    done = True
+    try:
+        _plist_path(label, home).unlink(missing_ok=True)
+    except OSError as exc:
+        done = _step_failed("delete the property list", exc)
+    try:
+        log(out_dir, env or Env(), f"job {label} removes itself")
+    except OSError as exc:
+        done = _step_failed("write the log line", exc)
     run(_bootout_argv(label, uid))
+    return done
 
 
 def _parse(argv: list[str]) -> argparse.Namespace:
@@ -355,24 +372,35 @@ def _plan_text(args: argparse.Namespace) -> str:
     return "\n".join(lines)
 
 
+def _removal_worked(remove: Callable[[Path, str], object], out_dir: Path, label: str) -> bool:
+    """Run the job removal. A raise goes to stderr with its traceback, and a False result counts as a failure."""
+    try:
+        return remove(out_dir, label) is not False
+    except Exception:
+        traceback.print_exc()
+        return False
+
+
 def cli(argv: list[str], env: Env | None = None, *, remove: Callable[[Path, str], object] = remove_job) -> int:
     """Run the command line and return the exit code. A bad command line exits 2 inside argparse.
 
     With `--dry-run` it prints the plan and returns 0 before any other act. An error that stops `main` goes to
-    stderr with its traceback, and the code is 3. The job removal is the last act, with or without an error,
-    because the bootout stops this process.
+    stderr with its traceback, and the code is 3. The job removal is the last act on each exit path, also for a
+    KeyboardInterrupt (that one goes on to the caller), because the bootout stops this process. The code is 3
+    when the removal fails.
     """
     args = _parse(argv)
     if args.dry_run:
         print(_plan_text(args))
         return 0
+    code = 3
     try:
         code = asyncio.run(main(args.out_dir, args.end_utc, env))
     except Exception:
         traceback.print_exc()
-        code = 3
-    if args.remove_job:
-        remove(args.out_dir, args.remove_job)
+    finally:
+        if args.remove_job and not _removal_worked(remove, args.out_dir, args.remove_job):
+            code = 3
     return code
 
 
