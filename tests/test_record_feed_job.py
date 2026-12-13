@@ -527,3 +527,38 @@ def test_cli_exits_3_with_one_stderr_line_when_only_the_bootout_fails(tmp_path, 
     assert shown.splitlines() == [BOOTOUT_FAILED + "OSError"]
     assert "Traceback" not in shown
     assert ran == BOOTOUT
+
+
+def test_the_launchctl_runner_gives_subprocess_a_time_limit(monkeypatch):
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def fake_run(argv: list[str], **kwargs: object) -> None:
+        calls.append((argv, kwargs))
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    record_feed._run_launchctl(BOOTOUT[0])
+
+    assert record_feed.BOOTOUT_TIMEOUT_S == 30.0
+    assert calls == [(BOOTOUT[0], {"check": False, "timeout": record_feed.BOOTOUT_TIMEOUT_S})]
+
+
+def test_a_bootout_that_times_out_is_a_failed_bootout(tmp_path, monkeypatch, capsys):
+    def time_out(argv: list[str], **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired(argv, 30.0)
+
+    monkeypatch.setattr(subprocess, "run", time_out)
+    (tmp_path / "out").mkdir()
+
+    def remove(path: Path, label: str) -> bool:
+        return record_feed.remove_job(path, label, home=tmp_path / "home", uid=UID)
+
+    direct = remove(tmp_path / "out", "dev.pitwall.test")
+    direct_err = capsys.readouterr().err
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+    code = record_feed.cli([str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test"], env, remove=remove)
+
+    assert direct is False
+    assert direct_err == BOOTOUT_FAILED + "TimeoutExpired\n"
+    assert code == 3
+    assert capsys.readouterr().err == BOOTOUT_FAILED + "TimeoutExpired\n"

@@ -79,6 +79,8 @@ READ_TIMEOUT_S = 60.0
 BACKOFF_BASE_S = 5
 BACKOFF_CAP_S = 60
 LAUNCHCTL = "/bin/launchctl"
+# Bound: the bootout waits at most this long. A longer wait counts as a failed bootout.
+BOOTOUT_TIMEOUT_S = 30.0
 END_NOT_ISO = "END_UTC is not an ISO 8601 time"
 END_BAD_OFFSET = "END_UTC must have no offset or a zero offset (Z or +00:00)"
 # A launchd label: it starts with a letter or digit, so it is never an option, and it has no slash or white space.
@@ -326,7 +328,7 @@ def _label_argument(text: str) -> str:
 
 
 def _run_launchctl(argv: list[str]) -> None:
-    subprocess.run(argv, check=False)  # noqa: S603 - fixed program and a label from our own job
+    subprocess.run(argv, check=False, timeout=BOOTOUT_TIMEOUT_S)  # noqa: S603 - fixed program and a label from our own job
 
 
 def _plist_path(label: str, home: Path | None = None) -> Path:
