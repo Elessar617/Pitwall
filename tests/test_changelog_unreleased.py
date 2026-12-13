@@ -35,9 +35,17 @@ CHANGES = [
     "no error trace",
     "shows as no gap",
     "150 seconds at most",
-    "can take two rows",
+    "with fresh or stale data, and with each tower view",
     "the map clock stays wrong",
     "far in the future",
+    "first full update of the new session",
+    "zero-width joiner",
+    "first 1,024 characters",
+    "folds tabs and line breaks to one space",
+    "jumps by more than 8",
+    "starts at the heartbeat time",
+    "scripts/record_feed.py",
+    "more than 10 minutes from the local clock",
 ]
 
 
@@ -52,6 +60,11 @@ def test_changelog_exists_with_the_heading_and_the_sections_in_order():
 @pytest.mark.parametrize("change", CHANGES)
 def test_changelog_names_each_user_visible_change(change):
     assert change in TEXT
+
+
+def test_changelog_does_not_say_that_the_status_line_can_take_two_rows():
+    # Iteration 28 made the status line fit one row at 80 columns in each state, so the old limitation is false.
+    assert "can take two rows" not in TEXT
 
 
 def test_the_upgrade_notes_say_that_the_login_variables_have_no_effect():
