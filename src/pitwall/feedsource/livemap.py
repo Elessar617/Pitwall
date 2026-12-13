@@ -106,7 +106,7 @@ class LiveMap:
 
     `track` is the TrackModel of the circuit, kept while the layout of the feed is not yet the one of the track.
     `text` is a MAP_* text, or None when the map works or before a snapshot. The map works when `track` is set and
-    `text` is None. `clock` is the latest change stamp in epoch seconds, held to MAX_CLOCK_STEP_S ahead of the clock for each stamp. The map reads no wall clock.
+    `text` is None. `clock` is the latest change stamp in epoch seconds (or the seed), held to MAX_CLOCK_STEP_S ahead of the clock for each stamp. The map reads no wall clock.
     `ignored` counts the crossings that the bounds or the order rule refused. One LiveMap serves one thread.
     """
 
@@ -128,9 +128,15 @@ class LiveMap:
         return cls(None)
 
     @classmethod
-    def open(cls, state: FeedState, load: Loader) -> "LiveMap":
-        """Return the map of a snapshot. It takes no crossing from the snapshot, because the statuses there are old."""
+    def open(cls, state: FeedState, load: Loader, seed: datetime | None = None) -> "LiveMap":
+        """Return the map of a snapshot. It takes no crossing from the snapshot, because the statuses there are old.
+
+        `seed` is an aware time that sets the clock. With a seed the first stamp moves the clock by at most
+        MAX_CLOCK_STEP_S, like each later stamp. With no seed the first stamp sets the clock with no check.
+        """
         live = cls(load)
+        if seed is not None:
+            live.clock = seed.timestamp()
         live._open_from(state, load)
         return live
 
@@ -177,9 +183,9 @@ class LiveMap:
     def observe(self, event: FeedEvent, at: datetime) -> None:
         """Take one change event with its UTC stamp `at`. Raise ValueError when `at` is not aware.
 
-        The clock moves in every state, never goes back and moves at most MAX_CLOCK_STEP_S for one stamp. The first
-        stamp after `open` sets the clock with no check, so a far first stamp holds the clock until the map opens
-        again (the next snapshot, restart or switch). A SessionInfo change with a new circuit key opens the map
+        The clock moves in every state, never goes back and moves at most MAX_CLOCK_STEP_S for one stamp. With no seed
+        the first stamp after `open` sets the clock with no check, so a far first stamp holds the clock until the map
+        opens again (the next snapshot, restart or switch). A seeded map checks the first stamp like each later one. A SessionInfo change with a new circuit key opens the map
         again. While the map waits for its layout, each TimingData change reads the layout of the merged state again.
         Any `change` value is safe: the readers skip what they do not know.
         """

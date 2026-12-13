@@ -335,3 +335,53 @@ async def test_the_default_clock_is_the_utc_wall_clock():
     assert head is not None
     assert head.utcoffset() == timedelta(0)
     assert abs(head - datetime.now(UTC)) < timedelta(minutes=5)
+
+
+FAR_STAMP_TEXT = "2099-01-01T00:00:00Z"
+FAR_STAMP = datetime(2099, 1, 1, tzinfo=UTC).timestamp()
+
+
+def _stamp_text(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+async def _clock_after_first_change(now: datetime, stamp: str) -> float | None:
+    """Return the map clock after a snapshot at the wall clock `now` and one Weather change with the stamp `stamp`."""
+    change = sse(change_record("WeatherData", {"AirTemp": "20"}, stamp))
+    rig = make_rig(Conn(script=edited_snapshot_script(lambda result: None, change, WaitFor(asyncio.Event()))))
+    rig.now.value = now
+    await take(rig.source, 2)
+    return rig.source._map.clock
+
+
+async def test_a_snapshot_heartbeat_near_now_seeds_the_map_clock():
+    clock = await _clock_after_first_change(HEARTBEAT + timedelta(seconds=7), FAR_STAMP_TEXT)
+
+    assert clock == HEARTBEAT.timestamp() + 150.0
+
+
+async def test_a_stale_snapshot_heartbeat_does_not_seed_the_map_clock():
+    now = HEARTBEAT + timedelta(seconds=6_688)
+    true_stamp = now + timedelta(seconds=1)
+
+    follows_the_true_stamp = await _clock_after_first_change(now, _stamp_text(true_stamp))
+    holds_a_far_stamp = await _clock_after_first_change(now, FAR_STAMP_TEXT)
+
+    assert follows_the_true_stamp == pytest.approx(true_stamp.timestamp(), abs=0.001)
+    # The stated limit of a map with no seed: the first stamp sets the clock with no check.
+    assert holds_a_far_stamp == FAR_STAMP
+
+
+async def test_a_session_switch_seeds_the_map_clock_from_the_state_heartbeat():
+    switch = sse(change_record("SessionInfo", {"Key": 99_999}, FAR_STAMP_TEXT))
+    near = make_rig(Conn(script=edited_snapshot_script(lambda result: None, switch, WaitFor(asyncio.Event()))))
+    near.now.value = HEARTBEAT + timedelta(seconds=7)
+    stale = make_rig(Conn(script=edited_snapshot_script(lambda result: None, switch, WaitFor(asyncio.Event()))))
+    stale.now.value = HEARTBEAT + timedelta(seconds=6_688)
+
+    for rig in (near, stale):
+        await take(rig.source, 2)
+
+    assert near.source.generation == 1
+    assert near.source._map.clock == HEARTBEAT.timestamp() + 150.0
+    assert stale.source._map.clock == FAR_STAMP

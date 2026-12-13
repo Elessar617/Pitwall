@@ -38,6 +38,10 @@ _MAX_DRIVER_DIGITS = 3
 MAX_COUNT = 999
 # A name or a compound is cut to this many characters. The tower shows the first letter or a three-letter code.
 MAX_TEXT_CHARS = 64
+# A driver lists at most this many stints (a real race has 3 or 4), and a session at most this many race-control
+# messages (the longest real race has 161). A list builder never visits more slots than its limit.
+MAX_STINTS = 64
+MAX_MESSAGES = 1_000
 # A race-control message is cut to this many characters. The longest real message has about 120.
 MAX_MESSAGE_CHARS = 500
 # The fallback time of a message that has no valid Utc, when the code builds the book of a state and emits nothing.
@@ -219,7 +223,7 @@ def _driver_stints(number: int, items: list[Any]) -> tuple[list[Stint], int]:
     stints: list[Stint] = []
     skipped = 0
     lap_start = 1
-    # Bound: one pass over the items, and as_items holds at most MAX_LIST_ITEMS of them.
+    # Bound: one pass over the items, and as_items holds at most MAX_STINTS of them.
     for index, item in enumerate(items, start=1):
         if not isinstance(item, dict):
             skipped += 1
@@ -248,7 +252,7 @@ def stints_from_state(state: FeedState) -> Mapped[Stint]:
         if number is None or not isinstance(entry, dict):
             skipped += 1
             continue
-        found, dropped = _driver_stints(number, as_items(entry.get("Stints")))
+        found, dropped = _driver_stints(number, as_items(entry.get("Stints"), MAX_STINTS))
         stints.extend(found)
         skipped += dropped
     return Mapped(tuple(stints), skipped)
@@ -353,14 +357,14 @@ def _message_events(
 ) -> tuple[dict[int, tuple[datetime | None, str]], list[ReplayEvent]]:
     """Return the (time, text) of each message with a text, and an event for each one that `seen` lacks or holds changed.
 
-    The result holds at most MAX_LIST_ITEMS entries of at most MAX_MESSAGE_CHARS characters each.
+    The result holds at most MAX_MESSAGES entries of at most MAX_MESSAGE_CHARS characters each.
     A message with no valid time takes the event time `ts`, and that fallback is no part of its identity.
     """
     topic = state.topics.get("RaceControlMessages")
     signatures: dict[int, tuple[datetime | None, str]] = {}
     found: list[ReplayEvent] = []
-    # Bound: as_items holds at most MAX_LIST_ITEMS items.
-    for index, item in enumerate(as_items(_value_of(topic, "Messages"))):
+    # Bound: as_items holds at most MAX_MESSAGES items.
+    for index, item in enumerate(as_items(_value_of(topic, "Messages"), MAX_MESSAGES)):
         text = _text(_value_of(item, "Message"), MAX_MESSAGE_CHARS)
         if text is None:
             continue

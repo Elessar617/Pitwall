@@ -38,6 +38,11 @@ from pitwall.openf1.replay import ReplayEvent, ReplayTick
 from pitwall.textsafe import clean_text
 from pitwall.trackmodel import MapPoint, TrackModel, TrackProblem, load_shipped
 
+# A snapshot heartbeat seeds the map clock only when it is within this many seconds of the wall clock. The free feed
+# sends a stale heartbeat in a snapshot before a session starts (recordings: 6,688 s and 71,110 s old), and a stale
+# seed would make the clock lag until it caught up at MAX_CLOCK_STEP_S for each change.
+MAP_SEED_TOLERANCE_S = 600.0
+
 # A session name or type is cut to this many characters. It reaches the status line.
 _MAX_NAME_CHARS = 64
 
@@ -245,7 +250,7 @@ class FeedSource:
                 self.notice = None
             self._connection = event.connection
 
-    def _note_session_key(self, event: FeedEvent) -> bool:
+    def _note_session_key(self, event: FeedEvent, now: datetime) -> bool:
         """Follow SessionInfo.Key. A key that differs from the known key is a session switch.
 
         A snapshot sets the known key. A change with no valid key, or the first valid key, is no switch. A switch starts a
@@ -265,7 +270,7 @@ class FeedSource:
             self.generation += 1
             self.notice = None
             self._book = MapBook({}, self._book.messages)
-            self._map = LiveMap.open(event.state, self._options.tracks)
+            self._map = LiveMap.open(event.state, self._options.tracks, self._map_seed(event, now))
         return known is not None and known != key
 
     @staticmethod
@@ -273,6 +278,15 @@ class FeedSource:
         """Return the UTC heartbeat of a snapshot when its year is inside the model limits, else None."""
         heartbeat = heartbeat_of(event.state)
         return None if heartbeat is None else _utc_stamp(heartbeat)
+
+    def _map_seed(self, event: FeedEvent, now: datetime) -> datetime | None:
+        """Return the heartbeat of the state as the seed of the map clock, or None.
+
+        None covers a missing heartbeat, one outside the model years, and one more than MAP_SEED_TOLERANCE_S from `now`.
+        With no seed the first stamp sets the clock with no check.
+        """
+        head = self._heartbeat_head(event)
+        return head if head is not None and abs((head - now).total_seconds()) <= MAP_SEED_TOLERANCE_S else None
 
     def _tick(self, event: FeedEvent) -> ReplayTick:
         # A change always has a time stamp (the client refuses one without it). Convert it before any state changes.
@@ -290,12 +304,12 @@ class FeedSource:
             playhead = self._heartbeat_head(event) or now
             events = snapshot_events(event.state, now)
             self._book = book_from_state(event.state)
-            self._map = LiveMap.open(event.state, self._options.tracks)
-            switched = self._note_session_key(event)
+            self._map = LiveMap.open(event.state, self._options.tracks, self._map_seed(event, now))
+            switched = self._note_session_key(event, now)
         else:
             playhead = stamp or now
             self._book, events = change_events(self._book, dataclasses.replace(event, timestamp=playhead))
-            switched = self._note_session_key(event)
+            switched = self._note_session_key(event, now)
             self._map.observe(event, playhead)
         self._refresh_people(event, switched)
         self.data_head = playhead

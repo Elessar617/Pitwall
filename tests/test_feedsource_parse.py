@@ -5,6 +5,7 @@ import math
 import pytest
 from feed_live_fakes import state_of
 
+from pitwall.feedsource import mapping
 from pitwall.feedsource.mapping import (
     MAX_LIST_ITEMS,
     as_items,
@@ -156,3 +157,42 @@ def test_a_padded_driver_name_is_kept():
     assert result.skipped == 0
     (driver,) = result.items
     assert (driver.name_acronym, driver.full_name, driver.team_name) == ("VER", "Max VERSTAPPEN", "Red Bull")
+
+
+def _spy_on_as_items(monkeypatch):
+    """Wrap mapping.as_items. Return the list that holds the (limit, length of the result) of each call."""
+    calls = []
+    real = mapping.as_items
+
+    def spy(value, limit=MAX_LIST_ITEMS):
+        result = real(value, limit)
+        calls.append((limit, len(result)))
+        return result
+
+    monkeypatch.setattr(mapping, "as_items", spy)
+    return calls
+
+
+def test_the_stint_reader_passes_its_limit_to_as_items(monkeypatch):
+    calls = _spy_on_as_items(monkeypatch)
+    state = state_of(TimingAppData={"Lines": {"1": {"Stints": {"1999": {"Compound": "SOFT"}}}}})
+
+    result = mapping.stints_from_state(state)
+
+    assert result.items == ()
+    assert calls
+    assert max(length for _, length in calls) <= mapping.MAX_STINTS
+    assert {limit for limit, _ in calls} == {mapping.MAX_STINTS}
+
+
+def test_the_message_reader_passes_its_limit_to_as_items(monkeypatch):
+    calls = _spy_on_as_items(monkeypatch)
+    messages = {"1999": {"Utc": "2026-12-04T13:45:03", "Message": "LATE"}, "0": {"Message": "FIRST"}}
+    state = state_of(RaceControlMessages={"Messages": messages})
+
+    book = mapping.book_from_state(state)
+
+    assert [text for _, text in book.messages.values()] == ["FIRST"]
+    assert calls
+    assert max(length for _, length in calls) <= mapping.MAX_MESSAGES
+    assert {limit for limit, _ in calls} == {mapping.MAX_MESSAGES}

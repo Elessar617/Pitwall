@@ -365,6 +365,24 @@ def test_a_far_first_stamp_holds_the_clock_until_the_map_opens_again():
     assert reopened.clock == T0 + 5
 
 
+def test_a_seeded_map_limits_the_first_stamp_to_the_step_cap():
+    seed = moment(T0)
+    live = LiveMap.open(make_state(), GoldenLoader(), seed)
+    assert live.clock == T0
+
+    live.observe(change_event("Heartbeat", {"Utc": "x"}, FAR_STAMP, make_state()), moment(FAR_STAMP))
+
+    assert live.clock == T0 + 150.0
+
+
+def test_a_seeded_map_follows_a_near_first_stamp_exactly():
+    live = LiveMap.open(make_state(), GoldenLoader(), moment(T0))
+
+    _tick(live, 7)
+
+    assert live.clock == T0 + 7
+
+
 def test_the_clock_recovers_within_the_cap_after_a_far_stamp():
     live = _ready()
     _tick(live, 0)
