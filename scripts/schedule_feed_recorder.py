@@ -187,9 +187,14 @@ class Output:
             return
         text = json.dumps(row)
         # `sys.stdout` is read here and not at import, because a test or a caller can replace it.
+        # Python sets it to None when descriptor 1 is closed at the start, and then no row can go out.
+        stream = sys.stdout
+        if stream is None:
+            self.failed = True
+            return
         try:
-            sys.stdout.write(text + "\n")
-            sys.stdout.flush()
+            stream.write(text + "\n")
+            stream.flush()
         except (OSError, ValueError):  # BrokenPipeError is an OSError, and a closed stream raises ValueError.
             self.failed = True
 
@@ -696,10 +701,15 @@ def _run_command(args: argparse.Namespace, env: Env | None, out: Output) -> int:
 def _silence_stdout() -> None:
     """Point the stdout descriptor at the null device, so the last flush of Python at exit cannot fail.
 
-    A stream with no descriptor (a test replaces it) has nothing to point, so the act is skipped.
+    A stream with no descriptor has nothing to point, so the act is skipped. That holds for a stream that is None,
+    for a stream with no `fileno` attribute and for a stream whose `fileno()` raises OSError or ValueError.
     """
+    stream = sys.stdout
+    fileno = getattr(stream, "fileno", None)
+    if fileno is None:
+        return
     try:
-        descriptor = sys.stdout.fileno()
+        descriptor = fileno()
     except (OSError, ValueError):
         return
     null = os.open(os.devnull, os.O_WRONLY)

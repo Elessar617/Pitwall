@@ -418,7 +418,22 @@ def test_selftest_records_for_60_seconds_and_takes_its_limits(tmp_path, capsys, 
     assert world.main("selftest", *option) == (0 if option == ["--dry-run"] else 2)
 
 
-@pytest.mark.parametrize("make_stdout", CLOSED_STDOUTS.values(), ids=CLOSED_STDOUTS.keys())
+class NoFilenoStdout:
+    """A stdout with a write that raises BrokenPipeError, a flush and no `fileno` attribute at all."""
+
+    def write(self, text: str) -> int:
+        raise BrokenPipeError
+
+    def flush(self) -> None:
+        return None
+
+
+# One more way to close stdout for each id. `None` is what Python gives when descriptor 1 is closed at the start.
+OTHER_STDOUTS: dict[str, Callable[[], object]] = {"stdout-is-None": lambda: None, "no-fileno": NoFilenoStdout}
+ALL_STDOUTS = {**CLOSED_STDOUTS, **OTHER_STDOUTS}
+
+
+@pytest.mark.parametrize("make_stdout", ALL_STDOUTS.values(), ids=ALL_STDOUTS.keys())
 def test_install_goes_on_when_the_output_closes(tmp_path, capsys, monkeypatch, make_stdout):
     world = World(tmp_path, [abu_dhabi_weekend()])
     monkeypatch.setattr(sys, "stdout", make_stdout())
