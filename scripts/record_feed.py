@@ -376,7 +376,7 @@ def remove_job(
     A failed bootout (an Exception from the runner) gives one stderr line and the result False. It never replaces an
     exception in flight.
     The bootout runs in a `finally` block, so it also runs when a step raises an exception that is not an OSError
-    (for example Path.home() on a host with no home folder) or when the stderr line of a failed step raises. That
+    (for example the home lookup on a host with no home folder) or when the stderr line of a failed step raises. That
     exception then goes on to the caller.
     A test gives `home`, `run` and `uid`. Raise ValueError for a label that is not a launchd label, before any file
     or program is touched.
@@ -410,6 +410,14 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _delete_plan_line(label: str) -> str:
+    """The plan line of the delete step. A host with no home folder cannot name the file, and a dry run must still work."""
+    try:
+        return f"remove job: delete {_plist_path(label)}"
+    except RuntimeError:
+        return "remove job: the home folder is unknown, so the property list cannot be named"
+
+
 def _plan_text(args: argparse.Namespace) -> str:
     """The plan of a run, as the lines that `--dry-run` prints."""
     lines = [
@@ -420,7 +428,7 @@ def _plan_text(args: argparse.Namespace) -> str:
         f"max raw bytes: {MAX_RAW_BYTES}",
     ]
     if args.remove_job:
-        lines.append(f"remove job: delete {_plist_path(args.remove_job)}")
+        lines.append(_delete_plan_line(args.remove_job))
         lines.append(f"remove job: run {shlex.join(_bootout_argv(args.remove_job))}")
     return "\n".join(lines)
 

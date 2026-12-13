@@ -592,3 +592,40 @@ def test_a_removal_result_of_true_keeps_the_run_code(tmp_path):
     with_none = record_feed.cli([str(empty_dir), *argv], empty_env, remove=lambda _, __: True)
 
     assert (with_record, with_none) == (0, 1)
+
+
+NO_HOME_TEXT = "Could not determine home directory."
+
+
+def no_home_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    def raise_error() -> Path:
+        raise RuntimeError(NO_HOME_TEXT)
+
+    monkeypatch.setattr(Path, "home", raise_error)
+
+
+def test_a_dry_run_with_no_home_folder_prints_the_plan_and_exits_0(tmp_path, monkeypatch, capsys):
+    no_home_folder(monkeypatch)
+
+    code = record_feed.cli([str(tmp_path / "out"), END_TEXT, "--remove-job", "dev.pitwall.test", "--dry-run"])
+
+    shown = capsys.readouterr()
+    assert code == 0
+    assert "remove job: the home folder is unknown, so the property list cannot be named" in shown.out.splitlines()
+    assert f"remove job: run {record_feed.LAUNCHCTL} bootout gui/{os.getuid()}/dev.pitwall.test" in shown.out
+    assert shown.err == ""
+
+
+def test_a_real_removal_with_no_home_folder_exits_3_and_still_boots_the_job_out(tmp_path, monkeypatch, capsys):
+    no_home_folder(monkeypatch)
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+    ran: list[list[str]] = []
+
+    def remove(path: Path, label: str) -> bool:
+        return record_feed.remove_job(path, label, run=ran.append, uid=UID)
+
+    code = record_feed.cli([str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test"], env, remove=remove)
+
+    assert code == 3
+    assert "Traceback" in capsys.readouterr().err
+    assert ran == BOOTOUT
