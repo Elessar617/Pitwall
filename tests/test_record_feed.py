@@ -75,12 +75,22 @@ class Stream(httpx.AsyncByteStream):
 
 
 class Server:
-    """A fake feed. Connection k answers by `plans[k]`: a status for the negotiate, a body and a flag that hangs."""
+    """A fake feed. Connection k answers by `plans[k]`: a status for the negotiate, a body and a flag that hangs.
 
-    def __init__(self, *plans: tuple[int, bytes, bool]) -> None:
+    `negotiate_answers[k]` replaces the JSON answer of the negotiate of connection k. `stream_ids` and `post_ids`
+    hold the `id` query value of each stream request and each post.
+    """
+
+    def __init__(
+        self, *plans: tuple[int, bytes, bool], negotiate_answers: tuple[object, ...] = (), connection_id: str = "tok"
+    ) -> None:
         self.plans = list(plans)
+        self.negotiate_answers = negotiate_answers
+        self.connection_id = connection_id
         self.negotiates = 0
         self.posts: list[bytes] = []
+        self.stream_ids: list[str | None] = []
+        self.post_ids: list[str | None] = []
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self._handle)
@@ -89,12 +99,19 @@ class Server:
         if request.url.path.endswith("negotiate"):
             self.negotiates += 1
             status, _, _ = self._plan()
-            return httpx.Response(status, json={"connectionToken": "tok"})
+            return httpx.Response(status, content=json.dumps(self._answer()).encode())
         if request.method == "GET":
             _, body, hang = self._plan()
+            self.stream_ids.append(request.url.params.get("id"))
             return httpx.Response(200, stream=Stream(body, hang))
         self.posts.append(request.content)
+        self.post_ids.append(request.url.params.get("id"))
         return httpx.Response(200)
+
+    def _answer(self) -> object:
+        if self.negotiates <= len(self.negotiate_answers):
+            return self.negotiate_answers[self.negotiates - 1]
+        return {"connectionToken": self.connection_id}
 
     def _plan(self) -> tuple[int, bytes, bool]:
         return self.plans[min(self.negotiates, len(self.plans)) - 1]
@@ -288,3 +305,125 @@ async def test_a_run_with_a_bad_end_time_makes_no_folder(tmp_path):
         await record_feed.main(out_dir, "notadate")
 
     assert not out_dir.exists()
+
+
+async def test_a_record_too_deep_to_parse_counts_as_unparsed(tmp_path):
+    depth = 100_000
+    deep = '{"target":"feed","arguments":' + "[" * depth + "]" * depth + "}"
+    server = Server((200, data_line(deep, record("TimingData", 2)), False))
+
+    code, _ = await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
+
+    assert raw_lines(tmp_path, 1) == [deep, record("TimingData", 2)]
+    assert summary(tmp_path)["feed_counts"] == {"<unparsed>": 1, "TimingData": 1}
+    assert code == 0
+
+
+BAD_NEGOTIATE_ANSWERS = {
+    "null": None,
+    "list": [],
+    "text": "x",
+    "number": 5,
+    "no_token": {},
+    "empty_token": {"connectionToken": ""},
+}
+
+
+@pytest.mark.parametrize("answer", BAD_NEGOTIATE_ANSWERS.values(), ids=BAD_NEGOTIATE_ANSWERS.keys())
+async def test_a_bad_negotiate_answer_fails_only_that_connection(tmp_path, answer):
+    server = Server((200, b"", False), (200, data_line(record("A", 1)), False), negotiate_answers=(answer,))
+
+    code, waits = await run(tmp_path, server, END - timedelta(seconds=1_000), {"jump_to_end_after": 2})
+
+    log = (tmp_path / "log.txt").read_text(encoding="utf-8")
+    assert "connect 1 failed:" in log
+    assert waits.seen[0] == 5
+    assert raw_lines(tmp_path, 2) == [record("A", 1)]
+    assert code == 0
+
+
+async def test_the_token_goes_to_the_stream_and_the_posts_as_a_query_value(tmp_path):
+    odd_id = "a&b=c d"
+    server = Server((200, b"", False), connection_id=odd_id)
+
+    await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
+
+    assert server.stream_ids == [odd_id]
+    assert server.post_ids[:2] == [odd_id, odd_id]
+
+
+def make_cli_run(tmp_path: Path, server: Server) -> tuple[Path, record_feed.Env]:
+    """Return an OUT_DIR and an env whose clock is one second before the end and jumps to it at the first wait."""
+    clock = FakeClock(END - timedelta(seconds=1))
+    return tmp_path / "out", make_env(server, clock, Waits(clock, jump_to_end_after=1))
+
+
+def test_an_error_that_stops_the_run_still_writes_the_summary_and_removes_the_job(tmp_path, capsys):
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+    (out_dir / "raw-1.txt").mkdir(parents=True)
+    removed: list[tuple[str, bool]] = []
+
+    def fake_remove(path: Path, label: str) -> None:
+        removed.append((label, (path / "summary.json").exists()))
+
+    code = record_feed.cli([str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test"], env, remove=fake_remove)
+
+    assert code == 3
+    assert summary(out_dir)["connects"] == 1
+    assert "IsADirectoryError" in capsys.readouterr().err
+    assert removed == [("dev.pitwall.test", True)]
+
+
+def test_the_first_error_is_named_when_the_summary_write_also_fails(tmp_path, capsys):
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+    (out_dir / "raw-1.txt").mkdir(parents=True)
+    (out_dir / "summary.json").mkdir()
+    removed: list[str] = []
+
+    code = record_feed.cli(
+        [str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test"], env, remove=lambda _, label: removed.append(label)
+    )
+
+    shown = capsys.readouterr().err
+    assert code == 3
+    assert "raw-1.txt" in shown
+    assert "summary.json" in shown
+    assert removed == ["dev.pitwall.test"]
+
+
+def test_the_command_line_entry_returns_the_run_code_and_removes_the_job_last(tmp_path):
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+    removed: list[tuple[str, bool]] = []
+
+    def fake_remove(path: Path, label: str) -> None:
+        removed.append((label, (path / "summary.json").exists()))
+
+    with_job = record_feed.cli([str(out_dir), END_TEXT, "--remove-job", "dev.x"], env, remove=fake_remove)
+    empty_dir, empty_env = make_cli_run(tmp_path / "empty", Server((200, b"", False)))
+    no_job = record_feed.cli([str(empty_dir), END_TEXT], empty_env, remove=fake_remove)
+
+    assert (with_job, no_job) == (0, 1)
+    assert removed == [("dev.x", True)]
+
+
+def test_the_command_line_entry_exits_2_for_a_bad_end_time_and_keeps_the_job(tmp_path):
+    removed: list[str] = []
+
+    with pytest.raises(SystemExit) as refused:
+        record_feed.cli(
+            [str(tmp_path / "out"), "notadate", "--remove-job", "dev.x"], remove=lambda _, label: removed.append(label)
+        )
+
+    assert refused.value.code == 2
+    assert removed == []
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_script_exits_2_for_a_bad_end_time_with_no_traceback(tmp_path):
+    command = [sys.executable, "-I", str(SCRIPT), str(tmp_path / "out"), "notadate"]
+    done = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603 - the command is a fixed list built in this test
+
+    assert done.returncode == 2
+    assert "usage:" in done.stderr
+    assert "Traceback" not in done.stderr
+    assert not (tmp_path / "out").exists()

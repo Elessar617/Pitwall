@@ -7,7 +7,8 @@ Usage: python -I record_feed.py OUT_DIR END_UTC [--remove-job LABEL]
 Writes OUT_DIR/raw-<n>.txt (one record of connection n on each line), OUT_DIR/log.txt (one event on each line)
 and OUT_DIR/summary.json.
 
-Exit codes: 0 when the run wrote at least one record, 1 when it wrote none, 2 for a bad command line.
+Exit codes: 0 when the run wrote at least one record, 1 when it wrote none, 2 for a bad command line, and 3 when
+the run stopped on an error (stderr then holds the traceback, and OUT_DIR/summary.json still holds the counts).
 
 Bounds: the recording stops at END_UTC, also when no line comes. It makes at most MAX_CONNECTS connections.
 After a dropped connection it waits 5, 10, 20, 40, then 60 s (and never past END_UTC).
@@ -22,6 +23,7 @@ import json
 import os
 import subprocess
 import sys
+import traceback
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -32,6 +34,8 @@ from typing import TextIO
 import httpx
 
 from pitwall.f1feed import FeedError
+from pitwall.f1feed.errors import NO_CONNECTION_ID, FeedProtocolError
+from pitwall.f1feed.records import parse_record
 from pitwall.f1feed.stream import iter_data_lines
 
 BASE = "https://livetiming.formula1.com/signalrcore"
@@ -118,11 +122,18 @@ def log(out_dir: Path, env: Env, text: str) -> None:
         handle.write(f"{env.now():%Y-%m-%dT%H:%M:%SZ} {text}\n")
 
 
-async def ping_loop(client: httpx.AsyncClient, url: str, headers: dict[str, str], end: datetime, env: Env) -> None:
+async def ping_loop(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    end: datetime,
+    env: Env,
+    params: dict[str, str] | None = None,
+) -> None:
     """Send a ping every PING_S seconds until END: the server drops a client that is quiet for 30 s."""
     while env.now() < end:
         await env.sleep(PING_S)
-        await client.post(url, content=json.dumps({"type": 6}) + RS, headers=headers)
+        await client.post(url, params=params, content=json.dumps({"type": 6}) + RS, headers=headers)
 
 
 def _count_topic(text: str, tally: Tally) -> None:
@@ -130,8 +141,21 @@ def _count_topic(text: str, tally: Tally) -> None:
         return
     try:
         tally.feed_counts[json.loads(text)["arguments"][0]] += 1
-    except (ValueError, KeyError, IndexError, TypeError):
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+        # A record that nests deeper than the interpreter allows raises RecursionError. The run must go on.
         tally.feed_counts["<unparsed>"] += 1
+
+
+def _negotiate_token(answer: httpx.Response) -> str:
+    """Return the connection token of a negotiate answer, read as the product client reads it.
+
+    Raise FeedProtocolError for an answer that is not a JSON object (also one that nests too deep) or that has no
+    non-empty text token.
+    """
+    token = parse_record(answer.text).get("connectionToken")
+    if not isinstance(token, str) or not token:
+        raise FeedProtocolError(NO_CONNECTION_ID)
+    return token
 
 
 async def _read_stream(resp: httpx.Response, raw: TextIO, tally: Tally) -> None:
@@ -151,15 +175,17 @@ async def one_connection(n: int, out_dir: Path, end: datetime, tally: Tally, env
     async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20.0, transport=env.transport) as client:
         neg = await client.post(f"{BASE}/negotiate", params={"negotiateVersion": "1"})
         neg.raise_for_status()
-        url = f"{BASE}?id={neg.json()['connectionToken']}"
+        params = {"id": _negotiate_token(neg)}
         stream_timeout = httpx.Timeout(20.0, read=READ_TIMEOUT_S)
-        async with client.stream("GET", url, headers={"Accept": "text/event-stream"}, timeout=stream_timeout) as resp:
+        accept = {"Accept": "text/event-stream"}
+        async with client.stream("GET", BASE, params=params, headers=accept, timeout=stream_timeout) as resp:
             resp.raise_for_status()
-            await client.post(url, content=json.dumps({"protocol": "json", "version": 1}) + RS, headers=headers)
+            hello = json.dumps({"protocol": "json", "version": 1}) + RS
+            await client.post(BASE, params=params, content=hello, headers=headers)
             call = {"type": 1, "invocationId": "0", "target": "Subscribe", "arguments": [TOPICS]}
-            await client.post(url, content=json.dumps(call) + RS, headers=headers)
+            await client.post(BASE, params=params, content=json.dumps(call) + RS, headers=headers)
             log(out_dir, env, f"connect {n} ok")
-            pinger = asyncio.create_task(ping_loop(client, url, headers, end, env))
+            pinger = asyncio.create_task(ping_loop(client, BASE, headers, end, env, params))
             try:
                 with (out_dir / f"raw-{n}.txt").open("a", encoding="utf-8", buffering=1) as raw:
                     await _read_stream(resp, raw, tally)
@@ -195,19 +221,26 @@ async def main(out_dir: Path, end_text: str, env: Env | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     tally = Tally()
     connects, failures = 0, 0
-    # Bound: at most MAX_CONNECTS passes, and a pass starts only before END.
-    for n in range(1, MAX_CONNECTS + 1):
-        if env.now() >= end:
-            break
-        connects = n
-        failures = 0 if await _attempt(n, out_dir, end, tally, env) else failures + 1
-        remaining = (end - env.now()).total_seconds()
-        if remaining > 0:
-            await env.sleep(min(BACKOFF_BASE_S * 2 ** max(failures - 1, 0), BACKOFF_CAP_S, remaining))
+    try:
+        # Bound: at most MAX_CONNECTS passes, and a pass starts only before END.
+        for n in range(1, MAX_CONNECTS + 1):
+            if env.now() >= end:
+                break
+            connects = n
+            failures = 0 if await _attempt(n, out_dir, end, tally, env) else failures + 1
+            remaining = (end - env.now()).total_seconds()
+            if remaining > 0:
+                await env.sleep(min(BACKOFF_BASE_S * 2 ** max(failures - 1, 0), BACKOFF_CAP_S, remaining))
+    finally:
+        # An error that ends the loop still leaves the counts. A failure of this write chains to that first error.
+        _write_summary(out_dir, env, connects, tally, end_text)
+    return 0 if tally.records else 1
+
+
+def _write_summary(out_dir: Path, env: Env, connects: int, tally: Tally, end_text: str) -> None:
     summary = {"connects": connects, "records": tally.records, "feed_counts": dict(tally.feed_counts), "end": end_text}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     log(out_dir, env, f"done: {connects} connects, {tally.records} records")
-    return 0 if tally.records else 1
 
 
 def _run_launchctl(argv: list[str]) -> None:
@@ -243,9 +276,22 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-if __name__ == "__main__":
-    args = _parse(sys.argv[1:])
-    code = asyncio.run(main(args.out_dir, args.end_utc))
+def cli(argv: list[str], env: Env | None = None, *, remove: Callable[[Path, str], object] = remove_job) -> int:
+    """Run the command line and return the exit code. A bad command line exits 2 inside argparse.
+
+    An error that stops `main` goes to stderr with its traceback, and the code is 3. The job removal is the last
+    act, with or without an error, because the bootout stops this process.
+    """
+    args = _parse(argv)
+    try:
+        code = asyncio.run(main(args.out_dir, args.end_utc, env))
+    except Exception:
+        traceback.print_exc()
+        code = 3
     if args.remove_job:
-        remove_job(args.out_dir, args.remove_job)
-    sys.exit(code)
+        remove(args.out_dir, args.remove_job)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(cli(sys.argv[1:]))
