@@ -517,6 +517,28 @@ def test_a_closed_stderr_does_not_hide_a_failed_bootout(tmp_path):
     assert ran == BOOTOUT
 
 
+@pytest.mark.parametrize("in_flight", [False, True], ids=["bootout-only", "exception-in-flight"])
+def test_a_closed_stderr_stream_does_not_make_the_bootout_raise(tmp_path, monkeypatch, in_flight):
+    ran: list[list[str]] = []
+    runner = failing_runner(OSError("launchctl is gone"), ran)
+    first = KeyboardInterrupt()
+    stream = io.StringIO()
+    stream.close()
+
+    with contextlib.redirect_stderr(stream):
+        if in_flight:
+            break_the_delete_step(monkeypatch, first)
+            with pytest.raises(KeyboardInterrupt) as reached:
+                record_feed.remove_job(
+                    tmp_path / "out", "dev.pitwall.test", home=tmp_path / "home", run=runner, uid=UID
+                )
+            assert reached.value is first
+        else:
+            assert record_feed._bootout(runner, "dev.pitwall.test", UID) is False
+
+    assert ran == BOOTOUT
+
+
 def test_cli_exits_3_with_one_stderr_line_when_only_the_bootout_fails(tmp_path, capsys):
     out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
     ran: list[list[str]] = []

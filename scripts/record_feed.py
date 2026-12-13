@@ -349,12 +349,13 @@ def _bootout(run: Callable[[list[str]], object], label: str, uid: int | None) ->
     """Take the job out of launchd. Return False after a failure, and never raise an Exception.
 
     The call runs in a `finally` block, so an exception in flight must stay the one that reaches the caller. A failure
-    gives one stderr line. A stderr that is closed cannot take that line, so the OSError of the write is dropped.
+    gives one stderr line. A stderr that is closed cannot take that line: a broken pipe raises OSError and a stream that
+    Python closed raises ValueError, so both errors of the write are dropped.
     """
     try:
         run(_bootout_argv(label, uid))
     except Exception as exc:
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, ValueError):
             _step_failed("boot the job out", exc)
         return False
     return True
