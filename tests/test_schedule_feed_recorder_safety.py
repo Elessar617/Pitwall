@@ -312,6 +312,79 @@ def test_an_internal_error_with_a_closed_stderr_gives_70(tmp_path, monkeypatch):
     assert result == 70
 
 
+CALL_FAILED = "a call of the test failed on purpose"
+
+
+def recording_open(given: list[int]):
+    """An `os.open` that gives back the real descriptor and writes it in `given`, so a test can see if it is closed."""
+    real_open = os.open
+
+    def open_and_record(path: str, flags: int) -> int:
+        descriptor = real_open(path, flags)
+        given.append(descriptor)
+        return descriptor
+
+    return open_and_record
+
+
+def assert_closed(descriptor: int) -> None:
+    with pytest.raises(OSError, match="Bad file descriptor"):
+        os.fstat(descriptor)
+
+
+def test_the_null_device_helper_returns_when_os_open_raises(tmp_path, monkeypatch):
+    path = tmp_path / "stream.txt"
+
+    def failing_open(*args: object, **kwargs: object) -> int:
+        raise OSError(CALL_FAILED)
+
+    with path.open("w", encoding="utf-8") as stream, monkeypatch.context() as patch:
+        patch.setattr(os, "open", failing_open)
+
+        sched._point_at_null_device(stream)
+
+        stream.write("later text")
+    assert path.read_text(encoding="utf-8") == "later text"
+
+
+def test_the_null_device_helper_closes_its_descriptor_when_os_dup2_raises(tmp_path, monkeypatch):
+    path = tmp_path / "stream.txt"
+    given: list[int] = []
+
+    def failing_dup2(*args: object, **kwargs: object) -> int:
+        raise OSError(CALL_FAILED)
+
+    with path.open("w", encoding="utf-8") as stream, monkeypatch.context() as patch:
+        patch.setattr(os, "open", recording_open(given))
+        patch.setattr(os, "dup2", failing_dup2)
+
+        sched._point_at_null_device(stream)
+
+        stream.write("later text")
+    assert path.read_text(encoding="utf-8") == "later text"
+    assert len(given) == 1
+    assert_closed(given[0])
+
+
+def test_the_null_device_helper_returns_when_os_close_raises_after_it_closed(tmp_path, monkeypatch):
+    path = tmp_path / "stream.txt"
+    given: list[int] = []
+    real_close = os.close
+
+    def close_then_fail(descriptor: int) -> None:
+        real_close(descriptor)
+        raise OSError(CALL_FAILED)
+
+    with path.open("w", encoding="utf-8") as stream, monkeypatch.context() as patch:
+        patch.setattr(os, "open", recording_open(given))
+        patch.setattr(os, "close", close_then_fail)
+
+        sched._point_at_null_device(stream)
+
+    assert len(given) == 1
+    assert_closed(given[0])
+
+
 DAYS_TEXT = "argument --days: must be a whole number from 1 to 30"
 MINUTES_TEXT = "argument --in-minutes: must be a whole number from 1 to 60"
 LABEL_TEXT = "argument LABEL: not a feed recorder job label"

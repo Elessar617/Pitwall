@@ -738,9 +738,13 @@ def _run_command(args: argparse.Namespace, env: Env | None, out: Output) -> int:
 def _point_at_null_device(stream: object) -> None:
     """Point the descriptor of a stream at the null device, so the last flush of Python at exit cannot fail.
 
-    A stream with no descriptor has nothing to point, so the act is skipped. That holds for a stream that is None,
-    for a stream with no `fileno` attribute and for a stream whose `fileno()` raises OSError or ValueError.
-    This function never raises: an OSError of `os.open` or `os.dup2` ends the act.
+    The function handles these cases and no other:
+    - A stream that is None, that has no `fileno` attribute, or whose `fileno()` raises OSError or ValueError.
+      The stream has no descriptor to point, so the function does nothing.
+    - `os.open` gives back the descriptor of the stream. That descriptor was closed and the null device holds it
+      now, so it stays open (V4.3 rule 2).
+    - `os.open`, `os.dup2` or `os.close` raises OSError. The act ends and the function returns.
+    The function raises nothing for a stream whose `fileno()` gives an int or raises OSError or ValueError.
     """
     fileno = getattr(stream, "fileno", None)
     if fileno is None:
