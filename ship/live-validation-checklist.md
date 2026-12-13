@@ -1,7 +1,7 @@
 # Live Validation Checklist
 
 > [!IMPORTANT]
-> This checklist runs at a real, live F1 session and never in CI. An operator does the steps by hand. The unattended probe for the free feed comes in iteration 27.
+> This checklist runs at a real, live F1 session and never in CI. An operator does the steps by hand. The unattended recorder for the free feed is `scripts/schedule_feed_recorder.py`. Run `uv run python scripts/schedule_feed_recorder.py install` before a race weekend.
 
 ## Purpose
 

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+import schedule_feed_recorder
 
 CHANGELOG = Path(__file__).resolve().parents[1] / "ship" / "changelog" / "unreleased.md"
 TEXT = CHANGELOG.read_text(encoding="utf-8")
@@ -48,6 +49,8 @@ CHANGES = [
     "scripts/record_feed.py",
     "0 with at least one record, 1 with none, 2 for a bad command line, and 3 when the run or the job removal fails",
     "more than 10 minutes from the local clock",
+    "scripts/schedule_feed_recorder.py",
+    schedule_feed_recorder.EXIT_CODES_TEXT,
 ]
 
 
@@ -92,3 +95,7 @@ def test_changelog_has_no_local_path_or_email(pattern):
 def test_changelog_has_no_test_count_and_no_commit_sha():
     assert re.search(r"\b[0-9a-f]{7,40}\b", TEXT) is None
     assert "passed" not in TEXT
+
+
+def test_the_changelog_exit_codes_equal_the_script_exit_codes():
+    assert schedule_feed_recorder.EXIT_CODES_TEXT in TEXT

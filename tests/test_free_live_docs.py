@@ -310,3 +310,22 @@ def test_no_public_page_states_the_old_request_rate():
 
     assert len(pages) >= 8
     assert [name for name in pages if "one request per second" in _page(name)] == []
+
+
+SCHEDULER_SENTENCE = (
+    "The unattended recorder for the free feed is `scripts/schedule_feed_recorder.py`. "
+    "Run `uv run python scripts/schedule_feed_recorder.py install` before a race weekend."
+)
+
+
+def test_the_roadmap_and_the_checklist_name_the_scheduler_command():
+    roadmap = _read("ROADMAP.md")
+    checklist = _read("ship/live-validation-checklist.md")
+    (row,) = [line for line in roadmap.splitlines() if line.startswith("| Check at a real live session |")]
+
+    assert "iteration 27" not in roadmap
+    assert "iteration 27" not in checklist
+    assert SCHEDULER_SENTENCE in row
+    assert SCHEDULER_SENTENCE in checklist
+    assert "The next live sessions are in the 2027 season." in row
+    assert "4 to 6 December" not in row
