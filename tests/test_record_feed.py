@@ -77,16 +77,21 @@ class Stream(httpx.AsyncByteStream):
 class Server:
     """A fake feed. Connection k answers by `plans[k]`: a status for the negotiate, a body and a flag that hangs.
 
-    `negotiate_answers[k]` replaces the JSON answer of the negotiate of connection k. `stream_ids` and `post_ids`
-    hold the `id` query value of each stream request and each post.
+    `negotiate_answers[k]` replaces the JSON answer of the negotiate of connection k. `stream_status` is the status
+    of each stream request. `stream_ids` and `post_ids` hold the `id` query value of each stream request and each post.
     """
 
     def __init__(
-        self, *plans: tuple[int, bytes, bool], negotiate_answers: tuple[object, ...] = (), connection_id: str = "tok"
+        self,
+        *plans: tuple[int, bytes, bool],
+        negotiate_answers: tuple[object, ...] = (),
+        connection_id: str = "tok",
+        stream_status: int = 200,
     ) -> None:
         self.plans = list(plans)
         self.negotiate_answers = negotiate_answers
         self.connection_id = connection_id
+        self.stream_status = stream_status
         self.negotiates = 0
         self.posts: list[bytes] = []
         self.stream_ids: list[str | None] = []
@@ -103,7 +108,7 @@ class Server:
         if request.method == "GET":
             _, body, hang = self._plan()
             self.stream_ids.append(request.url.params.get("id"))
-            return httpx.Response(200, stream=Stream(body, hang))
+            return httpx.Response(self.stream_status, stream=Stream(body, hang))
         self.posts.append(request.content)
         self.post_ids.append(request.url.params.get("id"))
         return httpx.Response(200)
@@ -515,3 +520,30 @@ async def test_the_recording_stops_at_the_byte_cap(tmp_path):
 def test_the_default_byte_cap_is_256_mib():
     assert record_feed.MAX_RAW_BYTES == 268_435_456
     assert record_feed.Env().max_raw_bytes == record_feed.MAX_RAW_BYTES
+
+
+async def test_the_log_holds_no_stream_address_or_token(tmp_path):
+    server = Server((200, b"", False), connection_id="TOKEN-123", stream_status=500)
+
+    await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
+
+    log = (tmp_path / "log.txt").read_text(encoding="utf-8")
+    assert "connect 1 failed: HTTPStatusError: 500" in log
+    assert "TOKEN-123" not in log
+    assert "https://" not in log
+
+
+async def test_a_failure_that_has_no_status_is_logged_by_its_type_only(tmp_path):
+    server = Server((200, b"", False), negotiate_answers=("TOKEN-123",))
+
+    await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
+
+    failed = [line for line in (tmp_path / "log.txt").read_text(encoding="utf-8").splitlines() if "failed" in line]
+    assert [line.split(" ", 1)[1] for line in failed] == ["connect 1 failed: FeedProtocolError"]
+
+
+def test_the_module_text_warns_that_a_raw_file_holds_the_records_as_sent():
+    text = " ".join((record_feed.__doc__ or "").split())
+
+    assert "raw-N.txt holds each record as the feed sent it, control characters included" in text
+    assert "must not print the file to a terminal as it is" in text

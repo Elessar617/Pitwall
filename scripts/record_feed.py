@@ -7,6 +7,9 @@ Usage: python -I record_feed.py OUT_DIR END_UTC [--remove-job LABEL]
 Writes OUT_DIR/raw-<n>.txt (one record of connection n on each line), OUT_DIR/log.txt (one event on each line)
 and OUT_DIR/summary.json.
 
+raw-N.txt holds each record as the feed sent it, control characters included. A reader must not print the file to a
+terminal as it is. log.txt holds no stream address and no connection token.
+
 Exit codes: 0 when the run wrote at least one record, 1 when it wrote none, 2 for a bad command line, and 3 when
 the run stopped on an error (stderr then holds the traceback, and OUT_DIR/summary.json still holds the counts).
 
@@ -210,6 +213,16 @@ async def one_connection(n: int, out_dir: Path, end: datetime, tally: Tally, env
                 pinger.cancel()
 
 
+def _failure_text(exc: Exception) -> str:
+    """The log text of a failure: the type name and, for a bad HTTP status, the code.
+
+    The text of an httpx error holds the stream address, and the address holds the connection token, so it stays out.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"{type(exc).__name__}: {exc.response.status_code}"
+    return type(exc).__name__
+
+
 async def _attempt(n: int, out_dir: Path, end: datetime, tally: Tally, env: Env) -> bool:
     """Run connection n. Return True when it gave a record. A failure goes to the log and gives False.
 
@@ -224,7 +237,7 @@ async def _attempt(n: int, out_dir: Path, end: datetime, tally: Tally, env: Env)
     except TimeoutError:
         pass
     except (httpx.HTTPError, FeedError, ValueError, KeyError) as exc:
-        log(out_dir, env, f"connect {n} failed: {type(exc).__name__}: {str(exc)[:200]}")
+        log(out_dir, env, f"connect {n} failed: {_failure_text(exc)}")
         return False
     got = tally.records - before
     log(out_dir, env, f"connect {n} ended, {got} records")
