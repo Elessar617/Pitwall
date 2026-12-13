@@ -419,3 +419,29 @@ def test_an_end_time_after_the_start_gives_no_end_time_message(tmp_path, capsys)
     assert code == 0
     assert "is not after the start" not in capsys.readouterr().err
     assert "is not after the start" not in (out_dir / "log.txt").read_text(encoding="utf-8")
+
+
+def break_the_delete_step(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> None:
+    def raise_error(label: str, home: Path | None = None) -> Path:
+        raise error
+
+    monkeypatch.setattr(record_feed, "_plist_path", raise_error)
+
+
+def break_the_log_step(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> None:
+    def raise_error(out_dir: Path, env: record_feed.Env, text: str) -> None:
+        raise error
+
+    monkeypatch.setattr(record_feed, "log", raise_error)
+
+
+@pytest.mark.parametrize("error_class", [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("breaker", [break_the_delete_step, break_the_log_step], ids=["delete", "log"])
+def test_the_bootout_runs_when_a_removal_step_raises_a_base_exception(tmp_path, monkeypatch, breaker, error_class):
+    ran: list[list[str]] = []
+    breaker(monkeypatch, error_class())
+
+    with pytest.raises(error_class):
+        record_feed.remove_job(tmp_path / "out", "dev.pitwall.test", home=tmp_path / "home", run=ran.append, uid=UID)
+
+    assert ran == BOOTOUT
