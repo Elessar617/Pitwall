@@ -55,6 +55,23 @@ class TrackModel:
     outline: tuple[tuple[float, float], ...]
     lines: tuple[TrackLine, ...]
 
+    def __post_init__(self) -> None:
+        """Refuse an outline that `draw_points` or `point_at` cannot draw, and a lap length that `point_at` cannot divide by.
+
+        Raise TrackDataError. This is the check that `parse_track` runs, so no TrackModel can exist that cannot be drawn.
+        """
+        field = "outline"
+        try:
+            _check_outline(self.outline)
+            field = "lap_length_m"
+            _lap_length(self.lap_length_m)
+        except ValueError:
+            failed = True
+        else:
+            failed = False
+        if failed:
+            raise _bad(field)
+
 
 def _bad(field: str) -> TrackDataError:
     return TrackDataError(_BAD_FIELD.format(field=field))
@@ -88,7 +105,7 @@ def _check_layout(raw: Any) -> tuple[int, ...]:
 
 
 def _check_point(raw: Any) -> tuple[float, float]:
-    if not isinstance(raw, list) or len(raw) != 2:
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
         raise ValueError
     x, y = _number(raw[0]), _number(raw[1])
     if x is None or y is None or abs(x) > MAX_COORDINATE or abs(y) > MAX_COORDINATE:
@@ -102,7 +119,8 @@ def _closed_length(points: tuple[tuple[float, float], ...]) -> float:
 
 
 def _check_outline(raw: Any) -> tuple[tuple[float, float], ...]:
-    if not isinstance(raw, list) or not MIN_OUTLINE_POINTS <= len(raw) <= MAX_OUTLINE_POINTS:
+    """Return the points of an outline (a list or a tuple of pairs), or raise ValueError when `draw_points` cannot draw it."""
+    if not isinstance(raw, (list, tuple)) or not MIN_OUTLINE_POINTS <= len(raw) <= MAX_OUTLINE_POINTS:
         raise ValueError
     points = tuple(_check_point(item) for item in raw)
     if not _closed_length(points) / DRAW_POINT_BUDGET > 0:

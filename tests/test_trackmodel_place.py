@@ -7,7 +7,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from trackmodel_fakes import golden_track, valid_track_dict
+from trackmodel_fakes import golden_track, synthetic_track, valid_track_dict
 
 from pitwall.screens.track_map import build_projection
 from pitwall.trackmodel import data, place
@@ -169,3 +169,24 @@ def test_trackmodel_imports_only_the_standard_library():
 
 def test_the_outline_check_and_the_draw_step_use_one_budget():
     assert place.DRAW_POINT_BUDGET is data.DRAW_POINT_BUDGET
+
+
+SMALLEST_OUTLINE = [[0, 0], [1e-321, 0], [0, 1e-321]]
+
+
+def _models_that_exist() -> list[TrackModel]:
+    shipped = load_shipped(70)
+    assert isinstance(shipped, TrackModel)
+    smallest = parse_track(valid_track_dict() | {"outline": SMALLEST_OUTLINE})
+    return [shipped, golden_track(), synthetic_track(), smallest]
+
+
+@pytest.mark.parametrize("index", range(4), ids=["shipped", "golden", "synthetic", "smallest-outline"])
+def test_each_model_that_can_exist_can_be_drawn(index):
+    track = _models_that_exist()[index]
+
+    points = draw_points(track)
+    placed = [point_at(track, distance) for distance in (0.0, 1.0, track.lap_length_m / 2, track.lap_length_m - 1e-9)]
+
+    assert len(points) >= len(track.outline)
+    assert len(placed) == 4

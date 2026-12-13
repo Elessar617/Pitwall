@@ -11,6 +11,7 @@ import pytest
 from trackmodel_fakes import valid_track_dict
 
 from pitwall.trackmodel.data import (
+    MAX_COORDINATE,
     MAX_FILE_BYTES,
     TrackDataError,
     TrackLine,
@@ -286,3 +287,66 @@ def test_track_data_errors_hold_no_file_content(tmp_path):
     with pytest.raises(TrackDataError) as missing:
         load_track_file(tmp_path / f"{MARKER}.json", 70)
     assert MARKER not in str(missing.value)
+
+
+OUTLINE_ERROR = "track data: outline is not valid"
+LAP_ERROR = "track data: lap_length_m is not valid"
+BAD_OUTLINES = [
+    pytest.param([[0, 0], [0, 0], [0, 0]], id="zero-closed-length"),
+    pytest.param([], id="empty"),
+    pytest.param([[0, 0], [1, 1]], id="two-points"),
+    pytest.param([[0, 0], [math.nan, 0], [0, 100]], id="nan"),
+    pytest.param([[0, 0], [math.inf, 0], [0, 100]], id="inf"),
+    pytest.param([[0, 0], [MAX_COORDINATE * 2, 0], [0, 100]], id="over-the-coordinate-cap"),
+]
+
+
+def _model(outline: Any = None, lap: Any = 800.0) -> TrackModel:
+    """Build a model by hand, as code outside parse_track does."""
+    base = parse_track(valid_track_dict())
+    shape = base.outline if outline is None else tuple(tuple(point) for point in outline)
+    return TrackModel(base.key, lap, base.layout, shape, base.lines)
+
+
+def test_a_track_model_with_a_zero_closed_length_is_refused():
+    with pytest.raises(TrackDataError) as caught:
+        _model([[0, 0], [0, 0], [0, 0]])
+
+    assert str(caught.value) == OUTLINE_ERROR
+
+
+@pytest.mark.parametrize("outline", [[], [[0, 0], [1, 1]]], ids=["empty", "two-points"])
+def test_a_track_model_with_a_short_or_empty_outline_is_refused(outline):
+    with pytest.raises(TrackDataError) as caught:
+        _model(outline)
+
+    assert str(caught.value) == OUTLINE_ERROR
+
+
+@pytest.mark.parametrize("lap", [0, -1.0, math.nan, math.inf, True])
+def test_a_track_model_with_a_bad_lap_length_is_refused(lap):
+    with pytest.raises(TrackDataError) as caught:
+        _model(lap=lap)
+
+    assert str(caught.value) == LAP_ERROR
+
+
+@pytest.mark.parametrize("coordinate", [math.nan, math.inf, MAX_COORDINATE * 2])
+def test_a_track_model_with_a_non_finite_coordinate_is_refused(coordinate):
+    with pytest.raises(TrackDataError) as caught:
+        _model([[0, 0], [coordinate, 0], [0, 100]])
+
+    assert str(caught.value) == OUTLINE_ERROR
+
+
+@pytest.mark.parametrize("outline", BAD_OUTLINES)
+def test_parse_track_and_the_model_give_the_same_error(outline):
+    obj = valid_track_dict()
+    obj["outline"] = outline
+
+    with pytest.raises(TrackDataError) as from_parse:
+        parse_track(obj)
+    with pytest.raises(TrackDataError) as from_model:
+        _model(outline)
+
+    assert str(from_parse.value) == str(from_model.value) == OUTLINE_ERROR
