@@ -163,7 +163,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = parser.parse_args(argv)
     try:
-        trimmed = trim(args.raw.read_text(encoding="utf-8").splitlines())
+        # Split at line feeds only, as the recorder writes the file: splitlines would also cut at U+0085, U+2028 and U+2029.
+        trimmed = trim(args.raw.read_text(encoding="utf-8").removesuffix("\n").split("\n"))
     except (OSError, UnicodeDecodeError):
         print(f"{PREFIX}{BAD_INPUT}", file=sys.stderr)
         return EXIT_SOURCE

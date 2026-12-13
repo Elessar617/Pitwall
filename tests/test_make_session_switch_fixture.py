@@ -203,3 +203,18 @@ def test_main_runs_as_a_script(tmp_path):
 
     assert caught.value.code == 0
     assert out.exists()
+
+
+def test_a_record_with_unicode_line_breaks_stays_one_record(tmp_path):
+    breaks = chr(0x85) + chr(0x2028) + chr(0x2029)
+    odd = json.dumps(
+        {"type": 1, "target": "feed", "arguments": ["TeamRadio", {"n": f"a{breaks}b"}, DAY + "13:50:00Z"]},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    raw, out = tmp_path / "raw.txt", tmp_path / "o.txt"
+    raw.write_bytes(("\n".join([*HEADER, odd]) + "\n").encode("utf-8"))
+
+    assert mod.main([str(raw), "--out", str(out)]) == 0
+
+    assert out.read_bytes().decode("utf-8").split("\n") == [*HEADER, odd, ""]

@@ -186,7 +186,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--verdict", action="store_true")
     args = parser.parse_args(argv)
     try:
-        lines = args.raw.read_text(encoding="utf-8").splitlines()
+        # Split at line feeds only, as the recorder writes the file: splitlines would also cut at U+0085, U+2028 and U+2029.
+        lines = args.raw.read_text(encoding="utf-8").removesuffix("\n").split("\n")
         trimmed = trim(lines)
     except (OSError, UnicodeDecodeError):
         print(f"{PREFIX}cannot read the input file", file=sys.stderr)
