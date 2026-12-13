@@ -241,7 +241,7 @@ BAD_ARGUMENTS = {
     "label-upper-case": (["uninstall", f"{PREFIX}2026-23-Race"], LABEL_TEXT),
     "label-dot-dot-slash": (["uninstall", "../x"], LABEL_TEXT),
     "label-trailing-line-feed": (["uninstall", f"{PREFIX}2026-23-race\n"], LABEL_TEXT),
-    "label-129-characters": (["uninstall", "a" * 129], LABEL_TEXT),
+    "label-129-characters": (["uninstall", f"{PREFIX}2026-1-{'a' * 96}"], LABEL_TEXT),
     "label-arabic-indic-digits": (["uninstall", f"{PREFIX}{ARABIC_INDIC_2026}-1-race"], LABEL_TEXT),
     "unknown-command": (["frobnicate"], None),
     "no-command": ([], None),

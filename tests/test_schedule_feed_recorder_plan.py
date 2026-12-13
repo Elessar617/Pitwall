@@ -84,6 +84,10 @@ def test_a_job_label_has_the_season_the_round_and_the_slug():
 ARABIC_INDIC_2026 = "".join(chr(0x0660 + int(digit)) for digit in "2026")
 FULLWIDTH_2026 = "".join(chr(0xFF10 + int(digit)) for digit in "2026")
 
+# A label of the right shape and 129 characters, one more than the recorder takes. The shortest accepted label is 128.
+TOO_LONG_LABEL = f"{PREFIX}2026-1-{'a' * 96}"
+LONGEST_LABEL = f"{PREFIX}2026-1-{'a' * 95}"
+
 BAD_LABELS = {
     "other-prefix": "dev.pitwall.live-probe.2026-23-race",
     "upper-case": f"{PREFIX}2026-23-Race",
@@ -94,7 +98,7 @@ BAD_LABELS = {
     "selftest-2": f"{PREFIX}selftest-2",
     "round-of-3-digits": f"{PREFIX}2026-123-race",
     "season-of-5-digits": f"{PREFIX}20267-23-race",
-    "129-characters": "a" * 129,
+    "129-characters": TOO_LONG_LABEL,
     "arabic-indic-digits": f"{PREFIX}{ARABIC_INDIC_2026}-1-race",
     "fullwidth-digits": f"{PREFIX}{FULLWIDTH_2026}-1-race",
 }
@@ -102,9 +106,21 @@ BAD_LABELS = {
 
 @pytest.mark.parametrize("label", BAD_LABELS.values(), ids=BAD_LABELS.keys())
 def test_the_label_pattern_refuses_each_bad_label(label):
-    assert sched.LABEL_PATTERN.fullmatch(label) is None
+    # The long label has the right shape, so only the length bound refuses it.
+    assert (sched.LABEL_PATTERN.fullmatch(label) is not None) is (label == TOO_LONG_LABEL)
+    assert sched.is_job_label(label) is False
     assert sched.LABEL_PATTERN.fullmatch(f"{PREFIX}selftest")
     assert sched.LABEL_PATTERN.fullmatch(f"{PREFIX}2026-1-race")
+    assert sched.is_job_label(f"{PREFIX}selftest")
+    assert sched.is_job_label(f"{PREFIX}2026-1-race")
+
+
+def test_a_label_of_128_characters_is_a_job_label_and_the_recorder_agrees():
+    assert (len(LONGEST_LABEL), len(TOO_LONG_LABEL), sched.MAX_LABEL_CHARS) == (128, 129, 128)
+    assert sched.is_job_label(LONGEST_LABEL) is True
+    assert record_feed.check_label(LONGEST_LABEL) == LONGEST_LABEL
+    with pytest.raises(ValueError, match="label"):
+        record_feed.check_label(TOO_LONG_LABEL)
 
 
 def test_a_job_fires_twenty_minutes_before_the_start_and_ends_at_the_window_end():

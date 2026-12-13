@@ -334,3 +334,18 @@ def test_status_and_uninstall_go_on_when_the_output_closes(tmp_path, capsys, mon
     reads = 2 if case == "status-with-a-bad-job" else 3
     assert world.launchctl.verbs() == ["print"] * reads
     assert code == (1 if case == "status-with-a-bad-job" else 74)
+
+
+def test_a_job_file_with_a_label_of_129_characters_is_not_a_job(tmp_path, capsys):
+    world = weekend_world(tmp_path)
+    capsys.readouterr()
+    too_long = world.agents / f"{PREFIX}2026-1-{'a' * 96}.plist"
+    too_long.write_bytes((world.agents / f"{RACE}.plist").read_bytes())
+
+    status = world.main("status")
+    listed = [row["label"] for row in rows(capsys)]
+    uninstall = world.main("uninstall")
+
+    assert (status, uninstall) == (0, 0)
+    assert listed == [QUALIFYING, RACE]
+    assert world.plist_files() == [too_long]

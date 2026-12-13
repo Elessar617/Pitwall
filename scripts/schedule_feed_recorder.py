@@ -84,6 +84,8 @@ UNLOAD_PAUSE_S = 0.25
 # launchd loaded the job files of the lab installer with this mode (the recordings of 2026-12-05 and 2026-12-06).
 PLIST_MODE = 0o644
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# The longest label that record_feed.check_label takes, so a job that this script names can remove itself.
+MAX_LABEL_CHARS = 128
 # A label becomes a file name and a launchctl target, so nothing outside this shape is accepted. The digits are ASCII only.
 LABEL_PATTERN = re.compile(r"dev\.pitwall\.feed-recorder\.(?:[0-9]{4}-[0-9]{1,2}-[a-z0-9]+(?:-[a-z0-9]+)*|selftest)")
 EARLIEST_SEASON = 1950
@@ -190,6 +192,11 @@ class Output:
             sys.stdout.flush()
         except (OSError, ValueError):  # BrokenPipeError is an OSError, and a closed stream raises ValueError.
             self.failed = True
+
+
+def is_job_label(text: str) -> bool:
+    """True for a feed recorder job label: the shape of LABEL_PATTERN and at most MAX_LABEL_CHARS characters."""
+    return len(text) <= MAX_LABEL_CHARS and LABEL_PATTERN.fullmatch(text) is not None
 
 
 def floor_minute(moment: datetime) -> datetime:
@@ -487,7 +494,7 @@ def installed_labels(host: Host) -> tuple[list[str], bool]:
     Bound: at most MAX_LISTED_JOBS labels, in order. The flag says that the folder holds more.
     """
     names = sorted(path.stem for path in host.agents_dir.glob(f"{LABEL_PREFIX}.*.plist"))
-    labels = [name for name in names if LABEL_PATTERN.fullmatch(name)]
+    labels = [name for name in names if is_job_label(name)]
     return labels[:MAX_LISTED_JOBS], len(labels) > MAX_LISTED_JOBS
 
 
@@ -620,7 +627,7 @@ def _whole_number(low: int, high: int) -> Callable[[str], int]:
 
 def _label_argument(text: str) -> str:
     """The argparse check of a job label: a bad label ends the command line with exit 2."""
-    if LABEL_PATTERN.fullmatch(text) is None:
+    if not is_job_label(text):
         raise argparse.ArgumentTypeError("not a feed recorder job label")  # noqa: TRY003 - argparse prints it
     return text
 
