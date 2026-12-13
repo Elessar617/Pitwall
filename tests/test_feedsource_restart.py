@@ -13,7 +13,7 @@ from pitwall.f1feed import FeedDroppedError, FeedPolicy, FeedProtocolError, Feed
 from pitwall.f1feed.errors import BAD_TIMESTAMP
 from pitwall.feedsource import notices
 from pitwall.feedsource.mapping import snapshot_events
-from pitwall.feedsource.source import FeedOptions, RestartPolicy
+from pitwall.feedsource.source import FeedOptions, FeedSource, RestartPolicy
 
 HEALTHY_S = 300.0
 PING_S = 10.0
@@ -51,7 +51,7 @@ async def test_protocol_error_restarts_with_a_new_snapshot_and_a_notice():
     assert tick.events == expected
     assert tick.index == 1
     assert (rig.source.generation, rig.source.restarts) == (1, 1)
-    assert rig.source.notice == notices.RESTARTING.format(n=1, m=3)
+    assert rig.source.restart_notices == [notices.RESTARTING.format(n=1, m=3)]
     assert rig.source.stop is None
     assert rig.fake.negotiates == 2
     await pump.stop()
@@ -82,7 +82,7 @@ async def test_a_change_stamp_out_of_range_restarts_with_a_new_snapshot(stamp):
 
     assert tick.events == tuple(snapshot_events(fixture_snapshot_state(), rig.now()))
     assert (rig.source.generation, rig.source.restarts) == (1, 1)
-    assert rig.source.notice == notices.RESTARTING.format(n=1, m=3)
+    assert rig.source.restart_notices == [notices.RESTARTING.format(n=1, m=3)]
     assert rig.source.stop is None
     assert rig.fake.negotiates == 2
     await pump.stop()
@@ -119,13 +119,14 @@ async def test_a_client_reconnect_clears_the_restart_notice():
     await pump.next()
     (await rig.sleep.arrived(2.0)).release()
     await pump.next()
-    assert rig.source.notice == notices.RESTARTING.format(n=1, m=3)
+    assert rig.source.restart_notices == [notices.RESTARTING.format(n=1, m=3)]
     (await rig.sleep.arrived(2.0)).release()
     await pump.next()
 
     assert rig.fake.negotiates == 3
     assert (rig.source.generation, rig.source.restarts) == (2, 1)
-    assert rig.source.notice is None
+    # A reconnect of the client is no restart of the source, so it adds no restart text.
+    assert len(rig.source.restart_notices) == 1
     await pump.stop()
 
 
@@ -313,3 +314,7 @@ async def test_a_snapshot_of_a_new_or_unknown_session_starts_a_new_book(key):
 
     assert first == [0, 2, 0]
     assert later == 1
+
+
+def test_the_source_has_no_notice_field():
+    assert not hasattr(FeedSource(), "notice")

@@ -32,8 +32,8 @@ SWITCH_TICK = EXPECTED["switch SessionInfo record"] - 2
 STAMP = "2026-12-05T13:47:47.61Z"
 
 
-def _probe(source: FeedSource) -> tuple[int, int, str | None]:
-    return source.generation, source.restarts, source.notice
+def _probe(source: FeedSource) -> tuple[int, int, tuple[str, ...]]:
+    return source.generation, source.restarts, tuple(source.restart_notices)
 
 
 async def _observe(
@@ -63,8 +63,8 @@ async def test_a_session_info_key_change_raises_the_generation():
 
     seen = await _observe(rig.source, TICKS)
 
-    assert [probe for _, probe in seen[:SWITCH_TICK]] == [(0, 0, None)] * SWITCH_TICK
-    assert [probe for _, probe in seen[SWITCH_TICK:]] == [(1, 0, None)] * (TICKS - SWITCH_TICK)
+    assert [probe for _, probe in seen[:SWITCH_TICK]] == [(0, 0, ())] * SWITCH_TICK
+    assert [probe for _, probe in seen[SWITCH_TICK:]] == [(1, 0, ())] * (TICKS - SWITCH_TICK)
     assert rig.source.session_name == "Qualifying"
 
 
@@ -103,7 +103,7 @@ async def test_no_switch_for_the_same_key_or_a_bad_key(name):
     seen = await _observe(rig.source, 2)
 
     assert len(seen) == 2
-    assert [probe for _, probe in seen] == [(0, 0, None)] * 2
+    assert [probe for _, probe in seen] == [(0, 0, ())] * 2
 
 
 def _practice_key_change(*changes: dict[str, Any]) -> list[Any]:
@@ -164,7 +164,7 @@ async def test_a_session_switch_resets_the_pit_book_only():
     assert seen[1][1] == (0, seen[0][1][1])
 
 
-async def test_a_switch_clears_the_restart_notice():
+async def test_a_switch_adds_no_restart_text():
     bad = sse(change_record("WeatherData", {"AirTemp": "20"}, "not a time"))
     records = switch_records()
     gate = asyncio.Event()
@@ -184,8 +184,9 @@ async def test_a_switch_clears_the_restart_notice():
     await pump.next()
     after_switch = _probe(rig.source)
 
-    assert after_restart == (1, 1, notices.RESTARTING.format(n=1, m=3))
-    assert after_switch == (2, 1, None)
+    restart_text = (notices.RESTARTING.format(n=1, m=3),)
+    assert after_restart == (1, 1, restart_text)
+    assert after_switch == (2, 1, restart_text)
     await pump.stop()
 
 
@@ -231,7 +232,7 @@ async def test_a_snapshot_of_the_new_session_gives_one_event_for_each_stop():
     ticks = [tick for tick, _ in seen]
     assert snapshot["result"]["SessionInfo"]["Key"] == EXPECTED["switch SessionInfo key"]
     assert [e for e in ticks[0].events if e.kind == "pit"] == []
-    assert {probe for _, probe in seen} == {(0, 0, None)}
+    assert {probe for _, probe in seen} == {(0, 0, ())}
     assert _pits(ticks[1:]) == EXPECTED["last pit count of each car"]
 
 

@@ -14,6 +14,7 @@ from feed_live_fakes import (
     show_tower,
 )
 from live_screen_fakes import SleepGate, wait_until
+from textual.screen import Screen
 from textual.widgets import DataTable, Static
 from textual.worker import Worker, WorkerState
 
@@ -41,9 +42,15 @@ def live_worker(app) -> Worker:
     return worker
 
 
-async def test_the_replay_worker_ends_when_the_table_leaves_the_dom(excerpt_dir, tmp_path):
+# The panes of the live screens. A test removes one of them while a worker waits.
+PANES = {"table": "#live-table", "status": "#live-status", "map": "#live-map"}
+
+
+@pytest.mark.parametrize("pane", PANES)
+async def test_a_removed_pane_does_not_stop_the_replay_worker(excerpt_dir, tmp_path, pane):
     gate = SleepGate()
     app = replay_app(excerpt_dir, tmp_path, gate.sleep)
+    worker = None
     try:
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
@@ -51,30 +58,66 @@ async def test_the_replay_worker_ends_when_the_table_leaves_the_dom(excerpt_dir,
             await pilot.press("l")
             await wait_until(pilot, lambda: len(gate.history) >= 1, "first replay wait")
             worker = live_worker(app)
-            await app.screen.query_one("#live-table", DataTable).remove()
+            await app.screen.query_one(PANES[pane]).remove()
 
             gate.release()
-            await wait_until(pilot, lambda: worker.is_finished, "the replay worker ends")
+            await wait_until(pilot, lambda: len(gate.history) >= 2, "a replay wait after the removal")
 
-            assert worker.state == WorkerState.SUCCESS
+            assert worker.state == WorkerState.RUNNING
             assert worker.error is None
     finally:
         gate.release(10)
 
+    assert worker is not None
+    assert worker.is_finished
+    # Quiet end: Textual cancels the worker at the exit, and a cancel is no error.
+    assert worker.state in (WorkerState.SUCCESS, WorkerState.CANCELLED)
 
-async def test_the_feed_worker_ends_when_the_table_leaves_the_dom():
-    gate = asyncio.Event()
-    rig = make_screen_rig(Conn(script=head_script(WaitFor(gate), heartbeat_after(1), WaitFor(asyncio.Event()))))
+
+@pytest.mark.parametrize("pane", PANES)
+async def test_a_removed_pane_does_not_stop_the_feed_worker(pane):
+    first, second = asyncio.Event(), asyncio.Event()
+    script = head_script(
+        WaitFor(first), heartbeat_after(1), WaitFor(second), heartbeat_after(2), WaitFor(asyncio.Event())
+    )
+    rig = make_screen_rig(Conn(script=script))
+    worker = None
     async with rig.app.run_test(size=(120, 40)) as pilot:
-        table = await show_tower(rig, pilot, 22)
+        await show_tower(rig, pilot, 22)
+        screen = feed_screen(rig)
         worker = live_worker(rig.app)
-        await table.remove()
+        await screen.query_one(PANES[pane]).remove()
+        before = screen._status_base
 
-        gate.set()
-        await wait_until(pilot, lambda: worker.is_finished, "the feed worker ends")
+        first.set()
+        await wait_until(pilot, lambda: screen._status_base != before, "the tick after the removal")
+        after_first = screen._status_base
+        second.set()
+        await wait_until(pilot, lambda: screen._status_base != after_first, "a further tick")
 
-        assert worker.state == WorkerState.SUCCESS
+        assert worker.state == WorkerState.RUNNING
         assert worker.error is None
+
+    assert worker.is_finished
+    assert worker.state in (WorkerState.SUCCESS, WorkerState.CANCELLED)
+
+
+async def test_a_screen_is_closing_only_when_textual_prunes_it():
+    rig = make_screen_rig(Conn(script=head_script(WaitFor(asyncio.Event()))))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        screen = feed_screen(rig)
+        running = screen._is_closing()
+        await rig.app.push_screen(Screen())
+        await pilot.pause()
+        covered = screen._is_closing()
+        await rig.app.pop_screen()
+        await pilot.pause()
+        await screen.query_one("#live-map").remove()
+        removed = screen._is_closing()
+
+    assert (running, covered, removed) == (False, False, False)
+    assert screen._is_closing()
 
 
 async def test_refresh_age_returns_when_the_status_has_left_the_dom():

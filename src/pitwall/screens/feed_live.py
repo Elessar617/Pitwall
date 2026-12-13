@@ -7,6 +7,7 @@ from typing import Any
 
 from rich.text import Text
 from textual import work
+from textual.css.query import NoMatches
 from textual.widgets import DataTable, Static
 
 from pitwall.errors import JolpicaError
@@ -185,9 +186,10 @@ class FeedLiveScreen(LiveTimingScreen):
     def _refresh_display(self) -> None:
         """Draw the base view, then keep the estimated title. The base method sets the plain title on each call."""
         super()._refresh_display()
-        if self._is_closing():
+        try:
+            map_widget = self.query_one("#live-map", Static)
+        except NoMatches:
             return
-        map_widget = self.query_one("#live-map", Static)
         if self._has_map and map_widget.display:
             map_widget.border_title = notices.MAP_TITLE_ESTIMATED
 
@@ -203,7 +205,9 @@ class FeedLiveScreen(LiveTimingScreen):
         text = None if source is None else self._data_status(source)
         if text is None:
             return
-        if self._is_closing():
+        try:
+            status = self.query_one("#live-status", Static)
+        except NoMatches:
             return
         self._status_base = text
-        self.query_one("#live-status", Static).update(self._get_status_text(text))
+        status.update(self._get_status_text(text))

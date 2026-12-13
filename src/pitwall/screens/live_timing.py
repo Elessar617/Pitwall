@@ -57,8 +57,6 @@ from pitwall.screens.track_map import (
 MAP_MIN_SPLIT_WIDTH = 100
 # The recorded replay carries no circuit field, so its caption uses this one name.
 REPLAY_CIRCUIT_LABEL = "Montreal"
-# The screen composes the table, the status line and the map pane. A query that finds fewer means a closing screen.
-_SCREEN_WIDGETS = 3
 
 
 def format_speed(speed: float) -> str:
@@ -272,12 +270,13 @@ class LiveTimingScreen(PitwallScreen):
         return plain_text(f"{base_status} · view: {view.label}")
 
     def _is_closing(self) -> bool:
-        """Return True when a widget of the screen has left the DOM.
+        """Return True when Textual closes the screen, so a worker that reads this stops without a query.
 
-        Textual removes the widgets of a closing screen and awaits their tasks before it cancels the workers. A worker
-        tick in that gap finds no widget, so a worker that reads this stops without a query.
+        Textual 8.2.7 sets its pruning flag on the screen and on all its children before it removes any child (`App._prune`).
+        Both the exit of the app and the removal of the screen call it. `display` is False from then on, and it stays
+        True while another screen covers this one or while code removes a single pane on purpose.
         """
-        return len(self.query("#live-table, #live-status, #live-map")) < _SCREEN_WIDGETS
+        return not self.display
 
     def _refresh_display(self) -> None:
         """Draw the screen. Draw nothing when a widget has left the DOM, because the screen is closing."""

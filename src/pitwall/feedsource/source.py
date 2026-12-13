@@ -189,7 +189,6 @@ class FeedSource:
         self.generation = 0
         self.restarts = 0
         self.stop: str | None = None
-        self.notice: str | None = None
         # The text of each restart, in order. Bound: one text for each counted restart, so at most RestartPolicy.max_total.
         self.restart_notices: list[str] = []
         self.skipped = 0
@@ -256,21 +255,18 @@ class FeedSource:
     def _note_connection(self, event: FeedEvent) -> None:
         """Count a new generation when the client reconnects. The first snapshot is generation 0.
 
-        `notice` holds the text of the last restart. A reconnect is no restart of the source, so it clears that text.
-        The screen shows each restart toast from `restart_notices`, once for each restart and never for a reconnect.
+        A reconnect is no restart of the source, so it adds no text to `restart_notices`.
         """
         if event.connection > self._connection:
             if self._connection:
                 self.generation += 1
-                self.notice = None
             self._connection = event.connection
 
     def _note_session_key(self, event: FeedEvent, now: datetime, stamp: datetime) -> bool:
         """Follow SessionInfo.Key. A key that differs from the known key is a session switch.
 
         A snapshot sets the known key. A change with no valid key, or the first valid key, is no switch. A switch starts a
-        new generation (the screen then drops its folded state), clears `notice` (the text of the last restart; the
-        screen shows its toasts from `restart_notices`), resets the pit rows of the book (the only reset of a pit count), holds the TimingData changes until the key
+        new generation (the screen then drops its folded state), resets the pit rows of the book (the only reset of a pit count), holds the TimingData changes until the key
         frame of the new session, and opens the map again from the merged state, which clears the crossings of the old session.
         The loader runs at most once for one change, because `observe` finds the map already at the new circuit key.
         Return True for a switch.
@@ -284,7 +280,6 @@ class FeedSource:
         known, self._session_key = self._session_key, key
         if known is not None and known != key:
             self.generation += 1
-            self.notice = None
             self._book = MapBook({}, self._book.messages)
             self._timing_hold = stamp
             self._map = LiveMap.open(event.state, self._options.tracks, self._map_seed(event, now))
@@ -371,8 +366,7 @@ class FeedSource:
         # A new updates() call numbers its connections from 1 again, and the snapshot of it starts no new generation.
         self._connection = 0
         self._snapshot_at = None
-        self.notice = RESTARTING.format(n=self._in_a_row, m=policy.max_in_a_row)
-        self.restart_notices.append(self.notice)
+        self.restart_notices.append(RESTARTING.format(n=self._in_a_row, m=policy.max_in_a_row))
         await self._options.sleep(policy.wait_s(self._in_a_row))
         return True
 
