@@ -23,7 +23,7 @@
 - The feed switches to the next session on the open connection. The Live screen then clears the tower and the map and shows only the rows of the new session.
 - The status line ends with the session name that the feed reports. A stale status adds `stale` after the name.
 - After a switch, the first pit stop of each car gives a pit event.
-- After a switch, the tower waits for the first full update of the new session before it shows rows, for 60 seconds of feed time at most.
+- After a switch, the tower waits for the first full update of the new session before it shows rows. If no full update comes, the wait ends at the first timing update after 60 seconds of feed time.
 
 ### Steadier live screen
 

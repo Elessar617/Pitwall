@@ -39,6 +39,7 @@ CHANGES = [
     "the map clock stays wrong",
     "far in the future",
     "first full update of the new session",
+    "the wait ends at the first timing update after 60 seconds of feed time",
     "zero-width joiner",
     "first 1,024 characters",
     "folds tabs and line breaks to one space",
