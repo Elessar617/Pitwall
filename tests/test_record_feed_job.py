@@ -5,6 +5,7 @@ import io
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
@@ -444,4 +445,85 @@ def test_the_bootout_runs_when_a_removal_step_raises_a_base_exception(tmp_path, 
     with pytest.raises(error_class):
         record_feed.remove_job(tmp_path / "out", "dev.pitwall.test", home=tmp_path / "home", run=ran.append, uid=UID)
 
+    assert ran == BOOTOUT
+
+
+BOOTOUT_FAILED = "record_feed.py: job removal step 'boot the job out' failed: "
+
+
+def failing_runner(error: Exception, ran: list[list[str]]) -> Callable[[list[str]], None]:
+    def run_command(argv: list[str]) -> None:
+        ran.append(argv)
+        raise error
+
+    return run_command
+
+
+def error_name(error: BaseException) -> str:
+    return type(error).__name__
+
+
+BOOTOUT_ERRORS = {
+    "OSError": OSError("launchctl is gone"),
+    "TimeoutExpired": subprocess.TimeoutExpired("launchctl", 30.0),
+    "ValueError": ValueError("bad argument"),
+}
+
+
+@pytest.mark.parametrize("second", [BOOTOUT_ERRORS["OSError"], BOOTOUT_ERRORS["TimeoutExpired"]], ids=error_name)
+@pytest.mark.parametrize("first", [KeyboardInterrupt(), SystemExit(), ValueError("in flight")], ids=error_name)
+def test_a_failed_bootout_never_replaces_an_exception_in_flight(tmp_path, monkeypatch, capsys, first, second):
+    ran: list[list[str]] = []
+    break_the_delete_step(monkeypatch, first)
+
+    with pytest.raises(type(first)) as reached:
+        record_feed.remove_job(
+            tmp_path / "out", "dev.pitwall.test", home=tmp_path / "home", run=failing_runner(second, ran), uid=UID
+        )
+
+    assert reached.value is first
+    assert ran == BOOTOUT
+    assert capsys.readouterr().err.splitlines() == [BOOTOUT_FAILED + type(second).__name__]
+
+
+@pytest.mark.parametrize("error", BOOTOUT_ERRORS.values(), ids=BOOTOUT_ERRORS.keys())
+def test_a_failed_bootout_with_no_exception_in_flight_gives_false_and_one_stderr_line(tmp_path, capsys, error):
+    ran: list[list[str]] = []
+    (tmp_path / "out").mkdir()
+
+    done = record_feed.remove_job(
+        tmp_path / "out", "dev.pitwall.test", home=tmp_path / "home", run=failing_runner(error, ran), uid=UID
+    )
+
+    assert done is False
+    assert ran == BOOTOUT
+    assert capsys.readouterr().err.splitlines() == [BOOTOUT_FAILED + type(error).__name__]
+
+
+def test_a_closed_stderr_does_not_hide_a_failed_bootout(tmp_path):
+    ran: list[list[str]] = []
+    (tmp_path / "out").mkdir()
+    runner = failing_runner(OSError("launchctl is gone"), ran)
+
+    with contextlib.redirect_stderr(ClosedStderr()):
+        done = record_feed.remove_job(tmp_path / "out", "dev.pitwall.test", home=tmp_path / "home", run=runner, uid=UID)
+
+    assert done is False
+    assert ran == BOOTOUT
+
+
+def test_cli_exits_3_with_one_stderr_line_when_only_the_bootout_fails(tmp_path, capsys):
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+    ran: list[list[str]] = []
+    runner = failing_runner(OSError("launchctl is gone"), ran)
+
+    def remove(path: Path, label: str) -> bool:
+        return record_feed.remove_job(path, label, home=tmp_path / "home", run=runner, uid=UID)
+
+    code = record_feed.cli([str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test"], env, remove=remove)
+
+    shown = capsys.readouterr().err
+    assert code == 3
+    assert shown.splitlines() == [BOOTOUT_FAILED + "OSError"]
+    assert "Traceback" not in shown
     assert ran == BOOTOUT

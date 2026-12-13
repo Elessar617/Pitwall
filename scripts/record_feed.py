@@ -343,6 +343,21 @@ def _step_failed(step: str, exc: Exception) -> bool:
     return False
 
 
+def _bootout(run: Callable[[list[str]], object], label: str, uid: int | None) -> bool:
+    """Take the job out of launchd. Return False after a failure, and never raise an Exception.
+
+    The call runs in a `finally` block, so an exception in flight must stay the one that reaches the caller. A failure
+    gives one stderr line. A stderr that is closed cannot take that line, so the OSError of the write is dropped.
+    """
+    try:
+        run(_bootout_argv(label, uid))
+    except Exception as exc:
+        with contextlib.suppress(OSError):
+            _step_failed("boot the job out", exc)
+        return False
+    return True
+
+
 def remove_job(
     out_dir: Path,
     label: str,
@@ -356,6 +371,8 @@ def remove_job(
 
     The bootout stops this process, so it is the last act in each case: a failed delete or a failed log line goes to
     stderr (the step and the exception type), and the bootout still runs. Return False after such a failure, else True.
+    A failed bootout (an Exception from the runner) gives one stderr line and the result False. It never replaces an
+    exception in flight.
     The bootout runs in a `finally` block, so it also runs when a step raises an exception that is not an OSError
     (for example Path.home() on a host with no home folder) or when the stderr line of a failed step raises. That
     exception then goes on to the caller.
@@ -374,8 +391,8 @@ def remove_job(
         except OSError as exc:
             done = _step_failed("write the log line", exc)
     finally:
-        run(_bootout_argv(label, uid))
-    return done
+        booted = _bootout(run, label, uid)
+    return done and booted
 
 
 def _parse(argv: list[str]) -> argparse.Namespace:
