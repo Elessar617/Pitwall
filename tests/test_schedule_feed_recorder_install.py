@@ -428,15 +428,50 @@ class NoFilenoStdout:
         return None
 
 
-# One more way to close stdout for each id. `None` is what Python gives when descriptor 1 is closed at the start.
-OTHER_STDOUTS: dict[str, Callable[[], object]] = {"stdout-is-None": lambda: None, "no-fileno": NoFilenoStdout}
-ALL_STDOUTS = {**CLOSED_STDOUTS, **OTHER_STDOUTS}
+class FailsOnceStdout:
+    """A stdout whose first write raises BrokenPipeError and that records each later write."""
+
+    def __init__(self) -> None:
+        self.failed = False
+        self.later: list[str] = []
+
+    def write(self, text: str) -> int:
+        if not self.failed:
+            self.failed = True
+            raise BrokenPipeError
+        self.later.append(text)
+        return len(text)
+
+    def flush(self) -> None:
+        return None
+
+
+def closed_file(tmp_path: Path) -> object:
+    """A text file that the test opened and closed: its `write` and its `fileno()` raise ValueError."""
+    handle = (tmp_path / "stdout.txt").open("w", encoding="utf-8")
+    handle.close()
+    return handle
+
+
+def _ignoring_the_folder(make: Callable[[], object]) -> Callable[[Path], object]:
+    return lambda tmp_path: make()
+
+
+# One way to close stdout for each id. `None` is what Python gives when descriptor 1 is closed at the start.
+ALL_STDOUTS: dict[str, Callable[[Path], object]] = {
+    **{name: _ignoring_the_folder(make) for name, make in CLOSED_STDOUTS.items()},
+    "stdout-is-None": lambda tmp_path: None,
+    "no-fileno": lambda tmp_path: NoFilenoStdout(),
+    "fails-once": lambda tmp_path: FailsOnceStdout(),
+    "closed-file": closed_file,
+}
 
 
 @pytest.mark.parametrize("make_stdout", ALL_STDOUTS.values(), ids=ALL_STDOUTS.keys())
 def test_install_goes_on_when_the_output_closes(tmp_path, capsys, monkeypatch, make_stdout):
     world = World(tmp_path, [abu_dhabi_weekend()])
-    monkeypatch.setattr(sys, "stdout", make_stdout())
+    stdout = make_stdout(tmp_path)
+    monkeypatch.setattr(sys, "stdout", stdout)
 
     code = world.main("install")
 
@@ -446,6 +481,7 @@ def test_install_goes_on_when_the_output_closes(tmp_path, capsys, monkeypatch, m
     assert shown == error_line("the output closed before all rows printed")
     assert "Traceback" not in shown
     assert code == 74
+    assert getattr(stdout, "later", []) == []
 
 
 def test_a_missing_stderr_keeps_stdout_to_json_rows(tmp_path, capsys, monkeypatch):
