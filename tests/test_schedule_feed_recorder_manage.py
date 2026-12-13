@@ -146,6 +146,27 @@ def break_minute_type(world: World, label: str) -> None:
     rewrite_plist(world, label, lambda plist: plist["StartCalendarInterval"].update(Minute=True))
 
 
+def binary_plist_of_nested_arrays(depth: int) -> bytes:
+    """A binary property list of `depth` arrays, each holding the next. `plistlib.dumps` cannot write it."""
+    ref_size = 2  # The depth is below 65536, so two bytes hold an object number and an offset.
+    body = b"bplist00"
+    offsets = []
+    for number in range(1, depth):
+        offsets.append(len(body))
+        body += bytes([0xA1]) + number.to_bytes(ref_size, "big")
+    offsets.append(len(body))
+    body += bytes([0xA0])
+    table = b"".join(offset.to_bytes(ref_size, "big") for offset in offsets)
+    trailer = (
+        bytes(6) + bytes([ref_size, ref_size]) + depth.to_bytes(8, "big") + bytes(8) + len(body).to_bytes(8, "big")
+    )
+    return body + table + trailer
+
+
+def break_deep_nesting(world: World, label: str) -> None:
+    (world.agents / f"{label}.plist").write_bytes(binary_plist_of_nested_arrays(5000))
+
+
 def break_field(field: str, value: object) -> Callable[[World, str], None]:
     """A breaker that puts a bad value in one time field of the job file."""
 
@@ -179,6 +200,7 @@ BREAKERS = {
     "program-not-a-list": break_program_type,
     "out-dir-not-text": break_out_dir_type,
     "minute-is-a-bool": break_minute_type,
+    "deep-binary-nesting": break_deep_nesting,
     **{name: break_field(*bad) for name, bad in BAD_FIELDS.items()},
 }
 

@@ -547,6 +547,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
     """The fields of a job file that `status` shows, or None when the file is not a job of this script.
 
     The file is outside input, so each value that a row holds must have the type that the row needs.
+    A binary property list of deeply nested arrays makes `plistlib` raise RecursionError, so that error is caught too.
     """
     try:
         with path.open("rb") as handle:
@@ -566,7 +567,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
             "out_dir": program[5],
             "runnable": Path(program[2]).exists() and Path(program[4]).exists(),
         }
-    except (OSError, ValueError, ExpatError, KeyError, TypeError):
+    except (OSError, ValueError, ExpatError, KeyError, TypeError, RecursionError):
         return None
 
 
