@@ -218,3 +218,14 @@ def test_a_record_with_unicode_line_breaks_stays_one_record(tmp_path):
     assert mod.main([str(raw), "--out", str(out)]) == 0
 
     assert out.read_bytes().decode("utf-8").split("\n") == [*HEADER, odd, ""]
+
+
+def test_a_record_with_a_carriage_return_stays_one_record(tmp_path):
+    odd = feed("TeamRadio", {"n": 1}, DAY + "13:50:00Z").replace('"type":1,', '"type":1,\r', 1)
+    raw, out = tmp_path / "raw.txt", tmp_path / "o.txt"
+    raw.write_bytes(("\n".join([*HEADER, odd]) + "\n").encode("utf-8"))
+
+    assert mod.main([str(raw), "--out", str(out)]) == 0
+
+    assert "\r" in odd
+    assert out.read_bytes().decode("utf-8").split("\n") == [*HEADER, odd, ""]

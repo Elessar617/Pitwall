@@ -187,7 +187,9 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         # Split at line feeds only, as the recorder writes the file: splitlines would also cut at U+0085, U+2028 and U+2029.
-        lines = args.raw.read_text(encoding="utf-8").removesuffix("\n").split("\n")
+        # `newline=""` turns the newline translation off, so a carriage return stays inside its record.
+        with args.raw.open(encoding="utf-8", newline="") as stream:
+            lines = stream.read().removesuffix("\n").split("\n")
         trimmed = trim(lines)
     except (OSError, UnicodeDecodeError):
         print(f"{PREFIX}cannot read the input file", file=sys.stderr)

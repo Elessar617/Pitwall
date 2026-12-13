@@ -265,3 +265,15 @@ def test_a_record_with_unicode_line_breaks_stays_one_record(tmp_path):
     assert mod.main([str(raw), "--out", str(out)]) == 0
 
     assert out.read_bytes().decode("utf-8").split("\n") == [*raw_lines()[:2], odd, ""]
+
+
+def test_a_record_with_a_carriage_return_stays_one_record(tmp_path):
+    record = {"type": 1, "target": "feed", "arguments": ["Heartbeat", {"n": 1}, "2026-12-04T13:45:05.11Z"]}
+    odd = json.dumps(record, separators=(",", ":")).replace('"type":1,', '"type":1,\r', 1)
+    raw, out = tmp_path / "raw.txt", tmp_path / "o.txt"
+    raw.write_bytes(("\n".join([*raw_lines()[:2], odd]) + "\n").encode("utf-8"))
+
+    assert mod.main([str(raw), "--out", str(out)]) == 0
+
+    assert "\r" in odd
+    assert out.read_bytes().decode("utf-8").split("\n") == [*raw_lines()[:2], odd, ""]
