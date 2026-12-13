@@ -250,13 +250,18 @@ async def _attempt(n: int, out_dir: Path, end: datetime, tally: Tally, env: Env)
 
 
 async def main(out_dir: Path, end_text: str, env: Env | None = None) -> int:
-    """Record until END_UTC and return the exit code: 0 with at least one record, 1 with none."""
+    """Record until END_UTC and return the exit code: 0 with at least one record, 1 with none (also when END is past)."""
     env = env or Env()
     end = parse_end_utc(end_text)
     out_dir.mkdir(parents=True, exist_ok=True)
     tally = Tally()
     connects, failures = 0, 0
     try:
+        if end <= env.now():
+            # A past end time ends the run at once. Say so, because exit 1 alone looks like a feed that gave nothing.
+            log(out_dir, env, "stop: the end time is not after the start")
+            print(f"record_feed.py: the end time {end.isoformat()} is not after the start", file=sys.stderr)
+            return 1
         # Bound: at most MAX_CONNECTS passes, and a pass starts only before END.
         for n in range(1, MAX_CONNECTS + 1):
             if env.now() >= end:

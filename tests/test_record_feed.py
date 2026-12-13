@@ -701,3 +701,41 @@ def test_a_removal_that_returns_false_exits_3(tmp_path):
     )
 
     assert code == 3
+
+
+def test_an_end_time_that_is_past_says_so_and_exits_1(tmp_path, capsys):
+    server = Server((200, b"", False))
+    clock = FakeClock(END + timedelta(seconds=1))
+    env = make_env(server, clock, Waits(clock))
+    removed: list[str] = []
+    argv = [str(tmp_path / "out"), END_TEXT, "--remove-job", "dev.pitwall.test"]
+
+    code = record_feed.cli(argv, env, remove=lambda _, label: removed.append(label))
+
+    shown = capsys.readouterr().err
+    assert code == 1
+    assert removed == ["dev.pitwall.test"]
+    assert "record_feed.py: the end time 2026-12-06T16:30:00+00:00 is not after the start" in shown
+    assert "stop: the end time is not after the start" in (tmp_path / "out" / "log.txt").read_text(encoding="utf-8")
+    assert summary(tmp_path / "out")["connects"] == 0
+    assert (server.negotiates, server.stream_ids, server.posts) == (0, [], [])
+
+
+def test_an_end_time_equal_to_the_start_is_not_after_it(tmp_path, capsys):
+    clock = FakeClock(END)
+    env = make_env(Server((200, b"", False)), clock, Waits(clock))
+
+    code = record_feed.cli([str(tmp_path / "out"), END_TEXT], env)
+
+    assert code == 1
+    assert "is not after the start" in capsys.readouterr().err
+
+
+def test_an_end_time_after_the_start_gives_no_end_time_message(tmp_path, capsys):
+    out_dir, env = make_cli_run(tmp_path, Server((200, data_line(record("A", 1)), False)))
+
+    code = record_feed.cli([str(out_dir), END_TEXT], env)
+
+    assert code == 0
+    assert "is not after the start" not in capsys.readouterr().err
+    assert "is not after the start" not in (out_dir / "log.txt").read_text(encoding="utf-8")
