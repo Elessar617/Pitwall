@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -547,3 +548,49 @@ def test_the_module_text_warns_that_a_raw_file_holds_the_records_as_sent():
 
     assert "raw-N.txt holds each record as the feed sent it, control characters included" in text
     assert "must not print the file to a terminal as it is" in text
+
+
+def refuse_request(request: httpx.Request) -> httpx.Response:
+    pytest.fail(f"a dry run sent a request: {request.url.path}")
+
+
+def test_a_dry_run_prints_the_plan_and_changes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    out_dir = tmp_path / "out"
+    env = record_feed.Env(transport=httpx.MockTransport(refuse_request))
+
+    def fail_remove(path: Path, label: str) -> None:
+        pytest.fail("a dry run ran the job removal")
+
+    argv = [str(out_dir), END_TEXT, "--remove-job", "dev.pitwall.test", "--dry-run"]
+    code = record_feed.cli(argv, env, remove=fail_remove)
+
+    shown = capsys.readouterr().out
+    plist = tmp_path / "home" / "Library" / "LaunchAgents" / "dev.pitwall.test.plist"
+    assert code == 0
+    assert str(out_dir) in shown
+    assert "2026-12-06T16:30:00+00:00" in shown
+    assert str(record_feed.MAX_CONNECTS) in shown
+    assert str(plist) in shown
+    assert f"{record_feed.LAUNCHCTL} bootout gui/{os.getuid()}/dev.pitwall.test" in shown
+    assert not out_dir.exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_dry_run_with_no_job_names_no_job_step(tmp_path, capsys):
+    code = record_feed.cli([str(tmp_path / "out"), END_TEXT, "--dry-run"])
+
+    shown = capsys.readouterr().out
+    assert code == 0
+    assert "2026-12-06T16:30:00+00:00" in shown
+    assert "bootout" not in shown
+    assert "plist" not in shown
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("bad", [["notadate"], [END_TEXT, "--remove-job", "../x"]], ids=["end", "label"])
+def test_a_dry_run_still_exits_2_for_a_bad_end_time_or_label(tmp_path, bad):
+    with pytest.raises(SystemExit) as refused:
+        record_feed.cli([str(tmp_path / "out"), *bad, "--dry-run"])
+
+    assert refused.value.code == 2

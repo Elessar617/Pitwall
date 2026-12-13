@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Record the free F1 live-timing feed (SignalR Core, server-sent events) until a set time.
 
-Usage: python -I record_feed.py OUT_DIR END_UTC [--remove-job LABEL]
+Usage: python -I record_feed.py OUT_DIR END_UTC [--remove-job LABEL] [--dry-run]
   END_UTC: the stop time, like 2026-12-05T15:30:00 (UTC). It has no offset, or a zero offset (Z or +00:00).
+
+--dry-run prints the plan to stdout and exits 0. It sends no request, makes no folder or file and runs no program.
 
 Writes OUT_DIR/raw-<n>.txt (one record of connection n on each line), OUT_DIR/log.txt (one event on each line)
 and OUT_DIR/summary.json.
@@ -25,6 +27,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import traceback
@@ -295,6 +298,14 @@ def _run_launchctl(argv: list[str]) -> None:
     subprocess.run(argv, check=False)  # noqa: S603 - fixed program and a label from our own job
 
 
+def _plist_path(label: str, home: Path | None = None) -> Path:
+    return (home or Path.home()) / "Library" / "LaunchAgents" / f"{label}.plist"
+
+
+def _bootout_argv(label: str, uid: int | None = None) -> list[str]:
+    return [LAUNCHCTL, "bootout", f"gui/{os.getuid() if uid is None else uid}/{label}"]
+
+
 def remove_job(
     out_dir: Path,
     label: str,
@@ -310,10 +321,10 @@ def remove_job(
     Raise ValueError for a label that is not a launchd label, before any file or program is touched.
     """
     check_label(label)
-    plist = (home or Path.home()) / "Library" / "LaunchAgents" / f"{label}.plist"
+    plist = _plist_path(label, home)
     plist.unlink(missing_ok=True)
     log(out_dir, env or Env(), f"job {label} removes itself")
-    run([LAUNCHCTL, "bootout", f"gui/{os.getuid() if uid is None else uid}/{label}"])
+    run(_bootout_argv(label, uid))
 
 
 def _parse(argv: list[str]) -> argparse.Namespace:
@@ -325,16 +336,36 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--remove-job", metavar="LABEL", type=_label_argument, default=None, help="remove this launchd job at the end"
     )
+    parser.add_argument("--dry-run", action="store_true", help="print the plan and change nothing")
     return parser.parse_args(argv)
+
+
+def _plan_text(args: argparse.Namespace) -> str:
+    """The plan of a run, as the lines that `--dry-run` prints."""
+    lines = [
+        "dry run: no request is sent, no file is made and no program runs",
+        f"out dir: {args.out_dir}",
+        f"end: {parse_end_utc(args.end_utc).isoformat()}",
+        f"max connects: {MAX_CONNECTS}",
+        f"max raw bytes: {MAX_RAW_BYTES}",
+    ]
+    if args.remove_job:
+        lines.append(f"remove job: delete {_plist_path(args.remove_job)}")
+        lines.append(f"remove job: run {shlex.join(_bootout_argv(args.remove_job))}")
+    return "\n".join(lines)
 
 
 def cli(argv: list[str], env: Env | None = None, *, remove: Callable[[Path, str], object] = remove_job) -> int:
     """Run the command line and return the exit code. A bad command line exits 2 inside argparse.
 
-    An error that stops `main` goes to stderr with its traceback, and the code is 3. The job removal is the last
-    act, with or without an error, because the bootout stops this process.
+    With `--dry-run` it prints the plan and returns 0 before any other act. An error that stops `main` goes to
+    stderr with its traceback, and the code is 3. The job removal is the last act, with or without an error,
+    because the bootout stops this process.
     """
     args = _parse(argv)
+    if args.dry_run:
+        print(_plan_text(args))
+        return 0
     try:
         code = asyncio.run(main(args.out_dir, args.end_utc, env))
     except Exception:
