@@ -78,7 +78,7 @@ class FakeLaunchctl:
 
     `print` of an unloaded label gives 113. A `bootout` answers at once, but the label stays for `lingering` more
     `print` calls (launchd lets go of a job late). A label in `stuck` never goes. A verb in `refuse` answers with a
-    failure code, and a verb in `raises` raises its exception.
+    failure code, a label in `refuse_print_of` does so for `print` only, and a verb in `raises` raises its exception.
     """
 
     def __init__(self, states: dict[str, str] | None = None, *, lingering: int = 1) -> None:
@@ -86,6 +86,7 @@ class FakeLaunchctl:
         self.lingering = lingering
         self.calls: list[list[str]] = []
         self.refuse: dict[str, tuple[int, str]] = {}
+        self.refuse_print_of: dict[str, tuple[int, str]] = {}
         self.raises: dict[str, BaseException] = {}
         self.stuck: set[str] = set()
         self._leaving: dict[str, int] = {}
@@ -108,6 +109,9 @@ class FakeLaunchctl:
 
     def _print(self, args: list[str]) -> subprocess.CompletedProcess[str]:
         label = args[1].rsplit("/", 1)[1]
+        if label in self.refuse_print_of:
+            code, text = self.refuse_print_of[label]
+            return self._answer(args, code, err=text)
         if label in self._leaving:
             if label not in self.stuck:
                 self._leaving[label] -= 1
@@ -137,6 +141,8 @@ class World:
         self.repo = tmp_path / "repo"
         (self.repo / ".venv" / "bin").mkdir(parents=True)
         (self.repo / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts" / "record_feed.py").write_text("", encoding="utf-8")
         self.agents = tmp_path / "LaunchAgents"
         self.launchctl = FakeLaunchctl()
         self.races = list(races)

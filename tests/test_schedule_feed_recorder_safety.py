@@ -4,7 +4,9 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -178,3 +180,175 @@ def test_a_command_path_that_reaches_the_real_world_fails_the_test():
         for reach in guarded:
             with pytest.raises(pytest.fail.Exception, match="the real world"):
                 reach()
+
+
+def raising(error: BaseException):
+    def fetch(year: int) -> list:
+        raise error
+
+    return fetch
+
+
+CRASH_TEXT = "a crash in the schedule reader"
+MAPPED_ERRORS = {
+    "ScheduleError-1": (sched.ScheduleError("a job was refused"), 1),
+    "ScheduleReadError-4": (sched.ScheduleReadError("the schedule is gone"), 4),
+    "RuntimeError-70": (RuntimeError(CRASH_TEXT), 70),
+    "KeyboardInterrupt": (KeyboardInterrupt(), None),
+    "SystemExit": (SystemExit(3), None),
+}
+
+
+@pytest.mark.parametrize("case", MAPPED_ERRORS.values(), ids=MAPPED_ERRORS.keys())
+def test_main_maps_each_error_class_to_its_exit_code(tmp_path, capsys, case):
+    error, code = case
+    env = replace(race_world(tmp_path).env(), fetch=raising(error))
+
+    if code is None:
+        with pytest.raises(type(error)):
+            sched.main(["install"], env)
+        captured = capsys.readouterr()
+        assert (captured.out, captured.err) == ("", "")
+        return
+    result = sched.main(["install"], env)
+
+    shown = capsys.readouterr().err
+    assert result == code
+    if code == 70:
+        assert "Traceback" in shown
+        assert f"RuntimeError: {CRASH_TEXT}" in shown
+    else:
+        assert shown == f"schedule_feed_recorder: {error}\n"
+
+
+DAYS_TEXT = "argument --days: must be a whole number from 1 to 30"
+MINUTES_TEXT = "argument --in-minutes: must be a whole number from 1 to 60"
+LABEL_TEXT = "argument LABEL: not a feed recorder job label"
+PREFIX = "dev.pitwall.feed-recorder."
+ARABIC_INDIC_2026 = "".join(chr(0x0660 + int(digit)) for digit in "2026")
+BAD_ARGUMENTS = {
+    "days-0": (["install", "--days", "0"], DAYS_TEXT),
+    "days-31": (["install", "--days", "31"], DAYS_TEXT),
+    "days--1": (["install", "--days", "-1"], DAYS_TEXT),
+    "days-abc": (["install", "--days", "abc"], DAYS_TEXT),
+    "days-empty": (["install", "--days", ""], DAYS_TEXT),
+    "days-1.5": (["install", "--days", "1.5"], DAYS_TEXT),
+    "minutes-0": (["selftest", "--in-minutes", "0"], MINUTES_TEXT),
+    "minutes-61": (["selftest", "--in-minutes", "61"], MINUTES_TEXT),
+    "minutes-abc": (["selftest", "--in-minutes", "abc"], MINUTES_TEXT),
+    "label-other-prefix": (["uninstall", "dev.pitwall.live-probe.2026-23-race"], LABEL_TEXT),
+    "label-upper-case": (["uninstall", f"{PREFIX}2026-23-Race"], LABEL_TEXT),
+    "label-dot-dot-slash": (["uninstall", "../x"], LABEL_TEXT),
+    "label-trailing-line-feed": (["uninstall", f"{PREFIX}2026-23-race\n"], LABEL_TEXT),
+    "label-129-characters": (["uninstall", "a" * 129], LABEL_TEXT),
+    "label-arabic-indic-digits": (["uninstall", f"{PREFIX}{ARABIC_INDIC_2026}-1-race"], LABEL_TEXT),
+    "unknown-command": (["frobnicate"], None),
+    "no-command": ([], None),
+    "unknown-option": (["install", "--frobnicate"], None),
+    "status-dry-run": (["status", "--dry-run"], None),
+    "selftest-days": (["selftest", "--days", "3"], None),
+}
+
+
+@pytest.mark.parametrize("case", BAD_ARGUMENTS.values(), ids=BAD_ARGUMENTS.keys())
+def test_a_bad_argument_exits_2_with_usage_and_no_traceback(tmp_path, capsys, case):
+    argv, text = case
+    world = World(tmp_path)
+
+    with pytest.raises(SystemExit) as refused:
+        sched.main(argv, world.env())
+
+    shown = capsys.readouterr().err
+    assert refused.value.code == 2
+    assert "usage:" in shown
+    assert "Traceback" not in shown
+    if text is not None:
+        assert f"schedule_feed_recorder.py: error: {text}\n" in shown
+    assert world.launchctl.calls == []
+
+
+def test_a_system_that_is_not_macos_exits_2_before_any_other_act(monkeypatch, capsys):
+    def fail_real_env() -> sched.Env:
+        pytest.fail("the real environment was built on a system that is not macOS")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sched, "real_env", fail_real_env)
+
+    code = sched.main(["status"])
+
+    assert code == 2
+    assert capsys.readouterr().err == "schedule_feed_recorder: launchd is a macOS service, this system is not macOS\n"
+
+
+NO_HOME_TEXT = "Could not determine home directory."
+
+
+def test_a_missing_home_folder_exits_2(monkeypatch, capsys):
+    def no_home() -> Path:
+        raise RuntimeError(NO_HOME_TEXT)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(Path, "home", no_home)
+
+    code = sched.main(["status"])
+
+    assert code == 2
+    assert capsys.readouterr().err == "schedule_feed_recorder: the home folder is unknown\n"
+
+
+def test_the_docstring_and_the_help_list_each_exit_code(tmp_path, capsys):
+    with pytest.raises(SystemExit) as helped:
+        sched.main(["--help"], World(tmp_path).env())
+
+    shown = capsys.readouterr().out
+    assert helped.value.code == 0
+    assert sched.EXIT_CODES_TEXT in (sched.__doc__ or "")
+    assert sched.EXIT_CODES_TEXT in shown
+    assert all(command in shown for command in ("install", "selftest", "status", "uninstall"))
+
+
+EXIT_CAUSES = {
+    "done": 0,
+    "launchd-refused": 1,
+    "no-project-python": 2,
+    "nothing-to-do": 3,
+    "schedule-unreadable": 4,
+    "internal-error": 70,
+}
+
+
+def make_cause(tmp_path: Path, cause: str) -> tuple[sched.Env, int]:
+    """One world for each documented exit code, with the cause of that code. Return the env and the code."""
+    world = race_world(tmp_path)
+    if cause == "launchd-refused":
+        world.launchctl.refuse["bootstrap"] = (5, "Bootstrap failed")
+    if cause == "no-project-python":
+        (world.repo / ".venv" / "bin" / "python").unlink()
+    if cause == "nothing-to-do":
+        world.races = []
+    env = world.env()
+    if cause == "schedule-unreadable":
+        env = replace(env, fetch=raising(sched.ScheduleReadError("the schedule is gone")))
+    if cause == "internal-error":
+        env = replace(env, fetch=raising(RuntimeError(CRASH_TEXT)))
+    return env, EXIT_CAUSES[cause]
+
+
+@pytest.mark.parametrize("cause", EXIT_CAUSES.keys())
+def test_the_exit_code_table_is_complete(tmp_path, capsys, cause):
+    env, code = make_cause(tmp_path, cause)
+
+    assert sched.main(["install"], env) == code
+    assert (
+        code
+        == {
+            0: sched.EXIT_DONE,
+            1: sched.EXIT_LAUNCHD,
+            2: sched.EXIT_USAGE,
+            3: sched.EXIT_NOTHING,
+            4: sched.EXIT_SCHEDULE,
+            70: sched.EXIT_INTERNAL,
+        }[code]
+    )
+    assert f"{code} " in sched.EXIT_CODES_TEXT
+    assert (capsys.readouterr().err == "") == (code == 0)

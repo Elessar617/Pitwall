@@ -4,8 +4,24 @@
     uv run python scripts/schedule_feed_recorder.py install            # each session in the next 7 days
     uv run python scripts/schedule_feed_recorder.py install --dry-run  # show the jobs, change nothing
     uv run python scripts/schedule_feed_recorder.py selftest           # prove the launchd chain in about 2 minutes
+    uv run python scripts/schedule_feed_recorder.py status
+    uv run python scripts/schedule_feed_recorder.py uninstall
+
+A job is a launchd user agent: one property list in ~/Library/LaunchAgents named
+dev.pitwall.feed-recorder.<season>-<round>-<session>. launchd starts the job 20 minutes before the session, so a run
+needs no terminal and no person, only a Mac that is on and awake. The job holds the Mac awake with caffeinate, records
+until the end of the product window and removes its own job. A Mac that is off at the start time runs the job one year
+later. The recorder then sees a past end time, exits and removes the job. `status` marks such a job as expired.
 
 The session times come from Jolpica (JolpicaClient.get_races). The kinds and the window end come from SESSION_KINDS.
+launchd reads the start time as local wall-clock time. After a time-zone change, run `install` again.
+
+Each command prints one JSON line for each job on stdout. The recorder output of a job goes to
+data/live-validation/feed/<date>-<session>, and its logs go to data/live-validation/feed/logs. Exit codes:
+
+    0 done, 1 launchd refused a job or a job could not be stored or `status` found a bad job, 2 usage, 3 nothing to do, 4 the schedule could not be read, 70 internal error
+
+Only the owner runs this script on a Mac. A test never runs launchctl or caffeinate.
 """
 
 import argparse
@@ -18,11 +34,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
+from xml.parsers.expat import ExpatError
 
 import httpx
 
@@ -37,6 +55,11 @@ EXIT_LAUNCHD = 1
 EXIT_USAGE = 2
 EXIT_NOTHING = 3
 EXIT_SCHEDULE = 4
+EXIT_INTERNAL = 70
+EXIT_CODES_TEXT = (
+    "0 done, 1 launchd refused a job or a job could not be stored or `status` found a bad job, 2 usage, "
+    "3 nothing to do, 4 the schedule could not be read, 70 internal error"
+)
 CAFFEINATE = "/usr/bin/caffeinate"
 LAUNCHCTL = "/bin/launchctl"
 # `launchctl print` exits with 113 when launchd holds no such service (measured on macOS 27.0.1).
@@ -46,6 +69,9 @@ SELFTEST_LABEL = f"{LABEL_PREFIX}.selftest"
 DEFAULT_DAYS = 7
 MAX_DAYS = 30
 MAX_JOBS = 30
+# Bound: `status` and `uninstall` visit at most this many installed jobs.
+MAX_LISTED_JOBS = 200
+PROGRAM_ITEMS = 9
 DEFAULT_SELFTEST_MINUTES = 2
 MAX_SELFTEST_MINUTES = 60
 SELFTEST_RECORD_S = 60
@@ -74,6 +100,12 @@ class ScheduleError(Exception):
     """A failure that the command line reports on stderr with its own exit code."""
 
     exit_code = EXIT_LAUNCHD
+
+
+class UsageError(ScheduleError):
+    """The command cannot run here: the system is not macOS or the home folder is unknown."""
+
+    exit_code = EXIT_USAGE
 
 
 class ScheduleReadError(ScheduleError):
@@ -425,7 +457,116 @@ def cmd_selftest(env: Env, args: argparse.Namespace) -> int:
     return _install_all(env, [job], args.dry_run)
 
 
-COMMANDS: dict[str, Callable[[Env, argparse.Namespace], int]] = {"install": cmd_install, "selftest": cmd_selftest}
+def installed_labels(host: Host) -> tuple[list[str], bool]:
+    """The feed recorder jobs that have a property list, and no other launch agent.
+
+    Bound: at most MAX_LISTED_JOBS labels, in order. The flag says that the folder holds more.
+    """
+    names = sorted(path.stem for path in host.agents_dir.glob(f"{LABEL_PREFIX}.*.plist"))
+    labels = [name for name in names if LABEL_PATTERN.fullmatch(name)]
+    return labels[:MAX_LISTED_JOBS], len(labels) > MAX_LISTED_JOBS
+
+
+def _read_job_file(path: Path) -> dict[str, Any] | None:
+    """The fields of a job file that `status` shows, or None when the file is not a job of this script."""
+    try:
+        with path.open("rb") as handle:
+            plist = plistlib.load(handle)
+        program = plist["ProgramArguments"]
+        when = plist["StartCalendarInterval"]
+        if not isinstance(program, list) or len(program) != PROGRAM_ITEMS:
+            return None
+        return {
+            "fires_local": f"{when['Month']:02d}-{when['Day']:02d} {when['Hour']:02d}:{when['Minute']:02d}",
+            "end": datetime.strptime(program[6], END_FORMAT).replace(tzinfo=UTC),
+            "out_dir": program[5],
+            "runnable": Path(program[2]).exists() and Path(program[4]).exists(),
+        }
+    except (OSError, ValueError, ExpatError, KeyError, TypeError):
+        return None
+
+
+def _status_row(env: Env, label: str) -> dict[str, Any]:
+    """The status of one job, or an error row when its file or its launchd state cannot be read."""
+    fields = _read_job_file(env.host.plist_path(label))
+    if fields is None:
+        return {"label": label, "error": "unreadable property list"}
+    try:
+        loaded = _launchd_state(env, label) != "absent"
+    except LaunchdError as exc:
+        return {"label": label, "error": str(exc)}
+    return {
+        "label": label,
+        "loaded": loaded,
+        "fires_local": fields["fires_local"],
+        "ends_utc": fields["end"].strftime(UTC_FORMAT),
+        "out_dir": fields["out_dir"],
+        "runnable": fields["runnable"],
+        "expired": fields["end"] <= env.clock(),
+    }
+
+
+def _list_labels(env: Env) -> tuple[list[str], bool]:
+    """The installed labels. A folder with more than MAX_LISTED_JOBS jobs gives one stderr line and the flag."""
+    labels, truncated = installed_labels(env.host)
+    if truncated:
+        _say(f"more than {MAX_LISTED_JOBS} jobs are installed, the list holds the first {MAX_LISTED_JOBS}")
+    return labels, truncated
+
+
+def cmd_status(env: Env, args: argparse.Namespace) -> int:
+    """Print one row for each installed job. A bad job or a list that was cut gives exit 1."""
+    labels, truncated = _list_labels(env)
+    broken = truncated
+    for label in labels:
+        row = _status_row(env, label)
+        broken = broken or "error" in row
+        print(json.dumps(row))
+    return EXIT_LAUNCHD if broken else EXIT_DONE
+
+
+def uninstall_job(env: Env, label: str) -> str:
+    """Take the job out of launchd, then delete its file. The answer is removed or absent.
+
+    The order matters for a failed unload: the file stays, so the next uninstall still lists the job.
+    """
+    state = _launchd_state(env, label)
+    _unload(env, label, state)
+    path = env.host.plist_path(label)
+    had_file = path.exists()
+    path.unlink(missing_ok=True)
+    return "removed" if had_file or state != "absent" else "absent"
+
+
+def cmd_uninstall(env: Env, args: argparse.Namespace) -> int:
+    """Remove the named jobs, or each installed job. A failed job does not stop the others."""
+    labels, truncated = (args.labels, False) if args.labels else _list_labels(env)
+    failed = truncated
+    for label in labels:
+        try:
+            action = "would-remove" if args.dry_run else uninstall_job(env, label)
+        except (LaunchdError, OSError) as exc:
+            _say(f"{label}: {exc}")
+            failed = True
+            continue
+        print(json.dumps({"action": action, "label": label}))
+    return EXIT_LAUNCHD if failed else EXIT_DONE
+
+
+COMMANDS: dict[str, Callable[[Env, argparse.Namespace], int]] = {
+    "install": cmd_install,
+    "selftest": cmd_selftest,
+    "status": cmd_status,
+    "uninstall": cmd_uninstall,
+}
+
+
+class _Parser(argparse.ArgumentParser):
+    """A parser whose error line starts with the program name, also for the parser of a command."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_USAGE, f"{PROGRAM}.py: error: {message}\n")
 
 
 def _whole_number(low: int, high: int) -> Callable[[str], int]:
@@ -440,10 +581,20 @@ def _whole_number(low: int, high: int) -> Callable[[str], int]:
     return parse
 
 
+def _label_argument(text: str) -> str:
+    """The argparse check of a job label: a bad label ends the command line with exit 2."""
+    if LABEL_PATTERN.fullmatch(text) is None:
+        raise argparse.ArgumentTypeError("not a feed recorder job label")  # noqa: TRY003 - argparse prints it
+    return text
+
+
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     """Parse the command line. A bad argument exits with code 2 inside argparse."""
-    parser = argparse.ArgumentParser(
-        prog=f"{PROGRAM}.py", description="Schedule scripts/record_feed.py with launchd, one job for each session."
+    parser = _Parser(
+        prog=f"{PROGRAM}.py",
+        description="Schedule scripts/record_feed.py with launchd, one job for each session.",
+        epilog=f"exit codes: {EXIT_CODES_TEXT}",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     install = commands.add_parser("install", help="install one job for each session in the next days")
@@ -454,16 +605,20 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         "--in-minutes", type=_whole_number(1, MAX_SELFTEST_MINUTES), default=DEFAULT_SELFTEST_MINUTES, metavar="N"
     )
     selftest.add_argument("--dry-run", action="store_true", help="show the job, change nothing")
+    commands.add_parser("status", help="list the installed jobs")
+    uninstall = commands.add_parser("uninstall", help="remove the installed jobs")
+    uninstall.add_argument("labels", nargs="*", type=_label_argument, metavar="LABEL", help="default: each job")
+    uninstall.add_argument("--dry-run", action="store_true", help="show the jobs, change nothing")
     return parser.parse_args(argv)
 
 
 def real_env() -> Env:
     """The real Mac: launchctl, the Jolpica API, this checkout and the launch agents of the user."""
-    host = Host(
-        repo=Path(__file__).resolve().parent.parent,
-        agents_dir=Path.home() / "Library" / "LaunchAgents",
-        uid=os.getuid(),
-    )
+    try:
+        agents_dir = Path.home() / "Library" / "LaunchAgents"
+    except RuntimeError as exc:
+        raise UsageError("the home folder is unknown") from exc  # noqa: TRY003 - names the cause
+    host = Host(repo=Path(__file__).resolve().parent.parent, agents_dir=agents_dir, uid=os.getuid())
     return Env(
         host=host,
         clock=lambda: datetime.now(UTC),
@@ -475,10 +630,23 @@ def real_env() -> Env:
 
 
 def main(argv: Sequence[str] | None = None, env: Env | None = None) -> int:
-    """Run one command. A ScheduleError goes to stderr and gives the exit code of its class."""
+    """Run one command. A ScheduleError gives the exit code of its class, and a crash gives 70 with its traceback.
+
+    KeyboardInterrupt and SystemExit are not Exceptions, so they pass through with no exit code of the table.
+    """
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    if env is None and sys.platform != "darwin":
+        _say("launchd is a macOS service, this system is not macOS")
+        return EXIT_USAGE
     try:
         return COMMANDS[args.command](env or real_env(), args)
     except ScheduleError as exc:
         _say(str(exc))
         return exc.exit_code
+    except Exception:  # Last resort: Python would exit 1, and 1 means a refused job here.
+        traceback.print_exc()
+        return EXIT_INTERNAL
+
+
+if __name__ == "__main__":
+    sys.exit(main())
