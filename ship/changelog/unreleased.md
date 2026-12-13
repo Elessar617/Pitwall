@@ -23,19 +23,28 @@
 - The feed switches to the next session on the open connection. The Live screen then clears the tower and the map and shows only the rows of the new session.
 - The status line ends with the session name that the feed reports. A stale status adds `stale` after the name.
 - After a switch, the first pit stop of each car gives a pit event.
+- After a switch, the tower waits for the first full update of the new session before it shows rows, for 60 seconds of feed time at most.
 
 ### Steadier live screen
 
-- While the data is fresh, the status line stays on one row at a width of 80 columns. Pitwall cuts a long session name to 21 columns at most, with `…` at the end. A run of spaces, tabs or line breaks in the name shows as one space.
+- The status line stays on one row at a width of 80 columns: with fresh or stale data, and with each tower view. Pitwall cuts a long session name to 21 columns at most, with `…` at the end. When the view text does not fit in full, it drops the word `view:`. A run of spaces, tabs or line breaks in the name shows as one space.
+- The session name shows no invisible format character, such as a zero-width joiner. An accented Latin letter takes one column, so Pitwall cuts such a name no earlier than a plain name.
+- Pitwall reads the first 1,024 characters of each name and tower text from the feed. Spaces or control characters at the start no longer count toward the length cap of the text.
+- Each text of the tower and of the race-control list shows on one line. Pitwall folds tabs and line breaks to one space, and it removes invisible format characters with no double space.
 - A feed time at the date limit shows `--:--:--`, and the screen keeps running.
 - When the feed connects, the data time of the status line comes from the feed heartbeat. A missing or bad heartbeat gives the local clock.
 - After a session switch with no new name, the status line shows no name. A later change of the session data does not bring back the old name.
 - Each session other than the race now stays open for one hour after its planned end (before: 15 minutes), so a late finish keeps the live data. The race keeps its 30 minutes.
 - A key frame of the feed does not repeat a pit event. A race-control message at a reused number shows again when its time or text changes.
+- Each pit stop gives one pit event. A pit count that jumps by more than 8 in one update gives no event, and the later stops of that car still show. After a feed restart into the same session, the pit events do not repeat.
 - Each feed restart shows its own warning toast, also when two restarts come before the next update. The map title clears when the map pane shows a message in place of the map.
 - The app exits with no error trace when you leave the Live screen during a feed update.
 - A gap value with characters other than plain ASCII shows as no gap, so the tower columns stay aligned.
-- After the first time stamp, one bad time stamp moves the map clock 150 seconds at most, so the map markers cannot jump far ahead.
+- When the feed connects with a heartbeat within 10 minutes of the local clock, the map clock starts at the heartbeat time. Then one bad time stamp, the first one included, moves the map clock 150 seconds at most, so the map markers cannot jump far ahead.
+
+### For contributors
+
+- `scripts/record_feed.py OUT_DIR END_UTC` records the free feed into `OUT_DIR` until `END_UTC` (UTC). `--dry-run` prints the plan and changes nothing. The exit code is 0 with at least one record, 1 with none, 2 for a bad command line, and 3 when the run or the job removal fails.
 
 ## Upgrade notes
 
@@ -48,5 +57,4 @@
 - The estimated map has shipped track data for one circuit only. Other circuits show the fixed text of the map pane.
 - The map shows estimated positions. They are not exact car positions.
 - The feed is not an official data source. Its availability can change without notice.
-- At a width of 80 columns, the status line can take two rows when the data is stale, or when a tower view other than "all" is on.
-- If the first time stamp after the map opens is far in the future, the map clock stays wrong until the map opens again: at the next reconnect or session switch.
+- If the feed sends no heartbeat, or one more than 10 minutes from the local clock, and the first time stamp after the map opens is far in the future, the map clock stays wrong until the map opens again: at the next reconnect or session switch.
