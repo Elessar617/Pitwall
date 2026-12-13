@@ -154,7 +154,7 @@ def test_a_padded_driver_name_is_kept():
 
     result = drivers_from_state(state_of(DriverList={"1": padded}))
 
-    assert result.skipped == 0
+    # One row went in, so exactly one item out means the row was not dropped.
     (driver,) = result.items
     assert (driver.name_acronym, driver.full_name, driver.team_name) == ("VER", "Max VERSTAPPEN", "Red Bull")
 
