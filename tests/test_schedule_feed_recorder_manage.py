@@ -3,6 +3,7 @@
 import json
 import plistlib
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -145,6 +146,31 @@ def break_minute_type(world: World, label: str) -> None:
     rewrite_plist(world, label, lambda plist: plist["StartCalendarInterval"].update(Minute=True))
 
 
+def break_field(field: str, value: object) -> Callable[[World, str], None]:
+    """A breaker that puts a bad value in one time field of the job file."""
+
+    def breaker(world: World, label: str) -> None:
+        rewrite_plist(world, label, lambda plist: plist["StartCalendarInterval"].update({field: value}))
+
+    return breaker
+
+
+# One id for each bad time field: a bool is an int in Python, and each field has a range that launchd also holds.
+BAD_FIELDS = {
+    "month-is-a-bool": ("Month", True),
+    "day-is-a-bool": ("Day", True),
+    "hour-is-a-bool": ("Hour", True),
+    "month-below-range": ("Month", 0),
+    "day-below-range": ("Day", 0),
+    "hour-below-range": ("Hour", -1),
+    "minute-below-range": ("Minute", -1),
+    "month-above-range": ("Month", 13),
+    "day-above-range": ("Day", 32),
+    "hour-above-range": ("Hour", 24),
+    "minute-above-range": ("Minute", 60),
+}
+
+
 BREAKERS = {
     "garbage": break_garbage,
     "missing-key": break_missing_key,
@@ -153,6 +179,7 @@ BREAKERS = {
     "program-not-a-list": break_program_type,
     "out-dir-not-text": break_out_dir_type,
     "minute-is-a-bool": break_minute_type,
+    **{name: break_field(*bad) for name, bad in BAD_FIELDS.items()},
 }
 
 

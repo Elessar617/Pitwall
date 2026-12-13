@@ -534,6 +534,15 @@ def _is_whole(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+# The four fields of StartCalendarInterval that `status` shows, each with its lowest and highest value (launchd's ranges).
+TIME_FIELD_RANGES = (("Month", 1, 12), ("Day", 1, 31), ("Hour", 0, 23), ("Minute", 0, 59))
+
+
+def _time_fields_fit(when: dict[str, Any]) -> bool:
+    """True when each time field is an int (not a bool) in its range. A missing field raises KeyError."""
+    return all(_is_whole(when[key]) and low <= when[key] <= high for key, low, high in TIME_FIELD_RANGES)
+
+
 def _read_job_file(path: Path) -> dict[str, Any] | None:
     """The fields of a job file that `status` shows, or None when the file is not a job of this script.
 
@@ -549,7 +558,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
         texts = (program[2], program[4], program[5], program[6])
         if not all(isinstance(item, str) for item in texts):
             return None
-        if not all(_is_whole(when[key]) for key in ("Month", "Day", "Hour", "Minute")):
+        if not _time_fields_fit(when):
             return None
         return {
             "fires_local": f"{when['Month']:02d}-{when['Day']:02d} {when['Hour']:02d}:{when['Minute']:02d}",
