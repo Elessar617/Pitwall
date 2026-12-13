@@ -26,6 +26,7 @@ Only the owner runs this script on a Mac. A test never runs launchctl or caffein
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import plistlib
@@ -698,25 +699,31 @@ def _run_command(args: argparse.Namespace, env: Env | None, out: Output) -> int:
         return EXIT_INTERNAL
 
 
-def _silence_stdout() -> None:
-    """Point the stdout descriptor at the null device, so the last flush of Python at exit cannot fail.
+def _point_at_null_device(stream: object) -> None:
+    """Point the descriptor of a stream at the null device, so the last flush of Python at exit cannot fail.
 
     A stream with no descriptor has nothing to point, so the act is skipped. That holds for a stream that is None,
     for a stream with no `fileno` attribute and for a stream whose `fileno()` raises OSError or ValueError.
+    This function never raises: an OSError of `os.open` or `os.dup2` ends the act.
     """
-    stream = sys.stdout
     fileno = getattr(stream, "fileno", None)
     if fileno is None:
         return
     try:
         descriptor = fileno()
+        null = os.open(os.devnull, os.O_WRONLY)
     except (OSError, ValueError):
         return
-    null = os.open(os.devnull, os.O_WRONLY)
+    # When `os.open` gives back the descriptor of the stream, that descriptor was closed and the null device holds it
+    # now. It must stay open, because a close would make the last flush of Python fail again.
+    if null == descriptor:
+        return
     try:
-        os.dup2(null, descriptor)
+        with contextlib.suppress(OSError):
+            os.dup2(null, descriptor)
     finally:
-        os.close(null)
+        with contextlib.suppress(OSError):
+            os.close(null)
 
 
 def main(argv: Sequence[str] | None = None, env: Env | None = None) -> int:
@@ -734,7 +741,7 @@ def main(argv: Sequence[str] | None = None, env: Env | None = None) -> int:
     if not out.failed:
         return code
     _say("the output closed before all rows printed")
-    _silence_stdout()
+    _point_at_null_device(sys.stdout)
     return EXIT_OUTPUT if code == EXIT_DONE else code
 
 

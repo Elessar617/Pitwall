@@ -57,3 +57,42 @@ def test_a_closed_pipe_gives_exit_74_and_one_stderr_line(tmp_path):
 
     assert done.returncode == 74
     assert done.stderr == "schedule_feed_recorder: the output closed before all rows printed\n"
+
+
+# The child builds its fake Env before it closes descriptor 1, because an import or a file open would take the free descriptor.
+CLOSED_DESCRIPTOR_CHILD = """
+import os
+import sys
+from pathlib import Path
+
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+from schedule_feed_fakes import World
+from schedule_feed_recorder import main
+
+env = World(Path(sys.argv[3])).env()
+os.close(1)
+sys.exit(main(["selftest", "--dry-run"], env))
+"""
+
+
+def test_a_closed_stdout_descriptor_gives_exit_74(tmp_path):
+    command = [
+        sys.executable,
+        "-c",
+        CLOSED_DESCRIPTOR_CHILD,
+        str(SCRIPT.parent),
+        str(Path(__file__).parent),
+        str(tmp_path),
+    ]
+    # With stdin on the null device, descriptor 1 is the lowest free descriptor, so `os.open` returns it.
+    done = subprocess.run(  # noqa: S603 - the command is a fixed list built in this test
+        command,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"HOME": str(tmp_path)},
+    )
+
+    assert done.returncode == 74
+    assert done.stderr == "schedule_feed_recorder: the output closed before all rows printed\n"
