@@ -258,3 +258,33 @@ def test_the_command_line_takes_out_dir_end_and_remove_job():
     assert with_job.remove_job == "label"
     assert done.returncode == 0
     assert "OUT_DIR" in done.stdout.upper() or "out_dir" in done.stdout
+
+
+def test_a_bad_end_time_exits_2_with_no_traceback(tmp_path, capsys):
+    out_dir = tmp_path / "out"
+
+    for end_text in ("notadate", "2026-12-06T16:30:00+02:00"):
+        with pytest.raises(SystemExit) as refused:
+            record_feed._parse([str(out_dir), end_text])
+        assert refused.value.code == 2
+
+    shown = capsys.readouterr().err
+    assert "usage:" in shown
+    assert "error:" in shown
+    assert "Traceback" not in shown
+    assert not out_dir.exists()
+
+
+def test_an_end_time_with_no_offset_or_a_zero_offset_is_utc():
+    for end_text in ("2026-12-06T16:30:00", "2026-12-06T16:30:00Z", "2026-12-06T16:30:00+00:00"):
+        assert record_feed.parse_end_utc(end_text) == END
+        assert record_feed._parse(["out", end_text]).end_utc == end_text
+
+
+async def test_a_run_with_a_bad_end_time_makes_no_folder(tmp_path):
+    out_dir = tmp_path / "out"
+
+    with pytest.raises(ValueError, match="END_UTC"):
+        await record_feed.main(out_dir, "notadate")
+
+    assert not out_dir.exists()

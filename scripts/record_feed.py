@@ -2,7 +2,7 @@
 """Record the free F1 live-timing feed (SignalR Core, server-sent events) until a set time.
 
 Usage: python -I record_feed.py OUT_DIR END_UTC [--remove-job LABEL]
-  END_UTC: the stop time, like 2026-12-05T15:30:00 (UTC).
+  END_UTC: the stop time, like 2026-12-05T15:30:00 (UTC). It has no offset, or a zero offset (Z or +00:00).
 
 Writes OUT_DIR/raw-<n>.txt (one record of connection n on each line), OUT_DIR/log.txt (one event on each line)
 and OUT_DIR/summary.json.
@@ -25,7 +25,7 @@ import sys
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TextIO
 
@@ -63,10 +63,37 @@ READ_TIMEOUT_S = 60.0
 BACKOFF_BASE_S = 5
 BACKOFF_CAP_S = 60
 LAUNCHCTL = "/bin/launchctl"
+END_NOT_ISO = "END_UTC is not an ISO 8601 time"
+END_BAD_OFFSET = "END_UTC must have no offset or a zero offset (Z or +00:00)"
 
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def parse_end_utc(text: str) -> datetime:
+    """Return the end time as an aware UTC time. Raise ValueError for a bad text or an offset that is not zero.
+
+    A text with no offset is read as UTC. A non-zero offset is refused, because dropping it would move the end.
+    """
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError(END_NOT_ISO) from None
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=UTC)
+    if moment.utcoffset() != timedelta(0):
+        raise ValueError(END_BAD_OFFSET)
+    return moment.astimezone(UTC)
+
+
+def _end_argument(text: str) -> str:
+    """The argparse check of END_UTC. It keeps the text, and a bad text ends the command line with exit 2."""
+    try:
+        parse_end_utc(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    return text
 
 
 @dataclass(frozen=True)
@@ -164,8 +191,8 @@ async def _attempt(n: int, out_dir: Path, end: datetime, tally: Tally, env: Env)
 async def main(out_dir: Path, end_text: str, env: Env | None = None) -> int:
     """Record until END_UTC and return the exit code: 0 with at least one record, 1 with none."""
     env = env or Env()
+    end = parse_end_utc(end_text)
     out_dir.mkdir(parents=True, exist_ok=True)
-    end = datetime.fromisoformat(end_text).replace(tzinfo=UTC)
     tally = Tally()
     connects, failures = 0, 0
     # Bound: at most MAX_CONNECTS passes, and a pass starts only before END.
@@ -209,7 +236,9 @@ def remove_job(
 def _parse(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="record_feed.py", description="Record the free F1 live-timing feed.")
     parser.add_argument("out_dir", metavar="OUT_DIR", type=Path)
-    parser.add_argument("end_utc", metavar="END_UTC", help="stop time like 2026-12-05T15:30:00 (UTC)")
+    parser.add_argument(
+        "end_utc", metavar="END_UTC", type=_end_argument, help="stop time like 2026-12-05T15:30:00 (UTC, no offset)"
+    )
     parser.add_argument("--remove-job", metavar="LABEL", default=None, help="remove this launchd job at the end")
     return parser.parse_args(argv)
 
