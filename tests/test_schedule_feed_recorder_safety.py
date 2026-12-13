@@ -197,14 +197,26 @@ def test_the_real_environment_points_at_this_checkout_and_the_user_launch_agents
 NO_PROGRAM = "/nonexistent/program"
 
 
+# Each reach calls its function by the full dotted name, with no alias, because an alias hides a program call from grep S6.
 def _run_with_subprocess() -> None:
-    run = subprocess.run
-    run([NO_PROGRAM], check=False)
+    subprocess.run([NO_PROGRAM], check=False)  # noqa: S603 - the program does not exist and the guard stops the call
 
 
 def _start_with_popen() -> None:
-    popen = subprocess.Popen
-    popen([NO_PROGRAM])
+    subprocess.Popen([NO_PROGRAM])  # noqa: S603 - the program does not exist and the guard stops the call
+
+
+def _spawn_with_spawnv() -> None:
+    # `os.spawnv` copies the test process with `os.fork`, so the guard of `os.fork` is the one that must stop it.
+    os.spawnv(os.P_WAIT, NO_PROGRAM, [NO_PROGRAM])  # noqa: S606 - the program does not exist and the guard stops the call
+
+
+def _replace_with_execv() -> None:
+    os.execv(NO_PROGRAM, [NO_PROGRAM])  # noqa: S606 - the program does not exist and the guard stops the call
+
+
+def _replace_with_execve() -> None:
+    os.execve(NO_PROGRAM, [NO_PROGRAM], {})  # noqa: S606 - the program does not exist and the guard stops the call
 
 
 def _connect_with_a_socket() -> None:
@@ -217,7 +229,13 @@ def _connect_ex_with_a_socket() -> None:
         sock.connect_ex(("127.0.0.1", 9))
 
 
-# Each reach uses arguments that stay on this Mac: no program of that name exists, and port 9 is on the loopback.
+def _connect_with_create_connection() -> None:
+    # `create_connection` calls the guarded `getaddrinfo`, so only this check shows that its own guard is in place.
+    assert socket.create_connection.__name__ == "refuse"
+    socket.create_connection(("127.0.0.1", 9))
+
+
+# Each reach uses arguments that stay on this Mac: no program of that name exists, and the name and the address are the loopback.
 REACHES = {
     "run_launchctl": lambda: sched.run_launchctl(["print", STATE_TARGET]),
     "subprocess.run": _run_with_subprocess,
@@ -226,8 +244,15 @@ REACHES = {
     "os.posix_spawn": lambda: os.posix_spawn(NO_PROGRAM, [NO_PROGRAM], {}),
     "os.posix_spawnp": lambda: os.posix_spawnp(NO_PROGRAM, [NO_PROGRAM], {}),
     "socket.getaddrinfo": lambda: socket.getaddrinfo("localhost", 9),
-    "socket.create_connection": lambda: socket.create_connection(("127.0.0.1", 9)),
+    "socket.create_connection": _connect_with_create_connection,
     "socket.connect_ex": _connect_ex_with_a_socket,
+    "os.spawnv": _spawn_with_spawnv,
+    "os.execv": _replace_with_execv,
+    "os.execve": _replace_with_execve,
+    "socket.gethostbyname": lambda: socket.gethostbyname("localhost"),
+    "socket.gethostbyname_ex": lambda: socket.gethostbyname_ex("localhost"),
+    "socket.gethostbyaddr": lambda: socket.gethostbyaddr("127.0.0.1"),
+    "socket.getnameinfo": lambda: socket.getnameinfo(("127.0.0.1", 9), 0),
 }
 
 

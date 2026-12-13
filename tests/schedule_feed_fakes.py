@@ -72,9 +72,17 @@ def no_real_world(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Temp
     monkeypatch.setattr(os, "system", _refuse("os.system"))
     monkeypatch.setattr(os, "posix_spawn", _refuse("os.posix_spawn"))
     monkeypatch.setattr(os, "posix_spawnp", _refuse("os.posix_spawnp"))
+    # Each `os.spawn*` function calls `os.fork`, and each `os.exec*` function calls `os.execv` or `os.execve`.
+    monkeypatch.setattr(os, "fork", _refuse("os.fork"))
+    monkeypatch.setattr(os, "execv", _refuse("os.execv"))
+    monkeypatch.setattr(os, "execve", _refuse("os.execve"))
     monkeypatch.setattr(socket.socket, "connect", _refuse("socket.socket.connect"))
     monkeypatch.setattr(socket.socket, "connect_ex", _refuse("socket.socket.connect_ex"))
     monkeypatch.setattr(socket, "getaddrinfo", _refuse("socket.getaddrinfo"))
+    monkeypatch.setattr(socket, "gethostbyname", _refuse("socket.gethostbyname"))
+    monkeypatch.setattr(socket, "gethostbyname_ex", _refuse("socket.gethostbyname_ex"))
+    monkeypatch.setattr(socket, "gethostbyaddr", _refuse("socket.gethostbyaddr"))
+    monkeypatch.setattr(socket, "getnameinfo", _refuse("socket.getnameinfo"))
     monkeypatch.setattr(socket, "create_connection", _refuse("socket.create_connection"))
     return home
 
