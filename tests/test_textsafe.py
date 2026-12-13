@@ -76,3 +76,26 @@ def test_clean_text_removes_each_format_character():
 
     assert wrong == []
     assert textsafe.clean_text("A\u200fB\u00adC", 64, fold=True) == "ABC"
+
+
+DROPPED = [0x0001, 0x007F, 0x0090, 0x200B, 0x200E, 0xFEFF, 0x2066, 0xE0001]
+
+
+@pytest.mark.parametrize("code_point", DROPPED, ids=lambda cp: f"U+{cp:04X}")
+def test_a_dropped_character_between_spaces_leaves_one_space(code_point):
+    assert textsafe.clean_text(f"a {chr(code_point)} b", 64, fold=True) == "a b"
+
+
+# These code points are white space for str.split and also control characters, so a folded text keeps two words.
+SPLITTING_CONTROLS = [0x1C, 0x1D, 0x1E, 0x1F, 0x85, 0x2028, 0x2029]
+
+
+@pytest.mark.parametrize("code_point", SPLITTING_CONTROLS, ids=lambda cp: f"U+{cp:04X}")
+def test_a_white_space_control_still_splits_two_words(code_point):
+    assert textsafe.clean_text(f"a{chr(code_point)}b", 64, fold=True) == "a b"
+
+
+def test_a_dropped_character_inside_a_word_joins_it_and_a_run_of_them_leaves_one_space():
+    assert textsafe.clean_text("a​b", 64, fold=True) == "ab"
+    assert textsafe.clean_text("a ​\x01﻿ ‎ b", 64, fold=True) == "a b"
+    assert textsafe.clean_text("a ​ b", 64) == "a  b"
