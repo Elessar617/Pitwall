@@ -225,9 +225,12 @@ def _race_jobs(race: Race, soonest: datetime, horizon: datetime) -> list[Job]:
         if start is None:
             continue
         start = start.astimezone(UTC)
+        # The window test comes first: a start in the year 9999 must not reach the addition, which would overflow.
+        if start > horizon:
+            continue
         end = start + timedelta(seconds=kind.run_s + kind.trail_s)
         # A job that could only fire at or after its end would record nothing, so it is not planned.
-        if start > horizon or soonest >= end:
+        if soonest >= end:
             continue
         name = slug(kind.label)
         fire = max(floor_minute(start - timedelta(seconds=FIRE_LEAD_S)), soonest)

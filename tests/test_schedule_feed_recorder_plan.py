@@ -169,6 +169,27 @@ def test_a_session_after_the_window_is_not_planned(days):
     assert dropped == []
 
 
+def test_a_start_in_the_year_9999_is_outside_the_window():
+    # The last start that a datetime holds. Its end time would overflow, so the window test must come first.
+    last = at(31, 23, 59, month=12).replace(year=9999)
+    far = make_race(
+        season=9999,
+        round_number=1,
+        fp1=last,
+        fp2=last,
+        fp3=last,
+        qualifying=last,
+        sprint=last,
+        sprint_qualifying=last,
+        start=last,
+    )
+
+    jobs = plan(abu_dhabi_weekend(), far)
+
+    assert jobs == plan(abu_dhabi_weekend())
+    assert len(jobs) == 5
+
+
 def test_a_missing_session_gives_no_job_and_the_plan_is_in_fire_order():
     first = make_race(round_number=10, fp3=at(5, 10, 30), start=at(6, 13))
     second = make_race(round_number=5, fp1=at(4, 9, 30), start=at(6, 13))
