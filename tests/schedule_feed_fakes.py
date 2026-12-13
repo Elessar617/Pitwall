@@ -1,10 +1,11 @@
 """Fakes of the feed recorder scheduler tests: a fixed clock and zone, a race maker and the guard against the real world."""
 
+import io
 import os
 import plistlib
 import socket
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -71,6 +72,45 @@ def no_real_world(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Temp
     monkeypatch.setattr(os, "system", _refuse("os.system"))
     monkeypatch.setattr(socket.socket, "connect", _refuse("socket.socket.connect"))
     return home
+
+
+class BrokenStdout(io.TextIOBase):
+    """A stdout whose reader is gone. The first `write` or the first `flush` raises BrokenPipeError, as a pipe to `head` does."""
+
+    def __init__(self, fails_on: str) -> None:
+        super().__init__()
+        self.fails_on = fails_on
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        if self.fails_on == "write":
+            raise BrokenPipeError
+        return len(text)
+
+    def flush(self) -> None:
+        if self.fails_on == "flush":
+            raise BrokenPipeError
+
+    def close(self) -> None:
+        # The close of a garbage-collected stream calls flush, and a failure there would be an unraisable error.
+        self.fails_on = ""
+        super().close()
+
+
+def closed_stringio() -> io.StringIO:
+    stream = io.StringIO()
+    stream.close()
+    return stream
+
+
+# One way to close stdout for each id: a broken pipe at the write, a broken pipe at the flush and a closed stream.
+CLOSED_STDOUTS: dict[str, Callable[[], io.TextIOBase]] = {
+    "BrokenPipeError": lambda: BrokenStdout("write"),
+    "flush-BrokenPipeError": lambda: BrokenStdout("flush"),
+    "closed-stream": closed_stringio,
+}
 
 
 class FakeLaunchctl:

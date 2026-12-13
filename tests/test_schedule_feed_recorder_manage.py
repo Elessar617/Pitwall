@@ -2,12 +2,14 @@
 
 import json
 import plistlib
+import sys
 from pathlib import Path
 
 import pytest
 import schedule_feed_recorder as sched
 from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by name
     UID,
+    BrokenStdout,
     World,
     at,
     make_race,
@@ -307,3 +309,28 @@ def test_uninstall_of_one_label_keeps_the_other_jobs(tmp_path, capsys):
     assert [path.name for path in world.plist_files()] == [f"{QUALIFYING}.plist"]
     assert list(world.launchctl.states) == [QUALIFYING]
     assert world.launchctl.calls[0] == ["print", f"gui/{UID}/{RACE}"]
+
+
+THREE_JOBS = ("uninstall", "status", "status-with-a-bad-job")
+CLOSED_OUTPUT_LINE = error_line("the output closed before all rows printed")
+
+
+@pytest.mark.parametrize("case", THREE_JOBS)
+def test_status_and_uninstall_go_on_when_the_output_closes(tmp_path, capsys, monkeypatch, case):
+    world = World(tmp_path, [make_race(fp1=at(4, 9, 30), qualifying=at(5, 14), start=at(6, 13))])
+    assert world.main("install") == 0
+    world.launchctl.calls.clear()
+    capsys.readouterr()
+    if case == "status-with-a-bad-job":
+        break_garbage(world, RACE)
+    monkeypatch.setattr(sys, "stdout", BrokenStdout("write"))
+
+    code = world.main("uninstall" if case == "uninstall" else "status")
+
+    assert capsys.readouterr().err == CLOSED_OUTPUT_LINE
+    if case == "uninstall":
+        assert (code, world.plist_files(), world.launchctl.states) == (74, [], {})
+        return
+    reads = 2 if case == "status-with-a-bad-job" else 3
+    assert world.launchctl.verbs() == ["print"] * reads
+    assert code == (1 if case == "status-with-a-bad-job" else 74)

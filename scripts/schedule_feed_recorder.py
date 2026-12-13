@@ -19,7 +19,7 @@ launchd reads the start time as local wall-clock time. After a time-zone change,
 Each command prints one JSON line for each job on stdout. The recorder output of a job goes to
 data/live-validation/feed/<date>-<session>, and its logs go to data/live-validation/feed/logs. Exit codes:
 
-    0 done, 1 launchd refused a job or a job could not be stored or `status` found a bad job, 2 usage, 3 nothing to do, 4 the schedule could not be read, 70 internal error
+    0 done, 1 launchd refused a job or a job could not be stored or `status` found a bad job, 2 usage, 3 nothing to do, 4 the schedule could not be read, 70 internal error, 74 the output closed before all rows printed
 
 Only the owner runs this script on a Mac. A test never runs launchctl or caffeinate.
 """
@@ -56,9 +56,10 @@ EXIT_USAGE = 2
 EXIT_NOTHING = 3
 EXIT_SCHEDULE = 4
 EXIT_INTERNAL = 70
+EXIT_OUTPUT = 74
 EXIT_CODES_TEXT = (
     "0 done, 1 launchd refused a job or a job could not be stored or `status` found a bad job, 2 usage, "
-    "3 nothing to do, 4 the schedule could not be read, 70 internal error"
+    "3 nothing to do, 4 the schedule could not be read, 70 internal error, 74 the output closed before all rows printed"
 )
 CAFFEINATE = "/usr/bin/caffeinate"
 LAUNCHCTL = "/bin/launchctl"
@@ -166,6 +167,29 @@ class Job:
 def _say(text: str) -> None:
     """Write one line to stderr, in the form of each message of this script."""
     print(f"{PROGRAM}: {text}", file=sys.stderr)
+
+
+class Output:
+    """The JSON rows of one run on stdout. A write that fails ends the rows, and the run goes on with its work.
+
+    A closed pipe (`install | head`) or a closed stream must not leave a job loaded with no row, or stop the jobs
+    after it. `main` makes one Output for each run, so no state outlives the run.
+    """
+
+    def __init__(self) -> None:
+        self.failed = False
+
+    def row(self, row: dict[str, Any]) -> None:
+        """Write one row and flush it. A failed write or flush marks the output as closed, and later rows are dropped."""
+        if self.failed:
+            return
+        text = json.dumps(row)
+        # `sys.stdout` is read here and not at import, because a test or a caller can replace it.
+        try:
+            sys.stdout.write(text + "\n")
+            sys.stdout.flush()
+        except (OSError, ValueError):  # BrokenPipeError is an OSError, and a closed stream raises ValueError.
+            self.failed = True
 
 
 def floor_minute(moment: datetime) -> datetime:
@@ -419,7 +443,7 @@ def _job_row(env: Env, job: Job, action: str) -> dict[str, Any]:
     return row
 
 
-def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool) -> int:
+def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool, out: Output) -> int:
     """Install the jobs in order and print one row for each. One bad property list installs nothing."""
     payloads = [render_plist(env, job) for job in jobs]
     if not dry_run and not env.host.python.exists():
@@ -427,11 +451,11 @@ def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool) -> int:
         return EXIT_USAGE
     for job, payload in zip(jobs, payloads, strict=True):
         action = "would-install" if dry_run else install_job(env, job, payload)
-        print(json.dumps(_job_row(env, job, action)))
+        out.row(_job_row(env, job, action))
     return EXIT_DONE
 
 
-def cmd_install(env: Env, args: argparse.Namespace) -> int:
+def cmd_install(env: Env, args: argparse.Namespace, out: Output) -> int:
     """Install one job for each session that starts in the next days or is live now."""
     now = env.clock()
     # Bound: at most two years, so at most two seasons are read.
@@ -446,15 +470,15 @@ def cmd_install(env: Env, args: argparse.Namespace) -> int:
             f"{len(jobs)} sessions start in the next {args.days} days, the limit is {MAX_JOBS} jobs, so use a smaller --days"
         )
         return EXIT_USAGE
-    return _install_all(env, jobs, args.dry_run)
+    return _install_all(env, jobs, args.dry_run, out)
 
 
-def cmd_selftest(env: Env, args: argparse.Namespace) -> int:
+def cmd_selftest(env: Env, args: argparse.Namespace, out: Output) -> int:
     """Install one job that fires in a few minutes, records for SELFTEST_RECORD_S and removes itself."""
     fire = ceil_minute(env.clock().astimezone(UTC) + timedelta(minutes=args.in_minutes))
     end = fire + timedelta(seconds=SELFTEST_RECORD_S)
     job = Job(SELFTEST_LABEL, "selftest", None, None, fire, end, f"selftest-{fire:%Y%m%dT%H%MZ}")
-    return _install_all(env, [job], args.dry_run)
+    return _install_all(env, [job], args.dry_run, out)
 
 
 def installed_labels(host: Host) -> tuple[list[str], bool]:
@@ -527,14 +551,14 @@ def _list_labels(env: Env) -> tuple[list[str], bool]:
     return labels, truncated
 
 
-def cmd_status(env: Env, args: argparse.Namespace) -> int:
+def cmd_status(env: Env, args: argparse.Namespace, out: Output) -> int:
     """Print one row for each installed job. A bad job or a list that was cut gives exit 1."""
     labels, truncated = _list_labels(env)
     broken = truncated
     for label in labels:
         row = _status_row(env, label)
         broken = broken or "error" in row
-        print(json.dumps(row))
+        out.row(row)
     return EXIT_LAUNCHD if broken else EXIT_DONE
 
 
@@ -551,7 +575,7 @@ def uninstall_job(env: Env, label: str) -> str:
     return "removed" if had_file or state != "absent" else "absent"
 
 
-def cmd_uninstall(env: Env, args: argparse.Namespace) -> int:
+def cmd_uninstall(env: Env, args: argparse.Namespace, out: Output) -> int:
     """Remove the named jobs, or each installed job. A failed job does not stop the others."""
     labels, truncated = (args.labels, False) if args.labels else _list_labels(env)
     failed = truncated
@@ -562,11 +586,11 @@ def cmd_uninstall(env: Env, args: argparse.Namespace) -> int:
             _say(f"{label}: {exc}")
             failed = True
             continue
-        print(json.dumps({"action": action, "label": label}))
+        out.row({"action": action, "label": label})
     return EXIT_LAUNCHD if failed else EXIT_DONE
 
 
-COMMANDS: dict[str, Callable[[Env, argparse.Namespace], int]] = {
+COMMANDS: dict[str, Callable[[Env, argparse.Namespace, Output], int]] = {
     "install": cmd_install,
     "selftest": cmd_selftest,
     "status": cmd_status,
@@ -642,23 +666,51 @@ def real_env() -> Env:
     )
 
 
-def main(argv: Sequence[str] | None = None, env: Env | None = None) -> int:
-    """Run one command. A ScheduleError gives the exit code of its class, and a crash gives 70 with its traceback.
-
-    KeyboardInterrupt and SystemExit are not Exceptions, so they pass through with no exit code of the table.
-    """
-    args = parse_args(sys.argv[1:] if argv is None else argv)
-    if env is None and sys.platform != "darwin":
-        _say("launchd is a macOS service, this system is not macOS")
-        return EXIT_USAGE
+def _run_command(args: argparse.Namespace, env: Env | None, out: Output) -> int:
+    """Run the command and map a failure to its exit code."""
     try:
-        return COMMANDS[args.command](env or real_env(), args)
+        return COMMANDS[args.command](env or real_env(), args, out)
     except ScheduleError as exc:
         _say(str(exc))
         return exc.exit_code
     except Exception:  # Last resort: Python would exit 1, and 1 means a refused job here.
         traceback.print_exc()
         return EXIT_INTERNAL
+
+
+def _silence_stdout() -> None:
+    """Point the stdout descriptor at the null device, so the last flush of Python at exit cannot fail.
+
+    A stream with no descriptor (a test replaces it) has nothing to point, so the act is skipped.
+    """
+    try:
+        descriptor = sys.stdout.fileno()
+    except (OSError, ValueError):
+        return
+    null = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(null, descriptor)
+    finally:
+        os.close(null)
+
+
+def main(argv: Sequence[str] | None = None, env: Env | None = None) -> int:
+    """Run one command. A ScheduleError gives the exit code of its class, and a crash gives 70 with its traceback.
+
+    KeyboardInterrupt and SystemExit are not Exceptions, so they pass through with no exit code of the table.
+    A command that finished while its output was closed gives EXIT_OUTPUT, unless it gave a code that is not 0.
+    """
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    if env is None and sys.platform != "darwin":
+        _say("launchd is a macOS service, this system is not macOS")
+        return EXIT_USAGE
+    out = Output()
+    code = _run_command(args, env, out)
+    if not out.failed:
+        return code
+    _say("the output closed before all rows printed")
+    _silence_stdout()
+    return EXIT_OUTPUT if code == EXIT_DONE else code
 
 
 if __name__ == "__main__":

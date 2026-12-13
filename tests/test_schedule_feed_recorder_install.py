@@ -4,6 +4,7 @@ import json
 import os
 import plistlib
 import stat
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -13,8 +14,10 @@ import httpx
 import pytest
 import schedule_feed_recorder as sched
 from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by name
+    CLOSED_STDOUTS,
     UID,
     World,
+    abu_dhabi_weekend,
     at,
     make_race,
     no_real_world,
@@ -413,3 +416,18 @@ def test_selftest_records_for_60_seconds_and_takes_its_limits(tmp_path, capsys, 
         assert not world.agents.exists()
     (world.repo / ".venv" / "bin" / "python").unlink()
     assert world.main("selftest", *option) == (0 if option == ["--dry-run"] else 2)
+
+
+@pytest.mark.parametrize("make_stdout", CLOSED_STDOUTS.values(), ids=CLOSED_STDOUTS.keys())
+def test_install_goes_on_when_the_output_closes(tmp_path, capsys, monkeypatch, make_stdout):
+    world = World(tmp_path, [abu_dhabi_weekend()])
+    monkeypatch.setattr(sys, "stdout", make_stdout())
+
+    code = world.main("install")
+
+    shown = capsys.readouterr().err
+    assert world.launchctl.verbs().count("bootstrap") == 5
+    assert len(world.plist_files()) == 5
+    assert shown == error_line("the output closed before all rows printed")
+    assert "Traceback" not in shown
+    assert code == 74

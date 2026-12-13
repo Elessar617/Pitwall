@@ -15,6 +15,7 @@ import pytest
 import schedule_feed_recorder as sched
 from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by name
     UID,
+    BrokenStdout,
     World,
     at,
     make_race,
@@ -314,10 +315,11 @@ EXIT_CAUSES = {
     "nothing-to-do": 3,
     "schedule-unreadable": 4,
     "internal-error": 70,
+    "output-closed": 74,
 }
 
 
-def make_cause(tmp_path: Path, cause: str) -> tuple[sched.Env, int]:
+def make_cause(tmp_path: Path, cause: str, monkeypatch: pytest.MonkeyPatch) -> tuple[sched.Env, int]:
     """One world for each documented exit code, with the cause of that code. Return the env and the code."""
     world = race_world(tmp_path)
     if cause == "launchd-refused":
@@ -327,6 +329,8 @@ def make_cause(tmp_path: Path, cause: str) -> tuple[sched.Env, int]:
     if cause == "nothing-to-do":
         world.races = []
     env = world.env()
+    if cause == "output-closed":
+        monkeypatch.setattr(sys, "stdout", BrokenStdout("write"))
     if cause == "schedule-unreadable":
         env = replace(env, fetch=raising(sched.ScheduleReadError("the schedule is gone")))
     if cause == "internal-error":
@@ -335,8 +339,8 @@ def make_cause(tmp_path: Path, cause: str) -> tuple[sched.Env, int]:
 
 
 @pytest.mark.parametrize("cause", EXIT_CAUSES.keys())
-def test_the_exit_code_table_is_complete(tmp_path, capsys, cause):
-    env, code = make_cause(tmp_path, cause)
+def test_the_exit_code_table_is_complete(tmp_path, capsys, monkeypatch, cause):
+    env, code = make_cause(tmp_path, cause, monkeypatch)
 
     assert sched.main(["install"], env) == code
     assert (
@@ -348,6 +352,7 @@ def test_the_exit_code_table_is_complete(tmp_path, capsys, cause):
             3: sched.EXIT_NOTHING,
             4: sched.EXIT_SCHEDULE,
             70: sched.EXIT_INTERNAL,
+            74: sched.EXIT_OUTPUT,
         }[code]
     )
     assert f"{code} " in sched.EXIT_CODES_TEXT
