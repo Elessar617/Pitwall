@@ -350,3 +350,22 @@ def test_parse_track_and_the_model_give_the_same_error(outline):
         _model(outline)
 
     assert str(from_parse.value) == str(from_model.value) == OUTLINE_ERROR
+
+
+def test_a_track_model_keeps_no_list():
+    base = parse_track(valid_track_dict())
+    layout = [2, 2]
+    outline = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]]
+    lines = list(base.lines)
+
+    model = TrackModel(base.key, base.lap_length_m, layout, outline, lines)  # ty: ignore[invalid-argument-type] - the test hands lists to the constructor on purpose
+    layout.append(9)
+    outline[0][0] = 5.0
+    outline.clear()
+    lines.clear()
+
+    assert (type(model.layout), type(model.outline), type(model.lines)) == (tuple, tuple, tuple)
+    assert all(type(point) is tuple for point in model.outline)
+    assert model == base
+    assert isinstance(hash(model), int)
+    assert model.outline == ((0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0))

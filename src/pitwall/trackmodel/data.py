@@ -59,7 +59,11 @@ class TrackModel:
         """Refuse an outline that `draw_points` or `point_at` cannot draw, and a lap length that `point_at` cannot divide by.
 
         Raise TrackDataError. This is the check that `parse_track` runs, so no TrackModel can exist that cannot be drawn.
+
+        The fields become tuples first (the layout, the outline, each point and the lines), so the checked data is
+        the stored data, a later change to a list of the caller changes nothing, and `hash(model)` works.
         """
+        self._store_tuples()
         field = "outline"
         try:
             _check_outline(self.outline)
@@ -71,6 +75,20 @@ class TrackModel:
             failed = False
         if failed:
             raise _bad(field)
+
+    def _store_tuples(self) -> None:
+        outline = _tuple_of(self.outline)
+        if isinstance(outline, tuple):
+            outline = tuple(_tuple_of(point) for point in outline)
+        # A frozen dataclass needs object.__setattr__ here. The values are stored once, before any check or use.
+        object.__setattr__(self, "layout", _tuple_of(self.layout))
+        object.__setattr__(self, "outline", outline)
+        object.__setattr__(self, "lines", _tuple_of(self.lines))
+
+
+def _tuple_of(value: Any) -> Any:
+    """Return a list or a tuple as a tuple. Any other value stays as it is, and the check refuses it."""
+    return tuple(value) if isinstance(value, list | tuple) else value
 
 
 def _bad(field: str) -> TrackDataError:
