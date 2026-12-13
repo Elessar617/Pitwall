@@ -206,9 +206,11 @@ def _start_with_popen() -> None:
     subprocess.Popen([NO_PROGRAM])  # noqa: S603 - the program does not exist and the guard stops the call
 
 
-def _spawn_with_spawnv() -> None:
-    # `os.spawnv` copies the test process with `os.fork`, so the guard of `os.fork` is the one that must stop it.
-    os.spawnv(os.P_WAIT, NO_PROGRAM, [NO_PROGRAM])  # noqa: S606 - the program does not exist and the guard stops the call
+def _check_the_fork_guard() -> None:
+    # No test calls `os.fork`, because at the parent it copies the test process. The guard is a refusal function,
+    # so the identity check pins it. Each `os.spawn*` function calls `os.fork`, so this guard stops them all.
+    assert os.fork.__name__ == "refuse"
+    pytest.fail("the fork guard is in place, as the real world check of this test needs")
 
 
 def _replace_with_execv() -> None:
@@ -246,7 +248,7 @@ REACHES = {
     "socket.getaddrinfo": lambda: socket.getaddrinfo("localhost", 9),
     "socket.create_connection": _connect_with_create_connection,
     "socket.connect_ex": _connect_ex_with_a_socket,
-    "os.spawnv": _spawn_with_spawnv,
+    "os.fork": _check_the_fork_guard,
     "os.execv": _replace_with_execv,
     "os.execve": _replace_with_execve,
     "socket.gethostbyname": lambda: socket.gethostbyname("localhost"),
