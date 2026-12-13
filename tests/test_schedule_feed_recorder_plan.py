@@ -268,6 +268,17 @@ def race_job():
     return plan(make_race(start=at(6, 13)))[0]
 
 
+def test_two_fire_times_of_the_fall_back_night_give_the_same_interval():
+    new_york = ZoneInfo("America/New_York")
+    first, second = at(1, 5, 30, month=11), at(1, 6, 30, month=11)
+
+    # At the end of daylight saving 01:30 occurs two times, one hour apart: fold 0 is EDT and fold 1 is EST.
+    assert [first.astimezone(new_york).fold, second.astimezone(new_york).fold] == [0, 1]
+    assert [first.astimezone(new_york).hour, second.astimezone(new_york).hour] == [1, 1]
+    assert sched.calendar_interval(first, new_york) == {"Month": 11, "Day": 1, "Hour": 1, "Minute": 30}
+    assert sched.calendar_interval(second, new_york) == sched.calendar_interval(first, new_york)
+
+
 def test_the_property_list_has_exactly_these_keys_and_values(tmp_path):
     host = host_of(tmp_path)
     job = race_job()

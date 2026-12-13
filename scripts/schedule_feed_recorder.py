@@ -258,7 +258,12 @@ def plan_jobs(races: Sequence[Race], now: datetime, days: int) -> list[Job]:
 
 
 def calendar_interval(fire_at: datetime, tz: tzinfo | None = None) -> dict[str, int]:
-    """The launchd start time. launchd reads it as local wall-clock time, so the date of the fire time sets the offset."""
+    """The launchd start time. launchd reads it as local wall-clock time, so the date of the fire time sets the offset.
+
+    At the end of daylight saving one hour of local time occurs two times. A fire time in the second occurrence gives the
+    same fields as one hour before it. launchd fires at the first occurrence, so that job can start up to one hour early.
+    The recorder then records the extra hour and stops at its UTC end time.
+    """
     local = fire_at.astimezone(tz)
     return {"Month": local.month, "Day": local.day, "Hour": local.hour, "Minute": local.minute}
 
