@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -206,11 +207,12 @@ def _start_with_popen() -> None:
     subprocess.Popen([NO_PROGRAM])  # noqa: S603 - the program does not exist and the guard stops the call
 
 
-def _check_the_fork_guard() -> None:
-    # No test calls `os.fork`, because at the parent it copies the test process. The guard is a refusal function,
-    # so the identity check pins it. Each `os.spawn*` function calls `os.fork`, so this guard stops them all.
+def _call_fork() -> None:
+    # A real `os.fork` at the parent copies the test process. So the call stands after the identity check: the guard
+    # is a refusal function with the name `refuse`, and only then is the call safe. Each `os.spawn*` function calls
+    # `os.fork`, so this guard stops them all.
     assert os.fork.__name__ == "refuse"
-    pytest.fail("the fork guard is in place, as the real world check of this test needs")
+    os.fork()
 
 
 def _replace_with_execv() -> None:
@@ -237,30 +239,33 @@ def _connect_with_create_connection() -> None:
     socket.create_connection(("127.0.0.1", 9))
 
 
-# Each reach uses arguments that stay on this Mac: no program of that name exists, and the name and the address are the loopback.
+# Each id holds the name of the guard that its reach must hit, and the reach. The refusal text of the guard holds that
+# name, so a guard that stands on the wrong line is seen. A reach uses arguments that stay on this Mac: no program of
+# that name exists, and the name and the address are the loopback.
 REACHES = {
-    "run_launchctl": lambda: sched.run_launchctl(["print", STATE_TARGET]),
-    "subprocess.run": _run_with_subprocess,
-    "subprocess.Popen": _start_with_popen,
-    "socket.connect": _connect_with_a_socket,
-    "os.posix_spawn": lambda: os.posix_spawn(NO_PROGRAM, [NO_PROGRAM], {}),
-    "os.posix_spawnp": lambda: os.posix_spawnp(NO_PROGRAM, [NO_PROGRAM], {}),
-    "socket.getaddrinfo": lambda: socket.getaddrinfo("localhost", 9),
-    "socket.create_connection": _connect_with_create_connection,
-    "socket.connect_ex": _connect_ex_with_a_socket,
-    "os.fork": _check_the_fork_guard,
-    "os.execv": _replace_with_execv,
-    "os.execve": _replace_with_execve,
-    "socket.gethostbyname": lambda: socket.gethostbyname("localhost"),
-    "socket.gethostbyname_ex": lambda: socket.gethostbyname_ex("localhost"),
-    "socket.gethostbyaddr": lambda: socket.gethostbyaddr("127.0.0.1"),
-    "socket.getnameinfo": lambda: socket.getnameinfo(("127.0.0.1", 9), 0),
+    "run_launchctl": ("subprocess.run", lambda: sched.run_launchctl(["print", STATE_TARGET])),
+    "subprocess.run": ("subprocess.run", _run_with_subprocess),
+    "subprocess.Popen": ("subprocess.Popen", _start_with_popen),
+    "socket.connect": ("socket.socket.connect", _connect_with_a_socket),
+    "os.posix_spawn": ("os.posix_spawn", lambda: os.posix_spawn(NO_PROGRAM, [NO_PROGRAM], {})),
+    "os.posix_spawnp": ("os.posix_spawnp", lambda: os.posix_spawnp(NO_PROGRAM, [NO_PROGRAM], {})),
+    "socket.getaddrinfo": ("socket.getaddrinfo", lambda: socket.getaddrinfo("localhost", 9)),
+    "socket.create_connection": ("socket.create_connection", _connect_with_create_connection),
+    "socket.connect_ex": ("socket.socket.connect_ex", _connect_ex_with_a_socket),
+    "os.fork": ("os.fork", _call_fork),
+    "os.execv": ("os.execv", _replace_with_execv),
+    "os.execve": ("os.execve", _replace_with_execve),
+    "socket.gethostbyname": ("socket.gethostbyname", lambda: socket.gethostbyname("localhost")),
+    "socket.gethostbyname_ex": ("socket.gethostbyname_ex", lambda: socket.gethostbyname_ex("localhost")),
+    "socket.gethostbyaddr": ("socket.gethostbyaddr", lambda: socket.gethostbyaddr("127.0.0.1")),
+    "socket.getnameinfo": ("socket.getnameinfo", lambda: socket.getnameinfo(("127.0.0.1", 9), 0)),
 }
 
 
-@pytest.mark.parametrize("reach", REACHES.values(), ids=REACHES.keys())
-def test_a_command_path_that_reaches_the_real_world_fails_the_test(reach):
-    with pytest.raises(pytest.fail.Exception, match="the real world"):
+@pytest.mark.parametrize(("guard", "reach"), REACHES.values(), ids=REACHES.keys())
+def test_a_command_path_that_reaches_the_real_world_fails_the_test(guard, reach):
+    refusal = rf"\Aa test reached the real world through {re.escape(guard)}\Z"
+    with pytest.raises(pytest.fail.Exception, match=refusal):
         reach()
 
 
