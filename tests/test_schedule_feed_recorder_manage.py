@@ -349,3 +349,45 @@ def test_a_job_file_with_a_label_of_129_characters_is_not_a_job(tmp_path, capsys
     assert (status, uninstall) == (0, 0)
     assert listed == [QUALIFYING, RACE]
     assert world.plist_files() == [too_long]
+
+
+def test_uninstall_of_a_label_that_launchd_holds_with_no_file_gives_removed(tmp_path, capsys):
+    world = World(tmp_path)
+    world.launchctl.states[RACE] = "idle"
+
+    code = world.main("uninstall", RACE)
+
+    assert code == 0
+    assert rows(capsys) == [{"action": "removed", "label": RACE}]
+    assert world.launchctl.states == {}
+
+
+def test_uninstall_of_the_whole_list_stops_at_the_cap_and_exits_1(tmp_path, capsys):
+    world = World(tmp_path)
+    world.agents.mkdir()
+    names = [f"{PREFIX}{1000 + number}-1-race" for number in range(sched.MAX_LISTED_JOBS + 1)]
+    for name in names:
+        (world.agents / f"{name}.plist").write_bytes(b"x")
+
+    code = world.main("uninstall")
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert rows_of(captured.out) == [{"action": "removed", "label": name} for name in names[:-1]]
+    assert captured.err == error_line("more than 200 jobs are installed, the list holds the first 200")
+    assert [path.stem for path in world.plist_files()] == [names[-1]]
+
+
+def test_a_file_named_like_a_job_with_more_text_is_not_a_job(tmp_path, capsys):
+    world = weekend_world(tmp_path)
+    capsys.readouterr()
+    old_copy = world.agents / f"{PREFIX}2026-1-race.old.plist"
+    old_copy.write_bytes((world.agents / f"{RACE}.plist").read_bytes())
+
+    status = world.main("status")
+    listed = [row["label"] for row in rows(capsys)]
+    uninstall = world.main("uninstall")
+
+    assert (status, uninstall) == (0, 0)
+    assert listed == [QUALIFYING, RACE]
+    assert world.plist_files() == [old_copy]

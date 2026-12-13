@@ -250,6 +250,9 @@ DAYS_TEXT = "argument --days: must be a whole number from 1 to 30"
 MINUTES_TEXT = "argument --in-minutes: must be a whole number from 1 to 60"
 LABEL_TEXT = "argument LABEL: not a feed recorder job label"
 PREFIX = "dev.pitwall.feed-recorder."
+# int() reads each of these as 3, so only a pattern with [0-9] refuses them.
+ARABIC_INDIC_3 = "\u0663"
+FULLWIDTH_3 = "\uff13"
 ARABIC_INDIC_2026 = "".join(chr(0x0660 + int(digit)) for digit in "2026")
 BAD_ARGUMENTS = {
     "days-0": (["install", "--days", "0"], DAYS_TEXT),
@@ -261,6 +264,10 @@ BAD_ARGUMENTS = {
     "minutes-0": (["selftest", "--in-minutes", "0"], MINUTES_TEXT),
     "minutes-61": (["selftest", "--in-minutes", "61"], MINUTES_TEXT),
     "minutes-abc": (["selftest", "--in-minutes", "abc"], MINUTES_TEXT),
+    "days-arabic-indic-digit": (["install", "--days", ARABIC_INDIC_3], DAYS_TEXT),
+    "days-fullwidth-digit": (["install", "--days", FULLWIDTH_3], DAYS_TEXT),
+    "minutes-arabic-indic-digit": (["selftest", "--in-minutes", ARABIC_INDIC_3], MINUTES_TEXT),
+    "minutes-fullwidth-digit": (["selftest", "--in-minutes", FULLWIDTH_3], MINUTES_TEXT),
     "label-other-prefix": (["uninstall", "dev.pitwall.live-probe.2026-23-race"], LABEL_TEXT),
     "label-upper-case": (["uninstall", f"{PREFIX}2026-23-Race"], LABEL_TEXT),
     "label-dot-dot-slash": (["uninstall", "../x"], LABEL_TEXT),

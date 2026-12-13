@@ -183,6 +183,17 @@ def test_a_missing_session_gives_no_job_and_the_plan_is_in_fire_order():
     ]
 
 
+@pytest.mark.parametrize("races_flipped", [False, True], ids=["races-in-label-order", "races-in-the-other-order"])
+def test_two_jobs_with_one_fire_time_come_in_label_order(races_flipped):
+    ten = make_race(round_number=10, start=at(6, 13))
+    five = make_race(round_number=5, start=at(6, 13))
+
+    jobs = plan(five, ten) if races_flipped else plan(ten, five)
+
+    assert jobs[0].fire_at == jobs[1].fire_at
+    assert [job.label for job in jobs] == [f"{PREFIX}2026-10-race", f"{PREFIX}2026-5-race"]
+
+
 @pytest.mark.parametrize(
     ("season", "round_number"),
     [(1949, 1), (10000, 1), (2026, 0), (2026, 100), (2026, -1)],
