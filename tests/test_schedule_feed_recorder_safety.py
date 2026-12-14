@@ -259,7 +259,7 @@ def _call_forkpty() -> None:
 
 
 def _run_with_os_system() -> None:
-    os.system(NO_PROGRAM)  # noqa: S605 - the program does not exist and the guard stops the call
+    os.system(NO_PROGRAM)  # noqa: S605 - the program does not exist and the guard stops the call  # ty: ignore[deprecated]
 
 
 def _replace_with_execv() -> None:
