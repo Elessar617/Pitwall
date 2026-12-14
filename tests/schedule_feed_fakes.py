@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import schedule_feed_recorder as sched
+import schedule_feed_refresh as refresh_script
 
 from pitwall.models import Circuit, Race
 
@@ -203,6 +204,7 @@ class World:
         (self.repo / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
         (self.repo / "scripts").mkdir()
         (self.repo / "scripts" / "record_feed.py").write_text("", encoding="utf-8")
+        (self.repo / "scripts" / "schedule_feed_recorder.py").write_text("", encoding="utf-8")
         self.agents = tmp_path / "LaunchAgents"
         self.launchctl = FakeLaunchctl()
         self.races = list(races)
@@ -229,6 +231,9 @@ class World:
 
     def main(self, *argv: str) -> int:
         return sched.main(list(argv), self.env())
+
+    def refresh(self, *argv: str) -> int:
+        return refresh_script.main(list(argv), self.env())
 
     def plist_files(self) -> list[Path]:
         return sorted(self.agents.glob("*")) if self.agents.exists() else []

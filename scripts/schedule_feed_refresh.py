@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Install one launchd job, the refresh job. The job runs `schedule_feed_recorder.py install` every 3 hours.
+
+    uv run python scripts/schedule_feed_refresh.py install            # install the refresh job, and run it at once
+    uv run python scripts/schedule_feed_refresh.py install --dry-run  # show the job, change nothing
+    uv run python scripts/schedule_feed_refresh.py uninstall
+
+The refresh job is a launchd user agent that runs at 00:00, 03:00 and so on, and at each login. Each run installs the
+recorder jobs of the next 7 days, so no person runs `schedule_feed_recorder.py install` before a race weekend.
+A launch agent runs only while its user is logged in. The job runs the scheduler under `python -I`, and this script is
+not a job program: it imports the scheduler as a sibling module, so run it without `-I`.
+
+Each command prints one JSON line for each job on stdout. The logs of the jobs go to data/live-validation/feed/logs.
+Exit codes:
+
+    0 done, 1 launchd refused a job or a job file could not be stored or deleted or `status` found a bad job, 2 usage, 70 internal error, 74 the output closed before all rows printed
+
+Only the owner runs this script on a Mac. A test never runs launchctl or caffeinate.
+"""
+
+import argparse
+import plistlib
+import sys
+import traceback
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, NoReturn
+
+import schedule_feed_recorder as sched
+
+PROGRAM = "schedule_feed_refresh"
+EXIT_CODES_TEXT = (
+    "0 done, 1 launchd refused a job or a job file could not be stored or deleted or `status` found a bad job, "
+    "2 usage, 70 internal error, 74 the output closed before all rows printed"
+)
+REFRESH_LABEL = "dev.pitwall.feed-refresh"
+SELFTEST_LABEL = "dev.pitwall.feed-refresh.selftest"
+# Bound: at most 8 calendar runs each day, plus one run for each login and each bootstrap. No entry is in hour 1 or 2,
+# where a change of daylight saving can skip or repeat a run.
+RUN_HOURS = (0, 3, 6, 9, 12, 15, 18, 21)
+RUN_MINUTE = 0
+# The window of each run: the scheduler plans at most `sched.MAX_JOBS` jobs for it. Not `sched.DEFAULT_DAYS`, so a change
+# of that default does not change the job.
+REFRESH_DAYS = 7
+RUNS_LOCAL = [f"{hour:02d}:{RUN_MINUTE:02d}" for hour in RUN_HOURS]
+# The err log keeps no stdout: the rows of `unchanged` jobs would fill the file at 8 or more runs each day.
+NO_STDOUT = "/dev/null"
+
+
+def _say(text: str) -> None:
+    """Write one line to stderr, in the form of each message of this script."""
+    sched.write_stderr(f"{PROGRAM}: {text}\n")
+
+
+def _scheduler(host: sched.Host) -> Path:
+    return host.repo / "scripts" / "schedule_feed_recorder.py"
+
+
+def _log_path(host: sched.Host, label: str, stream: str) -> str:
+    return str(host.log_dir / f"{label}.{stream}.log")
+
+
+def build_plist(host: sched.Host) -> dict[str, Any]:
+    """The property list of the refresh job. It has no `LaunchOnlyOnce`, because the job runs many times."""
+    return {
+        "Label": REFRESH_LABEL,
+        "ProgramArguments": [
+            sched.CAFFEINATE,
+            "-is",
+            str(host.python),
+            "-I",
+            str(_scheduler(host)),
+            "install",
+            "--days",
+            str(REFRESH_DAYS),
+        ],
+        "StartCalendarInterval": [{"Hour": hour, "Minute": RUN_MINUTE} for hour in RUN_HOURS],
+        "RunAtLoad": True,
+        "WorkingDirectory": str(host.repo),
+        "StandardOutPath": NO_STDOUT,
+        "StandardErrorPath": _log_path(host, REFRESH_LABEL, "err"),
+        "KeepAlive": False,
+    }
+
+
+def _render(label: str, plist: dict[str, Any]) -> bytes:
+    """The bytes of a property list, or a PlistError that names the job."""
+    try:
+        return plistlib.dumps(plist)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise sched.PlistError(f"{label} cannot be stored in a property list: {exc}") from exc  # noqa: TRY003 - names the job
+
+
+def _check_checkout(host: sched.Host) -> None:
+    """Refuse a checkout that cannot run the job. Bound: one pass over two paths, the Python first."""
+    problems = (
+        (host.python, f"no project Python at {host.python}, run `uv sync` in the checkout"),
+        (_scheduler(host), f"no scheduler at {_scheduler(host)}, the checkout is incomplete"),
+    )
+    for path, text in problems:
+        if not path.exists():
+            raise sched.UsageError(text)
+
+
+def cmd_install(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> int:
+    """Install the refresh job, or show it. The first run starts when the job loads."""
+    payload = _render(REFRESH_LABEL, build_plist(env.host))
+    if not args.dry_run:
+        _check_checkout(env.host)
+    action = "would-install" if args.dry_run else sched.install_job(env, REFRESH_LABEL, payload)
+    out.row({"action": action, "label": REFRESH_LABEL, "runs_local": RUNS_LOCAL})
+    return sched.EXIT_DONE
+
+
+def cmd_uninstall(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> int:
+    """Remove the refresh job first, then the selftest job. A failed label does not stop the other.
+
+    The refresh job goes first, because a live refresh job plans new recorder jobs at its next run.
+    """
+    failed = False
+    for label in (REFRESH_LABEL, SELFTEST_LABEL):
+        try:
+            action = "would-remove" if args.dry_run else sched.uninstall_job(env, label)
+        except (sched.LaunchdError, OSError) as exc:
+            _say(f"{label}: {exc}")
+            failed = True
+            continue
+        out.row({"action": action, "label": label})
+    return sched.EXIT_LAUNCHD if failed else sched.EXIT_DONE
+
+
+COMMANDS: dict[str, Callable[[sched.Env, argparse.Namespace, sched.Output], int]] = {
+    "install": cmd_install,
+    "uninstall": cmd_uninstall,
+}
+
+
+class _Parser(argparse.ArgumentParser):
+    """A parser whose error line starts with the program name, also for the parser of a command."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(sched.EXIT_USAGE, f"{PROGRAM}.py: error: {message}\n")
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    """Parse the command line. A bad argument exits with code 2 inside argparse."""
+    parser = _Parser(
+        prog=f"{PROGRAM}.py",
+        description="Install the launchd job that runs schedule_feed_recorder.py install every 3 hours.",
+        epilog=f"exit codes: {EXIT_CODES_TEXT}",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    install = commands.add_parser("install", help="install the refresh job and run it at once")
+    install.add_argument("--dry-run", action="store_true", help="show the job, change nothing")
+    uninstall = commands.add_parser("uninstall", help="remove the refresh job and the selftest job")
+    uninstall.add_argument("--dry-run", action="store_true", help="show the jobs, change nothing")
+    return parser.parse_args(argv)
+
+
+def _run_command(args: argparse.Namespace, env: sched.Env | None, out: sched.Output) -> int:
+    """Run the command and map a failure to its exit code."""
+    try:
+        return COMMANDS[args.command](env or sched.real_env(), args, out)
+    except sched.ScheduleError as exc:
+        _say(str(exc))
+        return exc.exit_code
+    except Exception:  # Last resort: Python would exit 1, and 1 means a refused job here.
+        sched.write_stderr(traceback.format_exc())
+        return sched.EXIT_INTERNAL
+
+
+def main(argv: Sequence[str] | None = None, env: sched.Env | None = None) -> int:
+    """Run one command. A ScheduleError gives the exit code of its class, and a crash gives 70 with its traceback.
+
+    KeyboardInterrupt and SystemExit are not Exceptions, so they pass through with no exit code of the table.
+    A command that finished while its output was closed gives EXIT_OUTPUT, unless it gave a code that is not 0.
+    """
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    if env is None and sys.platform != "darwin":
+        _say("launchd is a macOS service, this system is not macOS")
+        return sched.EXIT_USAGE
+    out = sched.Output()
+    code = _run_command(args, env, out)
+    if not out.failed:
+        return code
+    _say("the output closed before all rows printed")
+    sched.point_at_null_device(sys.stdout)
+    return sched.EXIT_OUTPUT if code == sched.EXIT_DONE else code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

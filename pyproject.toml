@@ -124,6 +124,7 @@ include = [
     "scripts/check_release_tag.py",
     "scripts/record_feed.py",
     "scripts/schedule_feed_recorder.py",
+    "scripts/schedule_feed_refresh.py",
 ]
 exclude = ["external", "lab"]
 
