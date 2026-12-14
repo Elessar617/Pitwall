@@ -215,6 +215,11 @@ def test_two_jobs_with_one_fire_time_come_in_label_order(races_flipped):
     assert [job.label for job in jobs] == [f"{PREFIX}2026-10-race", f"{PREFIX}2026-5-race"]
 
 
+def skip_line(count: int) -> str:
+    """The one stderr line of a plan that skipped `count` races. It holds the count and no race number."""
+    return f"schedule_feed_recorder: races skipped because the season or the round is out of range: {count}\n"
+
+
 @pytest.mark.parametrize(
     ("season", "round_number"),
     [(1949, 1), (10000, 1), (2026, 0), (2026, 100), (2026, -1)],
@@ -224,9 +229,48 @@ def test_a_race_with_a_season_or_round_out_of_range_is_skipped_with_one_line(cap
     jobs = plan(make_race(season, round_number, start=at(6, 13)))
 
     assert jobs == []
-    assert capsys.readouterr().err == (
-        f"schedule_feed_recorder: skipping a race with the season {season} and the round {round_number}: out of range\n"
-    )
+    assert capsys.readouterr().err == skip_line(1)
+
+
+NINES = int("9" * 4300)  # The most digits that Python turns into text with its default limit.
+SKIP_CASES = {
+    "none": ([make_race(start=at(6, 13))], 0, 1),
+    "one": ([make_race(1949, 1, start=at(6, 13))], 1, 0),
+    "three": (
+        [
+            make_race(10000, 1, start=at(6, 13)),
+            make_race(2026, 100, start=at(6, 13)),
+            make_race(2026, -1, start=at(6, 13)),
+            make_race(start=at(6, 13)),
+        ],
+        3,
+        1,
+    ),
+    "huge-numbers": ([make_race(NINES, NINES, start=at(6, 13))], 1, 0),
+}
+
+
+@pytest.mark.parametrize(("races", "skipped", "planned"), SKIP_CASES.values(), ids=SKIP_CASES.keys())
+def test_the_plan_writes_one_line_with_the_count_of_skipped_races(capsys, races, skipped, planned):
+    jobs = plan(*races)
+
+    assert len(jobs) == planned
+    assert capsys.readouterr().err == (skip_line(skipped) if skipped else "")
+
+
+MOST_SKIPPED_RACES = 2 * 5235  # One answer of Jolpica holds at most 5,235 races, and a run reads at most 2 answers.
+
+
+def test_the_skip_line_of_a_run_with_10470_skipped_races_is_one_line_of_93_bytes(capsys):
+    races = [make_race(1949, 1, start=at(6, 13)) for _ in range(MOST_SKIPPED_RACES)]
+
+    jobs = plan(*races)
+
+    shown = capsys.readouterr().err
+    assert jobs == []
+    assert shown == skip_line(10470)
+    assert shown.count("\n") == 1
+    assert len(shown.encode()) == 93
 
 
 def test_the_limits_of_the_season_and_the_round_are_kept(capsys):

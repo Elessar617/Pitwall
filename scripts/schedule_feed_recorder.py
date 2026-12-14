@@ -266,17 +266,17 @@ def _race_jobs(race: Race, soonest: datetime, horizon: datetime) -> list[Job]:
 def plan_jobs(races: Sequence[Race], now: datetime, days: int) -> list[Job]:
     """One job for each session that starts in the window or is live now, in order of fire time, then label.
 
-    Bound: one pass over the races, at most 200 for two seasons. A race with a number that no label can hold is skipped
-    with one stderr line. Raise ScheduleReadError when two sessions give one label, because they would replace each other.
+    Bound: one pass over the races, at most 5,235 for each of 2 answers. A race with a number that no label can hold is
+    skipped, and one stderr line gives their count. Raise ScheduleReadError when two sessions give one label.
     """
     now = now.astimezone(UTC)
     horizon = now + timedelta(days=days)
     soonest = ceil_minute(now + timedelta(seconds=MIN_LEAD_S))
     planned: dict[str, Job] = {}
-    for race in races:
-        if not _numbers_fit(race):
-            _say(f"skipping a race with the season {race.season} and the round {race.round}: out of range")
-            continue
+    fit = [race for race in races if _numbers_fit(race)]
+    if len(fit) < len(races):
+        _say(f"races skipped because the season or the round is out of range: {len(races) - len(fit)}")
+    for race in fit:
         for job in _race_jobs(race, soonest, horizon):
             if job.label in planned:
                 raise ScheduleReadError(f"the schedule gives the job {job.label} twice")  # noqa: TRY003 - names the job

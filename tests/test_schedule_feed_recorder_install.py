@@ -633,7 +633,7 @@ def test_install_goes_on_when_the_output_closes(tmp_path, capsys, monkeypatch, m
 
 
 def test_a_missing_stderr_keeps_stdout_to_json_rows(tmp_path, capsys, monkeypatch):
-    # The round 100 is out of range, so the plan writes its skip line. With no stderr that line must not reach stdout.
+    # The round 100 is out of range, so the plan writes its one line with the count of skipped races. With no stderr that line must not reach stdout.
     world = World(tmp_path, [make_race(start=at(6, 13)), make_race(round_number=100, start=at(6, 13))])
     monkeypatch.setattr(sys, "stderr", None)
 
