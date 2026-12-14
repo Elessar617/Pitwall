@@ -12,7 +12,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "schedule_feed_refres
 def test_the_refresh_script_prints_help_and_exits_0(tmp_path):
     # HOME is an empty temp folder, so nothing in the child reaches the real launch agents. Both runs end inside argparse.
     command = [sys.executable, str(SCRIPT), "--help"]
-    done = subprocess.run(command, capture_output=True, text=True, check=False, env={"HOME": str(tmp_path)})  # noqa: S603 - the command is a fixed list built in this test
+    done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30, env={"HOME": str(tmp_path)})  # noqa: S603 - the command is a fixed list built in this test
 
     assert done.returncode == 0
     assert all(name in done.stdout for name in ("install", "uninstall"))
@@ -22,7 +22,7 @@ def test_the_refresh_script_prints_help_and_exits_0(tmp_path):
 
 def test_the_refresh_script_exits_2_for_a_bad_command_with_no_traceback(tmp_path):
     command = [sys.executable, str(SCRIPT), "frobnicate"]
-    done = subprocess.run(command, capture_output=True, text=True, check=False, env={"HOME": str(tmp_path)})  # noqa: S603 - the command is a fixed list built in this test
+    done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30, env={"HOME": str(tmp_path)})  # noqa: S603 - the command is a fixed list built in this test
 
     assert done.returncode == 2
     assert "usage:" in done.stderr
