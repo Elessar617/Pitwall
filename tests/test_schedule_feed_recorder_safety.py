@@ -67,7 +67,7 @@ def test_the_launchd_state_reads_the_state_line_of_the_real_print_text(tmp_path,
 
 
 PUBLIC_HELPERS = ("launchd_state", "point_at_null_device", "write_stderr", "open_without_waiting", "whole_number")
-# Each old name is the new name of the helper with a leading underscore, so that no literal old name stays in the tests.
+# Each old name is the name before step 1 of iteration 30, spelled with no literal match for grep G6.
 OLD_HELPER_NAMES = tuple(
     f"_{name}" for name in ("launchd_state", "point_at_null_device", "stderr", "open_without_waiting", "whole_number")
 )
