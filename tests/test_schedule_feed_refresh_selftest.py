@@ -3,6 +3,7 @@
 import json
 import plistlib
 import re
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -230,6 +231,25 @@ def test_refresh_selftest_with_a_failed_removal_of_the_old_job_exits_1_and_names
     assert captured.err == CANNOT_REMOVE
     assert captured.out == ""
     assert "bootstrap" not in world.launchctl.verbs()
+
+
+def test_the_refresh_selftest_row_shows_the_action_that_install_job_gave(tmp_path, capsys):
+    world = World(tmp_path)
+    fake = world.launchctl
+    prints = []
+
+    def running_at_the_second_print(args):
+        if args[0] == "print":
+            prints.append(args)
+            if len(prints) == 2:
+                return subprocess.CompletedProcess(list(args), 0, f"{args[1]} = {{\n\tstate = running\n}}\n", "")
+        return fake(args)
+
+    code = refresh.main(["selftest"], replace(world.env(), launchctl=running_at_the_second_print))
+
+    assert code == 0
+    assert rows(capsys) == [golden_row(world, "kept-running")]
+    assert "bootstrap" not in fake.verbs()
 
 
 def test_the_refresh_help_names_the_selftest_command(tmp_path, capsys):
