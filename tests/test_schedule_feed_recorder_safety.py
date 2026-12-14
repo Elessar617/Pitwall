@@ -238,18 +238,31 @@ def _start_with_popen() -> None:
     subprocess.Popen([NO_PROGRAM])  # noqa: S603 - the program does not exist and the guard stops the call
 
 
+def _require_guard(function: object, name: str) -> None:
+    """Stop the test before a real call when the fixture did not put its guard in place of the function.
+
+    The guard is a refusal function with the name `refuse`. The check is an `if`, because Python with `-O` drops an `assert`
+    and then the real call would run.
+    """
+    if getattr(function, "__name__", "") != "refuse":
+        pytest.fail(f"{name} is not the guard of the fixture, so the test stops before the real call")
+
+
 def _call_fork() -> None:
-    # A real `os.fork` at the parent copies the test process. So the call stands after the identity check: the guard
-    # is a refusal function with the name `refuse`, and only then is the call safe. Each `os.spawn*` function calls
-    # `os.fork`, so this guard stops them all.
-    assert os.fork.__name__ == "refuse"
+    # A real `os.fork` at the parent copies the test process. So the call stands after the identity check of the guard.
+    # Each `os.spawn*` function calls `os.fork`, so this guard stops them all.
+    _require_guard(os.fork, "os.fork")
     os.fork()
 
 
 def _call_forkpty() -> None:
     # The same rule as for `os.fork`: the call stands after the identity check, because a real call copies the process.
-    assert os.forkpty.__name__ == "refuse"
+    _require_guard(os.forkpty, "os.forkpty")
     os.forkpty()
+
+
+def _run_with_os_system() -> None:
+    os.system(NO_PROGRAM)  # noqa: S605 - the program does not exist and the guard stops the call
 
 
 def _replace_with_execv() -> None:
@@ -282,7 +295,7 @@ def _send_message_with_a_udp_socket() -> None:
 
 def _connect_with_create_connection() -> None:
     # `create_connection` calls the guarded `getaddrinfo`, so only this check shows that its own guard is in place.
-    assert socket.create_connection.__name__ == "refuse"
+    _require_guard(socket.create_connection, "socket.create_connection")
     socket.create_connection(("127.0.0.1", 9))
 
 
@@ -303,6 +316,7 @@ REACHES = {
     "os.forkpty": ("os.forkpty", _call_forkpty),
     "socket.sendto": ("socket.socket.sendto", _send_to_with_a_udp_socket),
     "socket.sendmsg": ("socket.socket.sendmsg", _send_message_with_a_udp_socket),
+    "os.system": ("os.system", _run_with_os_system),
     "os.execv": ("os.execv", _replace_with_execv),
     "os.execve": ("os.execve", _replace_with_execve),
     "socket.gethostbyname": ("socket.gethostbyname", lambda: socket.gethostbyname("localhost")),
@@ -317,6 +331,29 @@ def test_a_command_path_that_reaches_the_real_world_fails_the_test(guard, reach)
     refusal = rf"\Aa test reached the real world through {re.escape(guard)}\Z"
     with pytest.raises(pytest.fail.Exception, match=refusal):
         reach()
+
+
+# A stand-in with another name than `refuse` takes the place of each guard that has a check before its real call.
+UNGUARDED = {
+    "os.fork": (os, "fork", _call_fork),
+    "os.forkpty": (os, "forkpty", _call_forkpty),
+    "socket.create_connection": (socket, "create_connection", _connect_with_create_connection),
+}
+
+
+@pytest.mark.parametrize(("owner", "name", "reach"), UNGUARDED.values(), ids=UNGUARDED.keys())
+def test_a_missing_guard_stops_a_reach_before_the_real_call(monkeypatch, owner, name, reach):
+    calls: list[tuple[object, ...]] = []
+
+    def unguarded(*args: object, **kwargs: object) -> None:
+        calls.append(args)
+
+    monkeypatch.setattr(owner, name, unguarded)
+
+    with pytest.raises(pytest.fail.Exception):
+        reach()
+
+    assert calls == []
 
 
 def raising(error: BaseException):
