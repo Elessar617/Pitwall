@@ -4,6 +4,7 @@
     uv run python scripts/schedule_feed_refresh.py install            # install the refresh job, and run it at once
     uv run python scripts/schedule_feed_refresh.py install --dry-run  # show the job, change nothing
     uv run python scripts/schedule_feed_refresh.py status
+    uv run python scripts/schedule_feed_refresh.py selftest           # prove that a launchd job can load a recorder job
     uv run python scripts/schedule_feed_refresh.py uninstall
 
 The refresh job is a launchd user agent that runs at 00:00, 03:00 and so on, and at each login. Each run installs the
@@ -91,6 +92,29 @@ def build_plist(host: sched.Host) -> dict[str, Any]:
     }
 
 
+def build_selftest_plist(host: sched.Host, minutes: int) -> dict[str, Any]:
+    """The property list of the selftest job: one run at the load, which installs the recorder selftest job."""
+    return {
+        "Label": SELFTEST_LABEL,
+        "ProgramArguments": [
+            sched.CAFFEINATE,
+            "-is",
+            str(host.python),
+            "-I",
+            str(_scheduler(host)),
+            "selftest",
+            "--in-minutes",
+            str(minutes),
+        ],
+        "RunAtLoad": True,
+        "LaunchOnlyOnce": True,
+        "WorkingDirectory": str(host.repo),
+        "StandardOutPath": _log_path(host, SELFTEST_LABEL, "out"),
+        "StandardErrorPath": _log_path(host, SELFTEST_LABEL, "err"),
+        "KeepAlive": False,
+    }
+
+
 def _render(label: str, plist: dict[str, Any]) -> bytes:
     """The bytes of a property list, or a PlistError that names the job."""
     try:
@@ -117,6 +141,36 @@ def cmd_install(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> 
         _check_checkout(env.host)
     action = "would-install" if args.dry_run else sched.install_job(env, REFRESH_LABEL, payload)
     out.row({"action": action, "label": REFRESH_LABEL, "runs_local": RUNS_LOCAL})
+    return sched.EXIT_DONE
+
+
+def cmd_selftest(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> int:
+    """Load a one-time job that runs the scheduler selftest from inside launchd, and delete its file at once.
+
+    launchd keeps the loaded job until a logout or `uninstall`, so no later login loads it again. The `uninstall_job`
+    call comes first: a file that an earlier failed delete left would else keep an idle job with the same bytes.
+    """
+    host = env.host
+    payload = _render(SELFTEST_LABEL, build_selftest_plist(host, args.in_minutes))
+    if not args.dry_run:
+        _check_checkout(host)
+        sched.uninstall_job(env, SELFTEST_LABEL)
+        sched.install_job(env, SELFTEST_LABEL, payload)
+        try:
+            host.plist_path(SELFTEST_LABEL).unlink(missing_ok=True)
+        except OSError as exc:
+            raise sched.ScheduleError(  # noqa: TRY003 - names the job and the command that puts it right
+                f"cannot delete the file of {SELFTEST_LABEL}, run `uv run python scripts/{PROGRAM}.py uninstall`"
+            ) from exc
+    out.row(
+        {
+            "action": "would-install" if args.dry_run else "installed",
+            "label": SELFTEST_LABEL,
+            "in_minutes": args.in_minutes,
+            "out_log": _log_path(host, SELFTEST_LABEL, "out"),
+            "err_log": _log_path(host, SELFTEST_LABEL, "err"),
+        }
+    )
     return sched.EXIT_DONE
 
 
@@ -194,6 +248,7 @@ def cmd_status(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> i
 
 COMMANDS: dict[str, Callable[[sched.Env, argparse.Namespace, sched.Output], int]] = {
     "install": cmd_install,
+    "selftest": cmd_selftest,
     "status": cmd_status,
     "uninstall": cmd_uninstall,
 }
@@ -218,6 +273,14 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     install = commands.add_parser("install", help="install the refresh job and run it at once")
     install.add_argument("--dry-run", action="store_true", help="show the job, change nothing")
+    selftest = commands.add_parser("selftest", help="prove that a launchd job can load a recorder job")
+    selftest.add_argument(
+        "--in-minutes",
+        type=sched.whole_number(1, sched.MAX_SELFTEST_MINUTES),
+        default=sched.DEFAULT_SELFTEST_MINUTES,
+        metavar="N",
+    )
+    selftest.add_argument("--dry-run", action="store_true", help="show the job, change nothing")
     commands.add_parser("status", help="show the refresh job")
     uninstall = commands.add_parser("uninstall", help="remove the refresh job and the selftest job")
     uninstall.add_argument("--dry-run", action="store_true", help="show the jobs, change nothing")
