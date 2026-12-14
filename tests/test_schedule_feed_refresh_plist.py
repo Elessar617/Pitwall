@@ -124,9 +124,55 @@ def imported_roots(path: Path) -> set[str]:
     return roots
 
 
+DYNAMIC_IMPORTS = {"__import__", "import_module"}
+
+
+def import_faults(source: str) -> list[str]:
+    """One text for each relative import and each dynamic import in the source.
+
+    A job program runs under `python -I`, so a relative import fails at run time. A dynamic import hides a module name
+    from the scan of `imported_roots`. The name `importlib` alone is no fault: only a call of a dynamic import is.
+    """
+    faults: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.level > 0:
+            faults.append(f"line {node.lineno}: relative import of {node.module or '.'}")
+        if isinstance(node, ast.Call):
+            name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+            if name in DYNAMIC_IMPORTS:
+                faults.append(f"line {node.lineno}: call of {name}")
+    return faults
+
+
 @pytest.mark.parametrize("script", ["schedule_feed_recorder.py", "record_feed.py"])
 def test_no_script_that_a_job_runs_imports_a_sibling_script(script):
+    source = (SCRIPTS / script).read_text(encoding="utf-8")
     roots = imported_roots(SCRIPTS / script)
 
     assert "pitwall" in roots
     assert roots <= set(sys.stdlib_module_names) | {"httpx", "pitwall"}
+    assert import_faults(source) == []
+
+
+FAULT_SOURCES = {
+    "relative-from-dot": "from . import schedule_feed_refresh",
+    "relative-from-module": "from .schedule_feed_refresh import main",
+    "dunder-import": "__import__('record_feed')",
+    "import-module-call": "import importlib; importlib.import_module('record_feed')",
+    "bare-import-module-call": "from importlib import import_module; import_module('record_feed')",
+}
+PLAIN_SOURCES = {
+    "plain-import": "import json",
+    "plain-from": "from pitwall import models",
+    "importlib-name-only": "import importlib",
+}
+
+
+@pytest.mark.parametrize("source", FAULT_SOURCES.values(), ids=FAULT_SOURCES.keys())
+def test_the_import_scan_finds_each_fault(source):
+    assert len(import_faults(source)) == 1
+
+
+@pytest.mark.parametrize("source", PLAIN_SOURCES.values(), ids=PLAIN_SOURCES.keys())
+def test_the_import_scan_finds_no_fault_in_a_plain_import(source):
+    assert import_faults(source) == []
