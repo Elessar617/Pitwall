@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import schedule_feed_recorder
+import schedule_feed_refresh
 
 CHANGELOG = Path(__file__).resolve().parents[1] / "ship" / "changelog" / "unreleased.md"
 TEXT = CHANGELOG.read_text(encoding="utf-8")
@@ -51,6 +52,9 @@ CHANGES = [
     "more than 10 minutes from the local clock",
     "scripts/schedule_feed_recorder.py",
     schedule_feed_recorder.EXIT_CODES_TEXT,
+    "scripts/schedule_feed_refresh.py",
+    "every 3 hours and at each login",
+    schedule_feed_refresh.EXIT_CODES_TEXT,
 ]
 
 
@@ -99,3 +103,7 @@ def test_changelog_has_no_test_count_and_no_commit_sha():
 
 def test_the_changelog_exit_codes_equal_the_script_exit_codes():
     assert schedule_feed_recorder.EXIT_CODES_TEXT in TEXT
+
+
+def test_the_changelog_exit_codes_equal_the_refresh_script_exit_codes():
+    assert schedule_feed_refresh.EXIT_CODES_TEXT in TEXT
