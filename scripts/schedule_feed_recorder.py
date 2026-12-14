@@ -167,7 +167,7 @@ class Job:
         return self.end_at.strftime(END_FORMAT)
 
 
-def _stderr(text: str) -> None:
+def write_stderr(text: str) -> None:
     """Write text to stderr and flush it. Each stderr text of this script goes through this function.
 
     Python sets `sys.stderr` to None when descriptor 2 is closed at the start, and `print` with a None file writes to
@@ -181,12 +181,12 @@ def _stderr(text: str) -> None:
         stream.write(text)
         stream.flush()
     except (OSError, ValueError):
-        _point_at_null_device(stream)
+        point_at_null_device(stream)
 
 
 def _say(text: str) -> None:
     """Write one line to stderr, in the form of each message of this script."""
-    _stderr(f"{PROGRAM}: {text}\n")
+    write_stderr(f"{PROGRAM}: {text}\n")
 
 
 class Output:
@@ -373,7 +373,7 @@ def fetch_races(
         raise ScheduleReadError(f"cannot read the schedule of {year}: {type(exc).__name__}") from exc  # noqa: TRY003 - names the year
 
 
-def _launchd_state(env: Env, label: str) -> str:
+def launchd_state(env: Env, label: str) -> str:
     """One of absent, idle or running, as launchd reports the job now.
 
     Only the no-such-service code means absent. Any other failure raises, so a job that launchd holds never reads as absent.
@@ -401,7 +401,7 @@ def _unload(env: Env, label: str, state: str) -> None:
     # launchd answers a bootout before the job is gone, and a bootstrap in that gap fails.
     # Bound: UNLOAD_ATTEMPTS state checks and as many sleeps of UNLOAD_PAUSE_S (5 s in all).
     for _ in range(UNLOAD_ATTEMPTS):
-        if _launchd_state(env, label) == "absent":
+        if launchd_state(env, label) == "absent":
             return
         env.sleep(UNLOAD_PAUSE_S)
     raise LaunchdError(f"launchd still holds {label} after the bootout")  # noqa: TRY003 - names the job
@@ -436,29 +436,29 @@ def _replace_file(path: Path, payload: bytes, label: str) -> None:
         raise
 
 
-def _store_job(env: Env, job: Job, payload: bytes, state: str) -> Path:
+def _store_job(env: Env, label: str, payload: bytes, state: str) -> Path:
     """Make the folders, unload the old job and write the new file. A failed write is a PlistError."""
     host = env.host
-    path = host.plist_path(job.label)
+    path = host.plist_path(label)
     try:
         host.log_dir.mkdir(parents=True, exist_ok=True)
         host.agents_dir.mkdir(parents=True, exist_ok=True)
-        _unload(env, job.label, state)
-        _replace_file(path, payload, job.label)
+        _unload(env, label, state)
+        _replace_file(path, payload, label)
     except OSError as exc:
-        raise PlistError(f"{job.label} cannot be stored: {exc}") from exc  # noqa: TRY003 - names the job
+        raise PlistError(f"{label} cannot be stored: {exc}") from exc  # noqa: TRY003 - names the job
     return path
 
 
-def install_job(env: Env, job: Job, payload: bytes) -> str:
+def install_job(env: Env, label: str, payload: bytes) -> str:
     """Write the property list of the job and load it. The answer is installed or kept-running.
 
     A job that launchd runs now stays as it is. A refused load, or any exception during it, leaves no file behind.
     """
-    state = _launchd_state(env, job.label)
+    state = launchd_state(env, label)
     if state == "running":
         return "kept-running"
-    path = _store_job(env, job, payload, state)
+    path = _store_job(env, label, payload, state)
     try:
         _checked(env, ["bootstrap", env.host.domain, str(path)])
     except BaseException:
@@ -488,7 +488,7 @@ def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool, out: Output) -> i
         _say(f"no project Python at {env.host.python}, run `uv sync` in the checkout")
         return EXIT_USAGE
     for job, payload in zip(jobs, payloads, strict=True):
-        action = "would-install" if dry_run else install_job(env, job, payload)
+        action = "would-install" if dry_run else install_job(env, job.label, payload)
         out.row(_job_row(env, job, action))
     return EXIT_DONE
 
@@ -543,7 +543,7 @@ def _time_fields_fit(when: dict[str, Any]) -> bool:
     return all(_is_whole(when[key]) and low <= when[key] <= high for key, low, high in TIME_FIELD_RANGES)
 
 
-def _open_without_waiting(path: str, flags: int) -> int:
+def open_without_waiting(path: str, flags: int) -> int:
     """Open a file for `open()` with O_NONBLOCK, so a FIFO or a device in the agents folder cannot block `status`.
 
     A read of a FIFO then raises io.UnsupportedOperation (an OSError) at once, and a folder raises IsADirectoryError.
@@ -559,7 +559,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
     The open never waits: a FIFO with that name gives an error row at once.
     """
     try:
-        with open(path, "rb", opener=_open_without_waiting) as handle:
+        with open(path, "rb", opener=open_without_waiting) as handle:
             plist = plistlib.load(handle)
         program = plist["ProgramArguments"]
         when = plist["StartCalendarInterval"]
@@ -586,7 +586,7 @@ def _status_row(env: Env, label: str) -> dict[str, Any]:
     if fields is None:
         return {"label": label, "error": "unreadable property list"}
     try:
-        loaded = _launchd_state(env, label) != "absent"
+        loaded = launchd_state(env, label) != "absent"
     except LaunchdError as exc:
         return {"label": label, "error": str(exc)}
     return {
@@ -624,7 +624,7 @@ def uninstall_job(env: Env, label: str) -> str:
 
     The order matters for a failed unload: the file stays, so the next uninstall still lists the job.
     """
-    state = _launchd_state(env, label)
+    state = launchd_state(env, label)
     _unload(env, label, state)
     path = env.host.plist_path(label)
     had_file = path.exists()
@@ -663,7 +663,7 @@ class _Parser(argparse.ArgumentParser):
         self.exit(EXIT_USAGE, f"{PROGRAM}.py: error: {message}\n")
 
 
-def _whole_number(low: int, high: int) -> Callable[[str], int]:
+def whole_number(low: int, high: int) -> Callable[[str], int]:
     """The argparse check of a count. It takes ASCII digits only, so no sign, no point and no other script."""
     message = f"must be a whole number from {low} to {high}"
 
@@ -692,11 +692,11 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     install = commands.add_parser("install", help="install one job for each session in the next days")
-    install.add_argument("--days", type=_whole_number(1, MAX_DAYS), default=DEFAULT_DAYS, metavar="N")
+    install.add_argument("--days", type=whole_number(1, MAX_DAYS), default=DEFAULT_DAYS, metavar="N")
     install.add_argument("--dry-run", action="store_true", help="show the jobs, change nothing")
     selftest = commands.add_parser("selftest", help="install one job that fires in a few minutes")
     selftest.add_argument(
-        "--in-minutes", type=_whole_number(1, MAX_SELFTEST_MINUTES), default=DEFAULT_SELFTEST_MINUTES, metavar="N"
+        "--in-minutes", type=whole_number(1, MAX_SELFTEST_MINUTES), default=DEFAULT_SELFTEST_MINUTES, metavar="N"
     )
     selftest.add_argument("--dry-run", action="store_true", help="show the job, change nothing")
     commands.add_parser("status", help="list the installed jobs")
@@ -731,11 +731,11 @@ def _run_command(args: argparse.Namespace, env: Env | None, out: Output) -> int:
         _say(str(exc))
         return exc.exit_code
     except Exception:  # Last resort: Python would exit 1, and 1 means a refused job here.
-        _stderr(traceback.format_exc())
+        write_stderr(traceback.format_exc())
         return EXIT_INTERNAL
 
 
-def _point_at_null_device(stream: object) -> None:
+def point_at_null_device(stream: object) -> None:
     """Point the descriptor of a stream at the null device, so the last flush of Python at exit cannot fail.
 
     The function handles these cases and no other:
@@ -781,7 +781,7 @@ def main(argv: Sequence[str] | None = None, env: Env | None = None) -> int:
     if not out.failed:
         return code
     _say("the output closed before all rows printed")
-    _point_at_null_device(sys.stdout)
+    point_at_null_device(sys.stdout)
     return EXIT_OUTPUT if code == EXIT_DONE else code
 
 

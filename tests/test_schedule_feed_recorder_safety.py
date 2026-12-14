@@ -2,6 +2,7 @@
 
 import json
 import os
+import plistlib
 import re
 import socket
 import subprocess
@@ -62,7 +63,37 @@ def test_the_launchd_state_reads_the_state_line_of_the_real_print_text(tmp_path,
         race_world(tmp_path).env(), launchctl=lambda args: subprocess.CompletedProcess(list(args), 0, text, "")
     )
 
-    assert sched._launchd_state(env, LABEL) == expected
+    assert sched.launchd_state(env, LABEL) == expected
+
+
+PUBLIC_HELPERS = ("launchd_state", "point_at_null_device", "write_stderr", "open_without_waiting", "whole_number")
+OLD_HELPER_NAMES = (
+    "_launchd_state",
+    "_point_at_null_device",
+    "_stderr",
+    "_open_without_waiting",
+    "_whole_number",
+)
+
+
+def test_the_helpers_of_a_sibling_script_have_public_names():
+    assert all(callable(getattr(sched, name, None)) for name in PUBLIC_HELPERS)
+    assert not [name for name in OLD_HELPER_NAMES if hasattr(sched, name)]
+
+
+@pytest.mark.parametrize("state", ["installed", "kept-running"])
+def test_install_job_takes_a_label_and_a_payload(tmp_path, state):
+    world = race_world(tmp_path)
+    payload = plistlib.dumps({"Label": LABEL})
+    if state == "kept-running":
+        world.launchctl.states[LABEL] = "running"
+
+    action = sched.install_job(world.env(), LABEL, payload)
+
+    path = world.host().plist_path(LABEL)
+    assert action == state
+    assert world.launchctl.verbs().count("bootstrap") == (1 if state == "installed" else 0)
+    assert (path.read_bytes() == payload) if state == "installed" else not path.exists()
 
 
 def test_the_fake_launchd_prints_the_real_shape_for_a_loaded_a_running_and_a_lingering_job():
@@ -365,7 +396,7 @@ def test_the_null_device_helper_returns_when_os_open_raises(tmp_path, monkeypatc
     with path.open("w", encoding="utf-8") as stream, monkeypatch.context() as patch:
         patch.setattr(os, "open", failing_open)
 
-        sched._point_at_null_device(stream)
+        sched.point_at_null_device(stream)
 
         stream.write("later text")
     assert path.read_text(encoding="utf-8") == "later text"
@@ -382,7 +413,7 @@ def test_the_null_device_helper_closes_its_descriptor_when_os_dup2_raises(tmp_pa
         patch.setattr(os, "open", recording_open(given))
         patch.setattr(os, "dup2", failing_dup2)
 
-        sched._point_at_null_device(stream)
+        sched.point_at_null_device(stream)
 
         stream.write("later text")
     assert path.read_text(encoding="utf-8") == "later text"
@@ -403,7 +434,7 @@ def test_the_null_device_helper_returns_when_os_close_raises_after_it_closed(tmp
         patch.setattr(os, "open", recording_open(given))
         patch.setattr(os, "close", close_then_fail)
 
-        sched._point_at_null_device(stream)
+        sched.point_at_null_device(stream)
 
     assert len(given) == 1
     assert_closed(given[0])
