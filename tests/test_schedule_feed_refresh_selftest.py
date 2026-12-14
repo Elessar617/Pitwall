@@ -35,6 +35,10 @@ CANNOT_DELETE = (
     "schedule_feed_refresh: cannot delete the file of dev.pitwall.feed-refresh.selftest, "
     "run `uv run python scripts/schedule_feed_refresh.py uninstall`\n"
 )
+CANNOT_REMOVE = (
+    "schedule_feed_refresh: cannot remove the old job of dev.pitwall.feed-refresh.selftest, "
+    "run `uv run python scripts/schedule_feed_refresh.py uninstall`\n"
+)
 
 
 def golden_row(world: World, action: str, minutes: int = 2) -> dict[str, object]:
@@ -192,6 +196,40 @@ def test_refresh_selftest_runs_again_when_a_failed_delete_left_the_same_file(tmp
     assert rows(capsys) == [golden_row(world, "installed")]
     assert verbs.index("bootout") < verbs.index("bootstrap")
     assert world.plist_files() == []
+
+
+def _folder_in_place_of_the_file(world: World) -> None:
+    world.agents.mkdir(parents=True, exist_ok=True)
+    (world.agents / f"{LABEL}.plist").mkdir()
+
+
+def _old_file_in_a_read_only_folder(world: World) -> None:
+    world.agents.mkdir(parents=True, exist_ok=True)
+    (world.agents / f"{LABEL}.plist").write_bytes(plistlib.dumps(refresh.build_selftest_plist(world.host(), 2)))
+    world.agents.chmod(0o500)
+
+
+FAILED_REMOVALS = {
+    "folder-in-place-of-file": _folder_in_place_of_the_file,
+    "read-only-agents-folder": _old_file_in_a_read_only_folder,
+}
+
+
+@pytest.mark.parametrize("prepare", FAILED_REMOVALS.values(), ids=FAILED_REMOVALS.keys())
+def test_refresh_selftest_with_a_failed_removal_of_the_old_job_exits_1_and_names_uninstall(tmp_path, capsys, prepare):
+    world = World(tmp_path)
+    prepare(world)
+
+    try:
+        code = world.refresh("selftest")
+    finally:
+        world.agents.chmod(0o700)
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.err == CANNOT_REMOVE
+    assert captured.out == ""
+    assert "bootstrap" not in world.launchctl.verbs()
 
 
 def test_the_refresh_help_names_the_selftest_command(tmp_path, capsys):

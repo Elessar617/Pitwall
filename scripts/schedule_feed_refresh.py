@@ -154,7 +154,12 @@ def cmd_selftest(env: sched.Env, args: argparse.Namespace, out: sched.Output) ->
     payload = _render(SELFTEST_LABEL, build_selftest_plist(host, args.in_minutes))
     if not args.dry_run:
         _check_checkout(host)
-        sched.uninstall_job(env, SELFTEST_LABEL)
+        try:
+            sched.uninstall_job(env, SELFTEST_LABEL)
+        except OSError as exc:
+            raise sched.ScheduleError(  # noqa: TRY003 - names the job and the command that puts it right
+                f"cannot remove the old job of {SELFTEST_LABEL}, run `uv run python scripts/{PROGRAM}.py uninstall`"
+            ) from exc
         sched.install_job(env, SELFTEST_LABEL, payload)
         try:
             host.plist_path(SELFTEST_LABEL).unlink(missing_ok=True)
