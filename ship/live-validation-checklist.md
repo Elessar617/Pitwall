@@ -8,6 +8,7 @@
 > A run plans a session again when its recorder stopped early and the window of the session is still open. The new recorder adds to `raw-1.txt` and `log.txt` of the same folder and replaces `summary.json`.
 > To stop all jobs, run `uv run python scripts/schedule_feed_refresh.py uninstall` first, and then `uv run python scripts/schedule_feed_recorder.py uninstall`. The refresh `uninstall` also removes the job of the refresh selftest.
 > To prove that a launchd job can load a recorder job, run `uv run python scripts/schedule_feed_refresh.py selftest`. The out log `data/live-validation/feed/logs/dev.pitwall.feed-refresh.selftest.out.log` then holds one row, and the recorder selftest job records for 60 seconds and removes itself.
+> If `status` shows `runnable` as false and exits with 1, the project Python, the scheduler or the log folder of the refresh job is gone. Run `uv sync` in the checkout when the Python is gone. Run `uv run python scripts/schedule_feed_refresh.py install` again for the log folder. It makes the folder again and loads the job again.
 
 ## Purpose
 
