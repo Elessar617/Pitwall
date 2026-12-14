@@ -219,7 +219,11 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
         if not isinstance(when, list) or len(when) != len(RUN_HOURS) or not all(_run_fits(item) for item in when):
             return None
         runs = [f"{item['Hour']:02d}:{item['Minute']:02d}" for item in when]
-        return {"runs": runs, "runnable": Path(program[2]).exists() and Path(program[4]).exists(), "err_log": err_log}
+        return {
+            "runs": runs,
+            "runnable": Path(program[2]).exists() and Path(program[4]).exists() and Path(err_log).parent.is_dir(),
+            "err_log": err_log,
+        }
     except FileNotFoundError:
         raise
     except FILE_ERRORS:
@@ -227,7 +231,10 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
 
 
 def cmd_status(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> int:
-    """Print one row for the refresh job. With no job file nothing prints, and a bad job gives exit 1."""
+    """Print one row for the refresh job. With no job file nothing prints.
+
+    A bad job file, and a job that cannot run (no Python, no scheduler or no log folder), give exit 1.
+    """
     try:
         fields = _read_job_file(env.host.plist_path(REFRESH_LABEL))
     except FileNotFoundError:
@@ -249,7 +256,7 @@ def cmd_status(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> i
             "err_log": fields["err_log"],
         }
     )
-    return sched.EXIT_DONE
+    return sched.EXIT_DONE if fields["runnable"] else sched.EXIT_LAUNCHD
 
 
 COMMANDS: dict[str, Callable[[sched.Env, argparse.Namespace, sched.Output], int]] = {

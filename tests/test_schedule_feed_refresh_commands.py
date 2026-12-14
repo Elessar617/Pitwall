@@ -4,6 +4,7 @@ import json
 import os
 import plistlib
 import re
+import shutil
 import signal
 import stat
 import sys
@@ -444,8 +445,25 @@ def test_refresh_status_says_the_job_is_not_runnable_when_its_python_or_the_sche
 
     code = world.refresh("status")
 
-    assert code == 0
+    assert code == 1
     assert rows(capsys) == [status_row(world, runnable=False)]
+
+
+def test_refresh_status_marks_the_job_not_runnable_and_exits_1_when_the_log_folder_is_gone(tmp_path, capsys):
+    world = installed_world(tmp_path, capsys)
+    shutil.rmtree(world.host().log_dir)
+
+    gone_code = world.refresh("status")
+    gone = rows(capsys)
+    install_code = world.refresh("install")
+    installed = rows(capsys)
+    again_code = world.refresh("status")
+    again = rows(capsys)
+
+    assert (gone_code, gone) == (1, [status_row(world, runnable=False)])
+    assert (install_code, installed) == (0, [golden_row("installed")])
+    assert world.host().log_dir.is_dir()
+    assert (again_code, again) == (0, [status_row(world)])
 
 
 def break_garbage(world: World) -> None:
