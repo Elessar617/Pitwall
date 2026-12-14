@@ -225,7 +225,9 @@ async def _read_stream(resp: httpx.Response, raw: TextIO, tally: Tally, env: Env
 async def one_connection(n: int, out_dir: Path, end: datetime, tally: Tally, env: Env) -> None:
     """Record one connection until it drops or END comes. The records go to `tally` as they are written."""
     headers = {"Content-Type": "text/plain;charset=UTF-8"}
-    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=20.0, transport=env.transport) as client:
+    async with httpx.AsyncClient(
+        headers={"User-Agent": USER_AGENT}, timeout=20.0, transport=env.transport, trust_env=False
+    ) as client:
         params = {"id": await _negotiate(client)}
         stream_timeout = httpx.Timeout(20.0, read=READ_TIMEOUT_S)
         accept = {"Accept": "text/event-stream"}

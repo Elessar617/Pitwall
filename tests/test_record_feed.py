@@ -3,6 +3,7 @@
 import json
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -311,3 +312,20 @@ async def test_a_negotiate_error_status_is_logged_before_the_token_is_read(tmp_p
     await run(tmp_path, server, END - timedelta(seconds=1_000), {"jump_to_end_after": 2})
 
     assert "connect 1 failed: HTTPStatusError: 503" in (tmp_path / "log.txt").read_text(encoding="utf-8")
+
+
+async def test_the_recorder_builds_each_http_client_with_trust_env_false(tmp_path, monkeypatch):
+    made: list[httpx.AsyncClient] = []
+
+    class Spy(httpx.AsyncClient):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            made.append(self)
+
+    monkeypatch.setattr(record_feed.httpx, "AsyncClient", Spy)
+    server = Server((200, data_line(record("Heartbeat", 1)), False))
+
+    await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})
+
+    assert made
+    assert [client.trust_env for client in made] == [False] * len(made)

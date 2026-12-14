@@ -46,6 +46,7 @@ class JolpicaClient:
         sleep: Callable[[float], Any] | None = None,
         base_url: str = BASE_URL,
         timeout: float = REQUEST_TIMEOUT_S,
+        trust_env: bool = True,
     ) -> None:
         # Invariant: Injectable transport permits offline testing by mocking HTTP calls.
         # Invariant: Injectable sleep allows deterministic rate-limit testing without real delays.
@@ -64,6 +65,7 @@ class JolpicaClient:
             transport=transport,
             headers=headers,
             timeout=timeout,
+            trust_env=trust_env,
         )
         self._sleep = sleep if sleep is not None else asyncio.sleep
 

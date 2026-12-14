@@ -325,3 +325,15 @@ async def test_pagination_overflow_raises_data_parse_error(jolpica_payload) -> N
             await client.get_driver_standings(season=2026)
 
     assert request_count == 1
+
+
+@pytest.mark.parametrize(
+    ("make", "expected"),
+    [(lambda: JolpicaClient(), True), (lambda: JolpicaClient(trust_env=False), False)],
+    ids=["default-true", "false"],
+)
+def test_the_jolpica_client_hands_trust_env_to_its_http_client(make, expected) -> None:
+    """The TUI keeps the httpx default (True). A job program passes False, so no proxy or certificate variable applies."""
+    client = make()
+
+    assert client._client.trust_env is expected

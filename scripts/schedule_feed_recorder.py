@@ -308,7 +308,7 @@ def run_launchctl(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
 async def _get_races(
     year: int, transport: httpx.AsyncBaseTransport | None, sleep: Callable[[float], Any] | None
 ) -> list[Race]:
-    async with JolpicaClient(transport=transport, sleep=sleep) as client:
+    async with JolpicaClient(transport=transport, sleep=sleep, trust_env=False) as client:
         return await client.get_races(year)
 
 
