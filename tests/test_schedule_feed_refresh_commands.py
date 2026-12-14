@@ -1,7 +1,10 @@
 """The commands of the refresh script, through main with a fake launchd."""
 
 import json
+import os
 import plistlib
+import re
+import signal
 import stat
 import sys
 from collections.abc import Callable
@@ -376,3 +379,206 @@ def test_the_docstring_and_the_help_hold_the_refresh_exit_codes(tmp_path, capsys
     assert refresh.EXIT_CODES_TEXT in (refresh.__doc__ or "")
     assert refresh.EXIT_CODES_TEXT in shown
     assert all(command in shown for command in ("install", "uninstall"))
+
+
+STATUS_KEYS = ["label", "loaded", "runs_local", "runnable", "err_log"]
+UNREADABLE_ROW = {"label": LABEL, "error": "unreadable property list"}
+
+
+def status_row(world: World, *, loaded: bool = True, runnable: bool = True) -> dict[str, object]:
+    err_log = f"{world.repo}/data/live-validation/feed/logs/dev.pitwall.feed-refresh.err.log"
+    return {"label": LABEL, "loaded": loaded, "runs_local": RUNS, "runnable": runnable, "err_log": err_log}
+
+
+def installed_world(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> World:
+    """A world after one `install`: the refresh job is loaded and idle, and the fake has no call left."""
+    world = World(tmp_path)
+    assert world.refresh("install") == 0
+    capsys.readouterr()
+    world.launchctl.calls.clear()
+    return world
+
+
+def rewrite_plist(world: World, change: Callable[[dict], None]) -> None:
+    path = job_file(world)
+    plist = plistlib.loads(path.read_bytes())
+    change(plist)
+    path.write_bytes(plistlib.dumps(plist))
+
+
+def test_refresh_status_shows_one_row_for_the_installed_job(tmp_path, capsys):
+    world = installed_world(tmp_path, capsys)
+
+    loaded_code = world.refresh("status")
+    loaded = rows(capsys)
+    del world.launchctl.states[LABEL]
+    unloaded_code = world.refresh("status")
+    unloaded = rows(capsys)
+
+    assert (loaded_code, unloaded_code) == (0, 0)
+    assert loaded == [status_row(world)]
+    assert list(loaded[0]) == STATUS_KEYS
+    assert unloaded == [status_row(world, loaded=False)]
+
+
+def test_refresh_status_prints_nothing_with_no_job_file(tmp_path, capsys):
+    world = World(tmp_path)
+    world.agents.mkdir()
+    (world.agents / f"{RECORDER_LABEL}.plist").write_bytes(plistlib.dumps({"Label": RECORDER_LABEL}))
+
+    code = world.refresh("status")
+
+    captured = capsys.readouterr()
+    assert (code, captured.out, captured.err) == (0, "", "")
+    assert world.launchctl.calls == []
+
+
+@pytest.mark.parametrize("gone", ["python", "scheduler"])
+def test_refresh_status_says_the_job_is_not_runnable_when_its_python_or_the_scheduler_is_gone(tmp_path, capsys, gone):
+    world = installed_world(tmp_path, capsys)
+    names = {
+        "python": world.repo / ".venv" / "bin" / "python",
+        "scheduler": world.repo / "scripts" / "schedule_feed_recorder.py",
+    }
+    names[gone].unlink()
+
+    code = world.refresh("status")
+
+    assert code == 0
+    assert rows(capsys) == [status_row(world, runnable=False)]
+
+
+def break_garbage(world: World) -> None:
+    job_file(world).write_bytes(b"this is not a property list")
+
+
+def break_missing_key(world: World) -> None:
+    rewrite_plist(world, lambda plist: plist.pop("StartCalendarInterval"))
+
+
+def break_short_program(world: World) -> None:
+    rewrite_plist(world, lambda plist: plist.update(ProgramArguments=plist["ProgramArguments"][:6]))
+
+
+def break_program_type(world: World) -> None:
+    rewrite_plist(world, lambda plist: plist.update(ProgramArguments="not a list of arguments"))
+
+
+def break_python_type(world: World) -> None:
+    def change(plist: dict) -> None:
+        plist["ProgramArguments"][2] = b"/not/text"
+
+    rewrite_plist(world, change)
+
+
+def break_log_type(world: World) -> None:
+    rewrite_plist(world, lambda plist: plist.update(StandardErrorPath=b"/not/text"))
+
+
+def break_entry(key: str, value: object) -> Callable[[World], None]:
+    """A breaker that puts a bad value in one field of the first calendar entry."""
+    return lambda world: rewrite_plist(world, lambda plist: plist["StartCalendarInterval"][0].update({key: value}))
+
+
+def break_dict_in_place_of_list(world: World) -> None:
+    rewrite_plist(world, lambda plist: plist.update(StartCalendarInterval={"Hour": 0, "Minute": 0}))
+
+
+def break_list_of_7(world: World) -> None:
+    rewrite_plist(world, lambda plist: plist["StartCalendarInterval"].pop())
+
+
+def binary_plist_of_nested_arrays(depth: int) -> bytes:
+    """A binary property list of `depth` arrays, each holding the next. `plistlib.dumps` cannot write it."""
+    ref_size = 2  # The depth is below 65536, so two bytes hold an object number and an offset.
+    body = b"bplist00"
+    offsets = []
+    for number in range(1, depth):
+        offsets.append(len(body))
+        body += bytes([0xA1]) + number.to_bytes(ref_size, "big")
+    offsets.append(len(body))
+    body += bytes([0xA0])
+    table = b"".join(offset.to_bytes(ref_size, "big") for offset in offsets)
+    trailer = (
+        bytes(6) + bytes([ref_size, ref_size]) + depth.to_bytes(8, "big") + bytes(8) + len(body).to_bytes(8, "big")
+    )
+    return body + table + trailer
+
+
+def break_deep_nesting(world: World) -> None:
+    job_file(world).write_bytes(binary_plist_of_nested_arrays(5000))
+
+
+BREAKERS = {
+    "garbage": break_garbage,
+    "missing-key": break_missing_key,
+    "short-program": break_short_program,
+    "program-not-a-list": break_program_type,
+    "python-not-text": break_python_type,
+    "log-not-text": break_log_type,
+    "hour-is-a-bool": break_entry("Hour", True),
+    "hour-above-range": break_entry("Hour", 24),
+    "minute-above-range": break_entry("Minute", 60),
+    "dict-in-place-of-list": break_dict_in_place_of_list,
+    "list-of-7": break_list_of_7,
+    "deep-binary-nesting": break_deep_nesting,
+}
+
+
+@pytest.mark.parametrize("breaker", BREAKERS.values(), ids=BREAKERS.keys())
+def test_refresh_status_marks_a_bad_job_file(tmp_path, capsys, breaker):
+    world = installed_world(tmp_path, capsys)
+    breaker(world)
+
+    code = world.refresh("status")
+
+    assert code == 1
+    assert rows(capsys) == [UNREADABLE_ROW]
+
+
+FIFO_WAIT_LIMIT_S = 5  # The timer stops a status run that waits on a FIFO. A run with no wait ends in far less time.
+
+
+def test_refresh_status_does_not_wait_on_a_job_file_that_is_a_fifo(tmp_path, capsys):
+    world = installed_world(tmp_path, capsys)
+    job_file(world).unlink()
+    os.mkfifo(job_file(world))
+
+    def on_timer(signum, frame):
+        # pytest.fail raises a BaseException, so the command runner does not catch it.
+        pytest.fail("status waited on a FIFO")
+
+    old_handler = signal.signal(signal.SIGALRM, on_timer)
+    signal.alarm(FIFO_WAIT_LIMIT_S)
+    try:
+        code = world.refresh("status")
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old_handler)
+
+    assert code == 1
+    assert rows(capsys) == [UNREADABLE_ROW]
+
+
+@pytest.mark.parametrize("failure", ["error", "KeyboardInterrupt"])
+def test_refresh_status_marks_a_job_whose_launchd_state_cannot_be_read(tmp_path, capsys, failure):
+    world = installed_world(tmp_path, capsys)
+    if failure == "error":
+        world.launchctl.refuse_print_of[LABEL] = (5, "Operation not permitted")
+        code = world.refresh("status")
+        assert code == 1
+        assert rows(capsys) == [
+            {"label": LABEL, "error": f"cannot read the state of {LABEL} from launchd (5): Operation not permitted"}
+        ]
+    else:
+        world.launchctl.raises["print"] = KeyboardInterrupt()
+        with pytest.raises(KeyboardInterrupt):
+            world.refresh("status")
+
+
+def test_the_refresh_help_names_the_status_command(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        refresh.main(["--help"], World(tmp_path).env())
+
+    # The epilog names `status` too, so the test reads the line of the command list.
+    assert re.search(r"^\s+status\s+show the refresh job$", capsys.readouterr().out, re.MULTILINE)

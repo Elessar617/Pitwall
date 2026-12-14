@@ -3,6 +3,7 @@
 
     uv run python scripts/schedule_feed_refresh.py install            # install the refresh job, and run it at once
     uv run python scripts/schedule_feed_refresh.py install --dry-run  # show the job, change nothing
+    uv run python scripts/schedule_feed_refresh.py status
     uv run python scripts/schedule_feed_refresh.py uninstall
 
 The refresh job is a launchd user agent that runs at 00:00, 03:00 and so on, and at each login. Each run installs the
@@ -25,6 +26,7 @@ import traceback
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, NoReturn
+from xml.parsers.expat import ExpatError
 
 import schedule_feed_recorder as sched
 
@@ -45,6 +47,12 @@ REFRESH_DAYS = 7
 RUNS_LOCAL = [f"{hour:02d}:{RUN_MINUTE:02d}" for hour in RUN_HOURS]
 # The err log keeps no stdout: the rows of `unchanged` jobs would fill the file at 8 or more runs each day.
 NO_STDOUT = "/dev/null"
+PROGRAM_ITEMS = 8
+# A job file is outside input, so `status` takes each of these time fields as an int in its range.
+RUN_FIELD_RANGES = tuple(item for item in sched.TIME_FIELD_RANGES if item[0] in ("Hour", "Minute"))
+UNREADABLE = "unreadable property list"
+# Everything that a job file of the wrong shape can raise. A binary list of deeply nested arrays raises RecursionError.
+FILE_ERRORS = (OSError, ValueError, ExpatError, KeyError, TypeError, RecursionError)
 
 
 def _say(text: str) -> None:
@@ -129,8 +137,64 @@ def cmd_uninstall(env: sched.Env, args: argparse.Namespace, out: sched.Output) -
     return sched.EXIT_LAUNCHD if failed else sched.EXIT_DONE
 
 
+def _run_fits(item: dict[str, Any]) -> bool:
+    """True when each time field is an int (not a bool) in its range. A missing field raises KeyError."""
+    return all(type(item[key]) is int and low <= item[key] <= high for key, low, high in RUN_FIELD_RANGES)
+
+
+def _read_job_file(path: Path) -> dict[str, Any] | None:
+    """The fields of the job file that `status` shows, or None when the file is not a refresh job of this script.
+
+    Each value that a row holds must have the type that the row needs. The open never waits, so a FIFO with that name
+    gives None at once. A missing file raises FileNotFoundError to the caller. Any other error class of FILE_ERRORS gives None.
+    """
+    try:
+        with open(path, "rb", opener=sched.open_without_waiting) as handle:
+            plist = plistlib.load(handle)
+        program, err_log, when = plist["ProgramArguments"], plist["StandardErrorPath"], plist["StartCalendarInterval"]
+        if not isinstance(program, list) or len(program) != PROGRAM_ITEMS:
+            return None
+        if not all(isinstance(text, str) for text in (program[2], program[4], err_log)):
+            return None
+        if not isinstance(when, list) or len(when) != len(RUN_HOURS) or not all(_run_fits(item) for item in when):
+            return None
+        runs = [f"{item['Hour']:02d}:{item['Minute']:02d}" for item in when]
+        return {"runs": runs, "runnable": Path(program[2]).exists() and Path(program[4]).exists(), "err_log": err_log}
+    except FileNotFoundError:
+        raise
+    except FILE_ERRORS:
+        return None
+
+
+def cmd_status(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> int:
+    """Print one row for the refresh job. With no job file nothing prints, and a bad job gives exit 1."""
+    try:
+        fields = _read_job_file(env.host.plist_path(REFRESH_LABEL))
+    except FileNotFoundError:
+        return sched.EXIT_DONE
+    if fields is None:
+        out.row({"label": REFRESH_LABEL, "error": UNREADABLE})
+        return sched.EXIT_LAUNCHD
+    try:
+        loaded = sched.launchd_state(env, REFRESH_LABEL) != "absent"
+    except sched.LaunchdError as exc:
+        out.row({"label": REFRESH_LABEL, "error": str(exc)})
+        return sched.EXIT_LAUNCHD
+    out.row(
+        {
+            "label": REFRESH_LABEL,
+            "loaded": loaded,
+            "runs_local": fields["runs"],
+            "runnable": fields["runnable"],
+            "err_log": fields["err_log"],
+        }
+    )
+    return sched.EXIT_DONE
+
+
 COMMANDS: dict[str, Callable[[sched.Env, argparse.Namespace, sched.Output], int]] = {
     "install": cmd_install,
+    "status": cmd_status,
     "uninstall": cmd_uninstall,
 }
 
@@ -154,6 +218,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     install = commands.add_parser("install", help="install the refresh job and run it at once")
     install.add_argument("--dry-run", action="store_true", help="show the job, change nothing")
+    commands.add_parser("status", help="show the refresh job")
     uninstall = commands.add_parser("uninstall", help="remove the refresh job and the selftest job")
     uninstall.add_argument("--dry-run", action="store_true", help="show the jobs, change nothing")
     return parser.parse_args(argv)
