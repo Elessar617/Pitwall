@@ -49,6 +49,8 @@ RUNS_LOCAL = [f"{hour:02d}:{RUN_MINUTE:02d}" for hour in RUN_HOURS]
 # The err log keeps no stdout: the rows of `unchanged` jobs would fill the file at 8 or more runs each day.
 NO_STDOUT = "/dev/null"
 PROGRAM_ITEMS = 8
+# A real job file has about 1 KB. `status` reads one byte more than this and refuses a longer file.
+MAX_JOB_BYTES = 64 * 1024
 # A job file is outside input, so `status` takes each of these time fields as an int in its range.
 RUN_FIELD_RANGES = tuple(item for item in sched.TIME_FIELD_RANGES if item[0] in ("Hour", "Minute"))
 UNREADABLE = "unreadable property list"
@@ -210,7 +212,10 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
     """
     try:
         with open(path, "rb", opener=sched.open_without_waiting) as handle:
-            plist = plistlib.load(handle)
+            data = handle.read(MAX_JOB_BYTES + 1)
+        if len(data) > MAX_JOB_BYTES:
+            return None
+        plist = plistlib.loads(data)
         program, err_log, when = plist["ProgramArguments"], plist["StandardErrorPath"], plist["StartCalendarInterval"]
         if not isinstance(program, list) or len(program) != PROGRAM_ITEMS:
             return None

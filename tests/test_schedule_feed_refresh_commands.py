@@ -8,6 +8,7 @@ import shutil
 import signal
 import stat
 import sys
+import tracemalloc
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -552,6 +553,46 @@ def test_refresh_status_marks_a_bad_job_file(tmp_path, capsys, breaker):
 
     assert code == 1
     assert rows(capsys) == [UNREADABLE_ROW]
+
+
+MAX_BYTES = 64 * 1024
+BIG_BYTES = 32 * 1024 * 1024
+MEMORY_LIMIT = (
+    1024 * 1024
+)  # A reader that holds the whole big file peaks at 32 MiB or more, so the limit separates the two.
+
+
+def make_job_file_of_size(world: World, size: int) -> None:
+    """Make the job file valid with one extra text key, so that it has exactly `size` bytes."""
+    plist = plistlib.loads(job_file(world).read_bytes())
+    plist["Pad"] = ""
+    base = len(plistlib.dumps(plist))
+    plist["Pad"] = "x" * (size - base)
+    job_file(world).write_bytes(plistlib.dumps(plist))
+    assert job_file(world).stat().st_size == size
+
+
+SIZED_FILES = {
+    "exactly-64-KiB": (MAX_BYTES, True),
+    "64-KiB-plus-1": (MAX_BYTES + 1, False),
+    "peak-memory": (BIG_BYTES, False),
+}
+
+
+@pytest.mark.parametrize(("size", "is_read"), SIZED_FILES.values(), ids=SIZED_FILES.keys())
+def test_refresh_status_reads_at_most_64_kib_of_a_job_file(tmp_path, capsys, size, is_read):
+    world = installed_world(tmp_path, capsys)
+    make_job_file_of_size(world, size)
+
+    tracemalloc.start()
+    try:
+        code = world.refresh("status")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert peak < MEMORY_LIMIT
+    assert (code, rows(capsys)) == ((0, [status_row(world)]) if is_read else (1, [UNREADABLE_ROW]))
 
 
 FIFO_WAIT_LIMIT_S = 5  # The timer stops a status run that waits on a FIFO. A run with no wait ends in far less time.
