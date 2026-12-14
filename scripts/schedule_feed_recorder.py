@@ -743,8 +743,8 @@ def point_at_null_device(stream: object) -> None:
       The stream has no descriptor to point, so the function does nothing.
     - `os.open` gives back the descriptor of the stream. That descriptor was closed and the null device holds it
       now, so it stays open (V4.3 rule 2).
-    - `os.open`, `os.dup2` or `os.close` raises OSError. The act ends and the function returns.
-    The function raises nothing for a stream whose `fileno()` gives an int or raises OSError or ValueError.
+    - `os.open`, `os.dup2` or `os.close` raises OSError, or `os.dup2` raises OverflowError. The act ends and it returns.
+    A `fileno()` that gives no int makes `os.dup2` raise TypeError. The null descriptor closes first, and the error rises.
     """
     fileno = getattr(stream, "fileno", None)
     if fileno is None:
@@ -754,12 +754,10 @@ def point_at_null_device(stream: object) -> None:
         null = os.open(os.devnull, os.O_WRONLY)
     except (OSError, ValueError):
         return
-    # When `os.open` gives back the descriptor of the stream, that descriptor was closed and the null device holds it
-    # now. It must stay open, because a close would make the last flush of Python fail again.
     if null == descriptor:
         return
     try:
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, OverflowError):
             os.dup2(null, descriptor)
     finally:
         with contextlib.suppress(OSError):

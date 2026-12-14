@@ -440,6 +440,46 @@ def test_the_null_device_helper_returns_when_os_close_raises_after_it_closed(tmp
     assert_closed(given[0])
 
 
+class DescriptorStream:
+    """A stream whose `fileno()` gives the value that a test chose, and that has no real descriptor."""
+
+    def __init__(self, descriptor: object) -> None:
+        self.descriptor = descriptor
+
+    def fileno(self) -> object:
+        return self.descriptor
+
+
+@pytest.mark.parametrize("descriptor", [2**31, 2**63], ids=["2**31", "2**63"])
+def test_the_null_device_helper_stops_a_descriptor_outside_the_c_int_range(monkeypatch, descriptor):
+    given: list[int] = []
+    monkeypatch.setattr(os, "open", recording_open(given))
+
+    result = sched.point_at_null_device(DescriptorStream(descriptor))
+
+    assert result is None
+    assert len(given) == 1
+    assert_closed(given[0])
+
+
+def test_the_null_device_helper_docstring_names_each_error_class():
+    doc = sched.point_at_null_device.__doc__ or ""
+
+    assert all(name in doc for name in ("OSError", "ValueError", "OverflowError", "TypeError"))
+    assert "raises nothing" not in doc
+
+
+def test_a_fileno_that_gives_no_int_still_raises_type_error_and_leaks_no_descriptor(monkeypatch):
+    given: list[int] = []
+    monkeypatch.setattr(os, "open", recording_open(given))
+
+    with pytest.raises(TypeError):
+        sched.point_at_null_device(DescriptorStream(None))
+
+    assert len(given) == 1
+    assert_closed(given[0])
+
+
 DAYS_TEXT = "argument --days: must be a whole number from 1 to 30"
 MINUTES_TEXT = "argument --in-minutes: must be a whole number from 1 to 60"
 LABEL_TEXT = "argument LABEL: not a feed recorder job label"
