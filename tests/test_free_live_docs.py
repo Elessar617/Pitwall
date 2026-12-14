@@ -30,14 +30,6 @@ OLD_LOGIN_PATTERN = re.compile(
 )
 # The one sentence of a public page that may name a login or an account: it says that Pitwall needs neither.
 NO_LOGIN = "Pitwall needs no account and no login."
-# The sentences of the checklist that name the login session of the Mac, not a login of Pitwall. The refresh job runs at
-# each login of the Mac user, and it runs only while that user is logged in.
-SESSION_SENTENCES = (
-    "The refresh job runs every 3 hours, at 00:00, 03:00, 06:00, 09:00, 12:00, 15:00, 18:00 and 21:00 local time, "
-    "and at each login.",
-    "A launch agent runs only while its user is logged in.",
-    "The Mac must be on, awake and logged in at the start time of each session.",
-)
 # A word that asks a user to log in, to hold an account, to give a key, a secret or a token, to register or to pay.
 # A word list cannot catch each phrasing, so the exact-string checks (FORBIDDEN, OLD_LOGIN_PATTERN) stay.
 # A bare "key" or "license" is not a guarded word, because the pages name key bindings and the MIT license.
@@ -285,10 +277,8 @@ def test_no_public_page_names_the_old_login():
 
 
 def _login_or_payment_words(text: str) -> list[str]:
-    """Return each word of the text that asks for a login, a key or a payment, outside the approved sentences."""
-    for approved in (NO_LOGIN, *SESSION_SENTENCES):
-        text = text.replace(approved, "")
-    return [match.group(0) for match in LOGIN_OR_PAYMENT.finditer(text)]
+    """Return each word of the text that asks for a login, a key or a payment, outside the approved sentence."""
+    return [match.group(0) for match in LOGIN_OR_PAYMENT.finditer(text.replace(NO_LOGIN, ""))]
 
 
 def test_no_public_page_asks_for_a_login_or_a_payment():
@@ -310,17 +300,6 @@ def test_the_guard_finds_no_word_in_a_plain_sentence(sentence):
     assert _login_or_payment_words(sentence) == []
 
 
-@pytest.mark.parametrize("sentence", SESSION_SENTENCES)
-def test_the_guard_finds_no_word_in_a_sentence_about_the_login_session_of_the_mac(sentence):
-    assert _login_or_payment_words(sentence) == []
-
-
-def test_the_guard_still_finds_a_login_that_the_session_sentences_do_not_approve():
-    text = "The refresh job runs every 3 hours, and it needs a login. A launch agent runs only while its user is logged in."
-
-    assert _login_or_payment_words(text) == ["login"]
-
-
 @pytest.mark.parametrize(("sentence", "words"), FALSE_HITS.items(), ids=list(FALSE_HITS))
 def test_the_guard_flags_each_known_false_hit(sentence, words):
     assert _login_or_payment_words(sentence) == words
@@ -336,8 +315,8 @@ def test_no_public_page_states_the_old_request_rate():
 REFRESH_SENTENCE = "The unattended recorder for the free feed is `scripts/schedule_feed_recorder.py`. Run `uv run python scripts/schedule_feed_refresh.py install` one time. A launchd job then installs the recorder jobs every 3 hours, so no person runs `install` before a race weekend."
 # One line for each limit of the refresh job. The checklist holds each line in its quote block.
 REFRESH_LINES = {
-    "C1": "The refresh job runs every 3 hours, at 00:00, 03:00, 06:00, 09:00, 12:00, 15:00, 18:00 and 21:00 local time, and at each login. The first run starts when `install` ends, and the recorder jobs of the next 7 days then appear with no other command. A week with no session gives no job.",
-    "C2": "A launch agent runs only while its user is logged in. The Mac must be on, awake and logged in at the start time of each session.",
+    "C1": "The refresh job runs every 3 hours, at 00:00, 03:00, 06:00, 09:00, 12:00, 15:00, 18:00 and 21:00 local time, and each time the macOS user session starts. The first run starts when `install` ends, and the recorder jobs of the next 7 days then appear with no other command. A week with no session gives no job.",
+    "C2": "A launch agent runs only while the macOS user session of its user is open. The Mac must be on and awake, with that user session open, at the start time of each session.",
     "C3": "Do not run `scripts/schedule_feed_recorder.py install` by hand at the same time as the refresh job, for example in the first minute after `scripts/schedule_feed_refresh.py install`. Two runs at the same time can leave one job half installed. The next run puts it right.",
     "C4": "A run plans a session again when its recorder stopped early and the window of the session is still open. The new recorder adds to `raw-1.txt` and `log.txt` of the same folder and replaces `summary.json`.",
     "C5": "To stop all jobs, run `uv run python scripts/schedule_feed_refresh.py uninstall` first, and then `uv run python scripts/schedule_feed_recorder.py uninstall`. The refresh `uninstall` also removes the job of the refresh selftest.",

@@ -2,8 +2,8 @@
 
 > [!IMPORTANT]
 > This checklist runs at a real, live F1 session and never in CI. An operator does the steps by hand. The unattended recorder for the free feed is `scripts/schedule_feed_recorder.py`. Run `uv run python scripts/schedule_feed_refresh.py install` one time. A launchd job then installs the recorder jobs every 3 hours, so no person runs `install` before a race weekend.
-> The refresh job runs every 3 hours, at 00:00, 03:00, 06:00, 09:00, 12:00, 15:00, 18:00 and 21:00 local time, and at each login. The first run starts when `install` ends, and the recorder jobs of the next 7 days then appear with no other command. A week with no session gives no job.
-> A launch agent runs only while its user is logged in. The Mac must be on, awake and logged in at the start time of each session.
+> The refresh job runs every 3 hours, at 00:00, 03:00, 06:00, 09:00, 12:00, 15:00, 18:00 and 21:00 local time, and each time the macOS user session starts. The first run starts when `install` ends, and the recorder jobs of the next 7 days then appear with no other command. A week with no session gives no job.
+> A launch agent runs only while the macOS user session of its user is open. The Mac must be on and awake, with that user session open, at the start time of each session.
 > Do not run `scripts/schedule_feed_recorder.py install` by hand at the same time as the refresh job, for example in the first minute after `scripts/schedule_feed_refresh.py install`. Two runs at the same time can leave one job half installed. The next run puts it right.
 > A run plans a session again when its recorder stopped early and the window of the session is still open. The new recorder adds to `raw-1.txt` and `log.txt` of the same folder and replaces `summary.json`.
 > To stop all jobs, run `uv run python scripts/schedule_feed_refresh.py uninstall` first, and then `uv run python scripts/schedule_feed_recorder.py uninstall`. The refresh `uninstall` also removes the job of the refresh selftest.
