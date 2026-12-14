@@ -3,6 +3,8 @@
 import json
 import os
 import plistlib
+import shutil
+import signal
 import stat
 import sys
 from collections.abc import Callable
@@ -114,6 +116,105 @@ def test_install_replaces_a_job_that_is_loaded_and_idle(tmp_path):
     assert verbs.index("bootout") < verbs.index("bootstrap")
     assert world.launchctl.states[LABEL] == "idle"
     assert (world.agents / f"{LABEL}.plist").exists()
+
+
+def installed_world(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> tuple[World, Path, bytes]:
+    """A world after one install: the job is loaded and idle, and its file holds the payload."""
+    world = race_world(tmp_path)
+    assert world.main("install") == 0
+    capsys.readouterr()
+    path = world.agents / f"{LABEL}.plist"
+    world.launchctl.calls.clear()
+    return world, path, path.read_bytes()
+
+
+def test_a_second_install_keeps_an_idle_job_whose_property_list_is_the_same(tmp_path, capsys):
+    world, path, payload = installed_world(tmp_path, capsys)
+    inode = path.stat().st_ino
+
+    code = world.main("install")
+
+    assert code == 0
+    assert rows(capsys) == [golden_row(world, "unchanged")]
+    assert world.launchctl.calls == [["print", f"gui/{UID}/{LABEL}"]]
+    assert (path.stat().st_ino, path.read_bytes()) == (inode, payload)
+
+
+# One other state of the job file for each id. `longer` is the payload and one byte, the edge of the bounded read.
+OTHER_FILES: dict[str, Callable[[bytes], bytes | None]] = {
+    "other-bytes": lambda payload: payload[:-1] + b"X",
+    "longer": lambda payload: payload + b"\n",
+    "shorter": lambda payload: payload[:-1],
+    "empty": lambda payload: b"",
+    "missing": lambda payload: None,
+}
+
+
+@pytest.mark.parametrize("make_file", OTHER_FILES.values(), ids=OTHER_FILES.keys())
+def test_an_idle_job_with_another_file_is_replaced(tmp_path, capsys, make_file):
+    world, path, payload = installed_world(tmp_path, capsys)
+    other = make_file(payload)
+    if other is None:
+        path.unlink()
+    else:
+        path.write_bytes(other)
+
+    code = world.main("install")
+
+    verbs = world.launchctl.verbs()
+    assert code == 0
+    assert rows(capsys) == [golden_row(world, "installed")]
+    assert verbs.index("bootout") < verbs.index("bootstrap")
+    assert path.read_bytes() == payload
+
+
+def test_a_job_that_launchd_does_not_hold_is_loaded_when_its_file_is_the_same(tmp_path, capsys):
+    world, path, payload = installed_world(tmp_path, capsys)
+    del world.launchctl.states[LABEL]
+
+    code = world.main("install")
+
+    assert code == 0
+    assert rows(capsys) == [golden_row(world, "installed")]
+    assert world.launchctl.verbs() == ["print", "bootstrap"]
+    assert path.read_bytes() == payload
+
+
+def test_a_second_install_loads_the_job_again_when_the_log_folder_is_gone(tmp_path, capsys):
+    world, _path, _payload = installed_world(tmp_path, capsys)
+    shutil.rmtree(world.host().log_dir)
+
+    code = world.main("install")
+
+    assert code == 0
+    assert rows(capsys) == [golden_row(world, "installed")]
+    assert world.host().log_dir.is_dir()
+
+
+FIFO_WAIT_LIMIT_S = 5  # The timer stops an install that waits on a FIFO. A run with no wait ends in far less time.
+
+
+def test_install_does_not_wait_on_a_job_file_that_is_a_fifo(tmp_path, capsys):
+    world, path, payload = installed_world(tmp_path, capsys)
+    path.unlink()
+    os.mkfifo(path)
+
+    def on_timer(signum, frame):
+        # pytest.fail raises a BaseException, so the command runner does not catch it.
+        pytest.fail("install waited on a FIFO")
+
+    old_handler = signal.signal(signal.SIGALRM, on_timer)
+    signal.alarm(FIFO_WAIT_LIMIT_S)
+    try:
+        code = world.main("install")
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old_handler)
+
+    assert code == 0
+    assert rows(capsys) == [golden_row(world, "installed")]
+    assert path.is_file()
+    assert path.read_bytes() == payload
 
 
 def test_install_waits_until_launchd_lets_go_of_the_old_job(tmp_path):

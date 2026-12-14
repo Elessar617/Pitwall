@@ -450,14 +450,25 @@ def _store_job(env: Env, label: str, payload: bytes, state: str) -> Path:
     return path
 
 
-def install_job(env: Env, label: str, payload: bytes) -> str:
-    """Write the property list of the job and load it. The answer is installed or kept-running.
+def _holds(path: Path, payload: bytes) -> bool:
+    """True when the file holds exactly the payload. It reads one byte more, and a FIFO or a read error gives False."""
+    try:
+        with open(path, "rb", opener=open_without_waiting) as handle:
+            return handle.read(len(payload) + 1) == payload
+    except OSError:
+        return False
 
-    A job that launchd runs now stays as it is. A refused load, or any exception during it, leaves no file behind.
+
+def install_job(env: Env, label: str, payload: bytes) -> str:
+    """Write the property list of the job and load it. The answer is installed, kept-running or unchanged.
+
+    A running job stays, and so does an idle one with the same bytes. A refused load, or any exception, leaves no file.
     """
     state = launchd_state(env, label)
     if state == "running":
         return "kept-running"
+    if state == "idle" and env.host.log_dir.is_dir() and _holds(env.host.plist_path(label), payload):
+        return "unchanged"
     path = _store_job(env, label, payload, state)
     try:
         _checked(env, ["bootstrap", env.host.domain, str(path)])
