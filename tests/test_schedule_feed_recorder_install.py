@@ -168,6 +168,53 @@ def test_an_idle_job_with_another_file_is_replaced(tmp_path, capsys, make_file):
     assert path.read_bytes() == payload
 
 
+def _set_mode(mode: int) -> Callable[[Path, bytes], Path | None]:
+    def damage(path: Path, payload: bytes) -> Path | None:
+        path.chmod(mode)
+        return None
+
+    return damage
+
+
+def _replace_with_link(path: Path, payload: bytes) -> Path | None:
+    """Put a link in place of the file. The target holds the same bytes with mode 0644."""
+    target = path.parent.parent / "target.plist"
+    target.write_bytes(payload)
+    target.chmod(0o644)
+    path.unlink()
+    path.symlink_to(target)
+    return target
+
+
+# The file keeps the new bytes in each id, and only its kind or its mode differs from a plain file with mode 0644.
+NOT_PLAIN_FILES: dict[str, Callable[[Path, bytes], Path | None]] = {
+    "group-writable": _set_mode(0o664),
+    "world-writable": _set_mode(0o666),
+    "owner-only": _set_mode(0o600),
+    "symlink": _replace_with_link,
+}
+
+
+@pytest.mark.parametrize("damage", NOT_PLAIN_FILES.values(), ids=NOT_PLAIN_FILES.keys())
+def test_an_idle_job_whose_file_holds_the_same_bytes_is_replaced_when_it_is_not_a_plain_file_with_mode_0644(
+    tmp_path, capsys, damage
+):
+    world, path, payload = installed_world(tmp_path, capsys)
+    target = damage(path, payload)
+
+    code = world.main("install")
+
+    verbs = world.launchctl.verbs()
+    assert code == 0
+    assert rows(capsys) == [golden_row(world, "installed")]
+    assert verbs.index("bootout") < verbs.index("bootstrap")
+    assert path.is_file()
+    assert not path.is_symlink()
+    assert (stat.S_IMODE(path.stat().st_mode), path.read_bytes()) == (0o644, payload)
+    if target is not None:
+        assert (stat.S_IMODE(target.stat().st_mode), target.read_bytes()) == (0o644, payload)
+
+
 def test_a_job_that_launchd_does_not_hold_is_loaded_when_its_file_is_the_same(tmp_path, capsys):
     world, path, payload = installed_world(tmp_path, capsys)
     del world.launchctl.states[LABEL]

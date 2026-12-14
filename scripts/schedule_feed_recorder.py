@@ -31,6 +31,7 @@ import json
 import os
 import plistlib
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -451,10 +452,11 @@ def _store_job(env: Env, label: str, payload: bytes, state: str) -> Path:
 
 
 def _holds(path: Path, payload: bytes) -> bool:
-    """True when the file holds exactly the payload. It reads one byte more, and a FIFO or a read error gives False."""
+    """True when a plain file with mode 0644 holds exactly the payload. A link, a FIFO or a read error gives False."""
     try:
-        with open(path, "rb", opener=open_without_waiting) as handle:
-            return handle.read(len(payload) + 1) == payload
+        with open(path, "rb", opener=lambda name, flags: open_without_waiting(name, flags | os.O_NOFOLLOW)) as handle:
+            mode = os.fstat(handle.fileno()).st_mode
+            return handle.read(len(payload) + 1) == payload and mode == stat.S_IFREG | PLIST_MODE
     except OSError:
         return False
 
