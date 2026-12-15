@@ -175,3 +175,21 @@ def test_status_marks_a_job_not_runnable_for_a_program_with_no_read_bit(tmp_path
     assert not os.access(program, os.R_OK)
 
     assert_loaded_and_not_runnable(status_row(script, world, capsys))
+
+
+def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_folder_that_is_a_regular_file(tmp_path, capsys):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+    plain = tmp_path / "plain-file"
+    plain.write_text("", encoding="utf-8")
+    log = plain / "err.log"
+    # The precondition: the path exists as a folder to `os.path.exists`, and its stat fails with errno 20.
+    assert os.path.exists(log.parent)
+    with pytest.raises(NotADirectoryError):
+        os.stat(log)
+
+    rewrite(world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", str(log)))
+    row = status_row(script, world, capsys)
+
+    assert_loaded_and_not_runnable(row)
+    assert row["err_log"] == str(log)
