@@ -7,7 +7,7 @@ import signal
 import socket
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -325,3 +325,79 @@ def test_install_refuses_a_run_that_would_pass_the_job_limit(tmp_path, capsys, c
 
 def test_the_scheduler_exit_text_names_the_job_limit():
     assert sched.EXIT_CODES_TEXT == SCHED_EXIT
+
+
+RACE_LABEL = "dev.pitwall.feed-recorder.2026-23-race"
+
+
+def jumping_env(world: World, after: Callable[[Sequence[str], Any], bool]) -> sched.Env:
+    """The env of a world whose clock jumps 599 s once, after the first launchctl call that `after` accepts."""
+    base = world.env()
+    jumped = False
+
+    def launchctl(args: Sequence[str]) -> Any:
+        nonlocal jumped
+        done = base.launchctl(args)
+        if not jumped and after(args, done):
+            jumped = True
+            world.now += timedelta(seconds=599)
+        return done
+
+    return replace(base, launchctl=launchctl)
+
+
+# Lines of the SPEC section "Texts that the tests pin" (F5). `stale` names the jobs whose file holds other bytes.
+LOST_JOB_CASES = {
+    "after-bootout": {
+        "races": [make_race(start=at(6, 13))],
+        "stale": [RACE_LABEL],
+        "after": lambda args, done: args[0] == "bootout",
+        "verbs": ["print", "bootout"],
+        "err": "schedule_feed_recorder: the run reached its limit of 600 s before launchctl print, jobs not installed: dev.pitwall.feed-recorder.2026-23-race, launchd no longer holds dev.pitwall.feed-recorder.2026-23-race\n",
+    },
+    "at-bootstrap": {
+        "races": [make_race(start=at(6, 13))],
+        "stale": [RACE_LABEL],
+        "after": lambda args, done: args[0] == "print" and done.returncode == sched.LAUNCHD_NO_SERVICE,
+        "verbs": ["print", "bootout", "print", "print"],
+        "err": "schedule_feed_recorder: the run reached its limit of 600 s before launchctl bootstrap, jobs not installed: dev.pitwall.feed-recorder.2026-23-race, launchd no longer holds dev.pitwall.feed-recorder.2026-23-race\n",
+    },
+    "before-bootout": {
+        "races": [make_race(start=at(6, 13))],
+        "stale": [RACE_LABEL],
+        "after": lambda args, done: args[0] == "print",
+        "verbs": ["print"],
+        "err": "schedule_feed_recorder: the run reached its limit of 600 s before launchctl bootout, jobs not installed: dev.pitwall.feed-recorder.2026-23-race\n",
+    },
+    "second-of-five": {
+        "races": [abu_dhabi_weekend()],
+        "stale": [LABELS[1]],
+        "after": lambda args, done: args[0] == "bootout",
+        "verbs": ["print", "print", "bootout"],
+        "err": "schedule_feed_recorder: the run reached its limit of 600 s before launchctl print, jobs not installed: dev.pitwall.feed-recorder.2026-23-practice-2, dev.pitwall.feed-recorder.2026-23-practice-3, dev.pitwall.feed-recorder.2026-23-qualifying, dev.pitwall.feed-recorder.2026-23-race, launchd no longer holds dev.pitwall.feed-recorder.2026-23-practice-2\n",
+    },
+    "flag-resets": {
+        "races": [abu_dhabi_weekend()],
+        "stale": [LABELS[0]],
+        "after": lambda args, done: args[0] == "bootstrap",
+        "verbs": ["print", "bootout", "print", "print", "bootstrap"],
+        "err": "schedule_feed_recorder: the run reached its limit of 600 s before launchctl print, jobs not installed: dev.pitwall.feed-recorder.2026-23-practice-2, dev.pitwall.feed-recorder.2026-23-practice-3, dev.pitwall.feed-recorder.2026-23-qualifying, dev.pitwall.feed-recorder.2026-23-race\n",
+    },
+}
+
+
+@pytest.mark.parametrize("case", LOST_JOB_CASES.values(), ids=LOST_JOB_CASES.keys())
+def test_a_run_limit_line_says_that_launchd_lost_the_old_job(tmp_path, capsys, case):
+    world = World(tmp_path, case["races"])
+    assert world.main("install") == 0
+    for label in case["stale"]:
+        (world.agents / f"{label}.plist").write_bytes(b"old-bytes")
+    capsys.readouterr()
+    world.launchctl.calls.clear()
+
+    code = sched.main(["install"], jumping_env(world, case["after"]))
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.err == case["err"]
+    assert world.launchctl.verbs() == case["verbs"]

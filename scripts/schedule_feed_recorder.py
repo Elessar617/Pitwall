@@ -285,7 +285,14 @@ class LaunchdError(ScheduleError):
 
 
 class RunLimitError(LaunchdError):
-    """The run reached RUN_LIMIT_S, so no later launchctl call starts. The exit code is 1, as for a refused job."""
+    """The run reached RUN_LIMIT_S, so no later launchctl call starts. The exit code is 1, as for a refused job.
+
+    `after_bootout` is True when a bootout call came before the refusal and no bootstrap call after it.
+    """
+
+    def __init__(self, message: str, *, after_bootout: bool = False) -> None:
+        super().__init__(message)
+        self.after_bootout = after_bootout
 
 
 class PlistError(ScheduleError):
@@ -451,11 +458,21 @@ def _before(env: Env, deadline: datetime) -> Env:
     RunLimitError. `Env.launchctl` takes the arguments only, so the wrapper has the same type and adds no seam.
     """
     latest = deadline - timedelta(seconds=LAUNCHCTL_TIMEOUT_S)
+    # True from a bootout call to the next bootstrap call: in that span launchd holds no job for the label.
+    booted_out = False
 
     def launchctl(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        nonlocal booted_out
         if env.clock() > latest:
-            raise RunLimitError(f"the run reached its limit of {RUN_LIMIT_S:.0f} s before launchctl {args[0]}")  # noqa: TRY003 - names the step
-        return env.launchctl(args)
+            raise RunLimitError(  # noqa: TRY003 - names the step
+                f"the run reached its limit of {RUN_LIMIT_S:.0f} s before launchctl {args[0]}", after_bootout=booted_out
+            )
+        done = env.launchctl(args)
+        if args[0] == "bootout":
+            booted_out = True
+        elif args[0] == "bootstrap":
+            booted_out = False
+        return done
 
     return replace(env, launchctl=launchctl)
 
@@ -474,7 +491,8 @@ def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool, out: Output) -> i
             action = "would-install" if dry_run else install_job(env, job.label, payload)
         except RunLimitError as exc:
             names = ", ".join(left.label for left in jobs[index:])
-            raise RunLimitError(f"{exc}, jobs not installed: {names}") from exc  # noqa: TRY003 - names the jobs
+            lost = f", launchd no longer holds {job.label}" if exc.after_bootout else ""
+            raise RunLimitError(f"{exc}, jobs not installed: {names}{lost}") from exc  # noqa: TRY003 - names the jobs
         out.row(_job_row(env, job, action))
     return EXIT_DONE
 
