@@ -59,7 +59,8 @@ class Output:
 def open_without_waiting(path: str, flags: int) -> int:
     """Open a file for `open()` with O_NONBLOCK, so a FIFO or a device in the agents folder cannot block `status`.
 
-    A read of a FIFO then raises io.UnsupportedOperation (an OSError) at once, and a folder raises IsADirectoryError.
+    The open of a FIFO ends at once, and a folder raises IsADirectoryError. A read of a FIFO raises no error: it gives
+    b"" with no writer and None with an idle writer. The caller must check the kind of the file before it reads.
     """
     return os.open(path, flags | os.O_NONBLOCK)
 

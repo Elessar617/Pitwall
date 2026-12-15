@@ -274,6 +274,28 @@ def test_status_does_not_wait_on_a_job_file_that_is_a_fifo(tmp_path, capsys):
     assert list(shown[0]) == STATUS_KEYS
 
 
+def test_status_gives_an_error_row_for_a_fifo_that_holds_a_whole_job_file(tmp_path, capsys):
+    world = weekend_world(tmp_path)
+    capsys.readouterr()
+    fifo = world.agents / f"{RACE}.plist"
+    whole_job_file = fifo.read_bytes()
+    fifo.unlink()
+    os.mkfifo(fifo)
+    # An O_RDWR descriptor that does not wait holds the FIFO open, so the bytes stay in the pipe for the reader.
+    held = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        os.write(held, whole_job_file)
+        code = world.main("status")
+    finally:
+        os.close(held)
+
+    shown = rows(capsys)
+    assert code == 1
+    assert shown[1] == {"label": RACE, "error": "unreadable property list"}
+    assert shown[0]["label"] == QUALIFYING
+    assert list(shown[0]) == STATUS_KEYS
+
+
 @pytest.mark.parametrize("failure", ["error", "KeyboardInterrupt"])
 def test_status_marks_a_job_whose_launchd_state_cannot_be_read(tmp_path, capsys, failure):
     world = weekend_world(tmp_path)

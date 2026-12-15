@@ -1,7 +1,11 @@
 """The job file module: the names that the scheduler and the refresh script share, and its import rule."""
 
 import ast
+import contextlib
+import os
+import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -56,3 +60,44 @@ def test_read_job_bytes_gives_none_for_a_file_one_byte_over_the_limit(tmp_path):
 def test_read_job_bytes_raises_file_not_found_for_a_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError):
         jobfile.read_job_bytes(tmp_path / "gone.plist", 10)
+
+
+# One state of a FIFO for each id: no writer, a writer that sent nothing, a writer that sent 8 bytes.
+FIFO_STATES = {"no-writer": None, "idle-writer": b"", "writer-sent-8-bytes": b"<plist/>"}
+
+
+@contextlib.contextmanager
+def held_fifo(path: Path, sent: bytes | None) -> Iterator[int | None]:
+    """A FIFO at the path. With `sent` None no process holds it. Else one non-blocking descriptor holds it and sent the bytes.
+
+    The descriptor never waits, so a read by mistake fails at once and cannot hang a test. It closes in `finally`.
+    """
+    os.mkfifo(path)
+    held = None if sent is None else os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        if held is not None and sent:
+            os.write(held, sent)
+        yield held
+    finally:
+        if held is not None:
+            os.close(held)
+
+
+@pytest.mark.parametrize("sent", FIFO_STATES.values(), ids=FIFO_STATES.keys())
+def test_read_job_bytes_names_a_fifo_in_its_error(tmp_path, sent):
+    path = tmp_path / "job.plist"
+
+    with held_fifo(path, sent), pytest.raises(OSError, match=re.escape(f"{path}: not a regular file")):
+        jobfile.read_job_bytes(path, 65536)
+
+
+def test_read_job_bytes_reads_no_byte_of_a_fifo(tmp_path):
+    path = tmp_path / "job.plist"
+
+    with held_fifo(path, b"<plist/>") as held:
+        assert held is not None
+        with pytest.raises(OSError, match="not a regular file"):
+            jobfile.read_job_bytes(path, 65536)
+
+        # The descriptor does not wait. A read that took the bytes leaves the pipe empty, and this read fails at once.
+        assert os.read(held, 64) == b"<plist/>"

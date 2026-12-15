@@ -647,6 +647,23 @@ def test_refresh_status_does_not_wait_on_a_job_file_that_is_a_fifo(tmp_path, cap
     assert rows(capsys) == [UNREADABLE_ROW]
 
 
+def test_refresh_status_gives_an_error_row_for_a_fifo_that_holds_a_whole_job_file(tmp_path, capsys):
+    world = installed_world(tmp_path, capsys)
+    whole_job_file = job_file(world).read_bytes()
+    job_file(world).unlink()
+    os.mkfifo(job_file(world))
+    # An O_RDWR descriptor that does not wait holds the FIFO open, so the bytes stay in the pipe for the reader.
+    held = os.open(job_file(world), os.O_RDWR | os.O_NONBLOCK)
+    try:
+        os.write(held, whole_job_file)
+        code = world.refresh("status")
+    finally:
+        os.close(held)
+
+    assert code == 1
+    assert rows(capsys) == [UNREADABLE_ROW]
+
+
 @pytest.mark.parametrize("failure", ["error", "KeyboardInterrupt"])
 def test_refresh_status_marks_a_job_whose_launchd_state_cannot_be_read(tmp_path, capsys, failure):
     world = installed_world(tmp_path, capsys)

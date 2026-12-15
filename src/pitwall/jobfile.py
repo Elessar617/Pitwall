@@ -3,6 +3,8 @@
 A job program runs under `python -I`, so this module imports the standard library and `pitwall.jobio` only.
 """
 
+import os
+import stat
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -51,9 +53,12 @@ def time_fields_fit(when: dict[str, Any]) -> bool:
 def read_job_bytes(path: Path, limit: int) -> bytes | None:
     """The bytes of a job file, or None when the file holds more than `limit` bytes. A missing file raises FileNotFoundError.
 
-    A job file is outside input, so one read takes at most limit + 1 bytes. The open never waits, so a FIFO raises an
-    OSError at once (see open_without_waiting).
+    A job file is outside input, so one read takes at most limit + 1 bytes. The open never waits. A file that is not a
+    regular file (a FIFO, a device) raises an OSError that names the path, and no byte is read. A read of a FIFO gives
+    b"" with no writer, None with an idle writer, and the bytes of a writer, so the kind of the file is checked first.
     """
     with open(path, "rb", opener=open_without_waiting) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(f"{path}: not a regular file")  # noqa: TRY003 - the message names the path
         data = handle.read(limit + 1)
     return data if len(data) <= limit else None
