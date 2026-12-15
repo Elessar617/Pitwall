@@ -353,7 +353,7 @@ LOST_JOB_CASES = {
         "stale": [RACE_LABEL],
         "after": lambda args, done: args[0] == "bootout",
         "verbs": ["print", "bootout"],
-        "err": "schedule_feed_recorder: the run reached its limit of 600 s before launchctl print, jobs not installed: dev.pitwall.feed-recorder.2026-23-race, launchd no longer holds dev.pitwall.feed-recorder.2026-23-race\n",
+        "err": "schedule_feed_recorder: the run reached its limit of 600 s before launchctl print, jobs not installed: dev.pitwall.feed-recorder.2026-23-race, launchd accepted the bootout of dev.pitwall.feed-recorder.2026-23-race\n",
     },
     "at-bootstrap": {
         "races": [make_race(start=at(6, 13))],
@@ -374,7 +374,7 @@ LOST_JOB_CASES = {
         "stale": [LABELS[1]],
         "after": lambda args, done: args[0] == "bootout",
         "verbs": ["print", "print", "bootout"],
-        "err": "schedule_feed_recorder: the run reached its limit of 600 s before launchctl print, jobs not installed: dev.pitwall.feed-recorder.2026-23-practice-2, dev.pitwall.feed-recorder.2026-23-practice-3, dev.pitwall.feed-recorder.2026-23-qualifying, dev.pitwall.feed-recorder.2026-23-race, launchd no longer holds dev.pitwall.feed-recorder.2026-23-practice-2\n",
+        "err": "schedule_feed_recorder: the run reached its limit of 600 s before launchctl print, jobs not installed: dev.pitwall.feed-recorder.2026-23-practice-2, dev.pitwall.feed-recorder.2026-23-practice-3, dev.pitwall.feed-recorder.2026-23-qualifying, dev.pitwall.feed-recorder.2026-23-race, launchd accepted the bootout of dev.pitwall.feed-recorder.2026-23-practice-2\n",
     },
     "flag-resets": {
         "races": [abu_dhabi_weekend()],

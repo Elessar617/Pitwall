@@ -275,10 +275,10 @@ class StillHeldError(LaunchdError):
 class RunLimitError(LaunchdError):
     """The run reached RUN_LIMIT_S, so no later launchctl call starts. The exit code is 1, as for a refused job.
 
-    `after_bootout` is True when a bootout call came before the refusal and no bootstrap call after it.
+    `words` ends the line of `_install_all`. `install_job` sets it from the last launchctl event, and it can be empty.
     """
 
-    after_bootout = False
+    words = ""
 
 
 class PlistError(ScheduleError):
@@ -408,25 +408,47 @@ def _holds(path: Path, payload: bytes) -> bool:
         return False
 
 
+# The words that end an error line, for the last launchctl event of one `install_job` call. No event gives no words.
+EVENT_WORDS = {
+    "accepted": ", launchd accepted the bootout of {label}",
+    "released": ", launchd no longer holds {label}",
+    "unknown": ", the state of {label} in launchd is not known",
+}
+
+
 @dataclass
 class _BootoutWatch:
-    """A launchctl that sets `lost` after a bootout call that returned 0. One object lives for one `install_job` call."""
+    """A launchctl that keeps the last event that shows the state of the job in launchd. One object lives for one call.
+
+    The events: a bootout that returned 0 (accepted), then a print that returned LAUNCHD_NO_SERVICE (released), and a
+    bootout or a bootstrap that timed out (unknown). A print that times out changes nothing in launchd, so it is no event.
+    """
 
     launchctl: Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
-    lost: bool = False
+    event: str = ""
 
     def __call__(self, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
-        done = self.launchctl(args)
+        try:
+            done = self.launchctl(args)
+        except LaunchTimeoutError:
+            if args[0] != "print":
+                self.event = "unknown"
+            raise
         if args[0] == "bootout" and done.returncode == 0:
-            self.lost = True
+            self.event = "accepted"
+        elif args[0] == "print" and self.event == "accepted" and done.returncode == LAUNCHD_NO_SERVICE:
+            self.event = "released"
         return done
+
+    def words(self, label: str) -> str:
+        return EVENT_WORDS.get(self.event, "").format(label=label)
 
 
 def install_job(env: Env, label: str, payload: bytes) -> str:
     """Write the property list of the job and load it. The answer is installed, kept-running or unchanged.
 
     A running job stays, and so does an idle one with the same bytes. A refused load, or any exception, leaves no file.
-    After an accepted bootout, an error ends with `, launchd no longer holds <label>`, one time. A StillHeldError has none.
+    An error ends with the words of the last launchctl event (EVENT_WORDS), one time. A StillHeldError has none.
     """
     state = launchd_state(env, label)
     if state == "running":
@@ -443,10 +465,11 @@ def install_job(env: Env, label: str, payload: bytes) -> str:
             path.unlink(missing_ok=True)
             raise
     except (LaunchdError, PlistError) as exc:
+        words = watch.words(label)
         if isinstance(exc, RunLimitError):
-            exc.after_bootout = watch.lost
-        elif watch.lost and not isinstance(exc, StillHeldError):
-            raise type(exc)(f"{exc}, launchd no longer holds {label}") from exc  # noqa: TRY003 - names the job
+            exc.words = words
+        elif words and not isinstance(exc, StillHeldError):
+            raise type(exc)(f"{exc}{words}") from exc
         raise
     return "installed"
 
@@ -495,8 +518,7 @@ def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool, out: Output) -> i
             action = "would-install" if dry_run else install_job(env, job.label, payload)
         except RunLimitError as exc:
             names = ", ".join(left.label for left in jobs[index:])
-            lost = f", launchd no longer holds {job.label}" if exc.after_bootout else ""
-            raise RunLimitError(f"{exc}, jobs not installed: {names}{lost}") from exc  # noqa: TRY003 - names the jobs
+            raise RunLimitError(f"{exc}, jobs not installed: {names}{exc.words}") from exc  # noqa: TRY003 - names the jobs
         out.row(_job_row(env, job, action))
     return EXIT_DONE
 
