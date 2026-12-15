@@ -125,44 +125,94 @@ def imported_roots(path: Path) -> set[str]:
 
 
 # Names that run or load code that the scan of imports cannot see. Rule b reads each name and attribute of this set.
-DYNAMIC_IMPORTS = {"__import__", "import_module", "run_path", "run_module", "exec_module", "load_module", "exec"}
-# Rule d reads each text constant of this set: `getattr(builtins, "__import__")` names the import by its text.
+DYNAMIC_IMPORTS = {
+    "__import__",
+    "import_module",
+    "run_path",
+    "run_module",
+    "exec_module",
+    "load_module",
+    "exec",
+    "eval",
+    "resolve_name",
+    "locate",
+    "safeimport",
+    "find_spec",
+}
+# Rules d and f read each text of this set: `getattr(builtins, "__import__")` names the import by its text.
 DYNAMIC_TEXTS = {"__import__", "import_module"}
 
 
-def _faults_of(node: ast.AST) -> list[str]:
-    """The faults of one node, by the five rules of `import_faults`."""
-    where = f"line {getattr(node, 'lineno', 0)}"
-    if isinstance(node, ast.ImportFrom):
-        if node.level > 0:  # rule a
-            return [f"{where}: relative import of {node.module or '.'}"]
-        return [
-            f"{where}: alias of {alias.name}" for alias in node.names if alias.name in DYNAMIC_IMPORTS and alias.asname
-        ]  # rule c
-    if isinstance(node, ast.Name | ast.Attribute):
-        name = node.id if isinstance(node, ast.Name) else node.attr
-        if name in DYNAMIC_IMPORTS:  # rule b
-            return [f"{where}: use of {name}"]
-        if (
-            name == "path"
-            and isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "sys"
-        ):
-            return [f"{where}: use of sys.path"]  # rule e
-    if isinstance(node, ast.Constant) and node.value in DYNAMIC_TEXTS:  # rule d
+def _import_faults_of(node: ast.Import | ast.ImportFrom, where: str) -> list[str]:
+    """Rules a and c, and the imports of rule e: `from sys import path` and `import sys as <alias>`."""
+    if isinstance(node, ast.Import):
+        return [f"{where}: alias of sys" for alias in node.names if alias.name == "sys" and alias.asname]
+    if node.level > 0:  # rule a
+        return [f"{where}: relative import of {node.module or '.'}"]
+    faults = [
+        f"{where}: alias of {alias.name}" for alias in node.names if alias.name in DYNAMIC_IMPORTS and alias.asname
+    ]
+    if node.module == "sys":
+        faults += [f"{where}: import of sys.path" for alias in node.names if alias.name == "path"]
+    return faults
+
+
+def _name_faults_of(node: ast.Name | ast.Attribute, where: str) -> list[str]:
+    """Rule b: a name or an attribute of DYNAMIC_IMPORTS. Rule e: the attribute `sys.path`."""
+    name = node.id if isinstance(node, ast.Name) else node.attr
+    if name in DYNAMIC_IMPORTS:
+        return [f"{where}: use of {name}"]
+    is_sys_path = (
+        name == "path"
+        and isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "sys"
+    )
+    return [f"{where}: use of sys.path"] if is_sys_path else []
+
+
+def _joined_text(node: ast.AST) -> str | None:
+    """The text of a constant, or of a chain of `+` over texts, or None for any other node.
+
+    Bound: the recursion goes as deep as the chain of `+` in the source, and Python limits that depth.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _joined_text(node.left), _joined_text(node.right)
+        return None if left is None or right is None else left + right
+    return None
+
+
+def _text_faults_of(node: ast.AST, where: str) -> list[str]:
+    """Rule d: a text constant of DYNAMIC_TEXTS. Rule f: a `+` of texts whose result is in DYNAMIC_TEXTS."""
+    if isinstance(node, ast.Constant) and node.value in DYNAMIC_TEXTS:
         return [f"{where}: the text {node.value}"]
+    if isinstance(node, ast.BinOp) and _joined_text(node) in DYNAMIC_TEXTS:
+        return [f"{where}: the joined text {_joined_text(node)}"]
     return []
 
 
+def _faults_of(node: ast.AST) -> list[str]:
+    """The faults of one node, by the six rules of `import_faults`."""
+    where = f"line {getattr(node, 'lineno', 0)}"
+    if isinstance(node, ast.Import | ast.ImportFrom):
+        return _import_faults_of(node, where)
+    if isinstance(node, ast.Name | ast.Attribute):
+        return _name_faults_of(node, where)
+    return _text_faults_of(node, where)
+
+
 def import_faults(source: str) -> list[str]:
-    """One text for each fault of the source, by five rules: (a) a relative import, (b) a name or an attribute of
-    DYNAMIC_IMPORTS, (c) an import of one of those names with an `as` alias, (d) a text constant of DYNAMIC_TEXTS and
-    (e) the attribute `sys.path`.
+    """One text for each fault of the source, by six rules: (a) a relative import, (b) a name or an attribute of
+    DYNAMIC_IMPORTS, (c) an import of one of those names with an `as` alias, (d) a text constant of DYNAMIC_TEXTS,
+    (e) the attribute `sys.path`, `from sys import path` and `import sys as <alias>`, and (f) a `+` of texts whose
+    result is in DYNAMIC_TEXTS.
 
     A job program runs under `python -I`, so a relative import fails at run time. A dynamic import hides a module name
     from the scan of `imported_roots`. The name `importlib` alone is no fault. The scan is a proxy: a form that nobody
-    listed passes it. The sure guard is a run under `-I`, which fails loud for a sibling import.
+    listed passes it (`ctypes`, a text that `''.join` or an f-string builds). The sure guard is a run under `-I`, which
+    fails loud for a sibling import.
     """
     return [fault for node in ast.walk(ast.parse(source)) for fault in _faults_of(node)]
 
@@ -197,6 +247,14 @@ FAULT_SOURCES = {
     ),
     "exec-of-a-file": "exec(open('record_feed.py').read())",
     "sys-path-append": "import sys; sys.path.append('/x')",
+    "from-sys-import-path": "from sys import path; path.append('/x')",
+    "sys-with-alias": "import sys as s; s.path.insert(0, '/x')",
+    "pkgutil-resolve-name": "import pkgutil; pkgutil.resolve_name('record_feed')",
+    "pydoc-locate": "import pydoc; pydoc.locate('record_feed')",
+    "pydoc-safeimport": "import pydoc; pydoc.safeimport('record_feed')",
+    "importlib-util-find-spec": "import importlib.util; importlib.util.find_spec('record_feed')",
+    "getattr-on-importlib-with-joined-texts": "import importlib; getattr(importlib, 'import_' + 'module')('record_feed')",
+    "eval-of-a-text": "eval('1')",
 }
 PLAIN_SOURCES = {
     "plain-import": "import json",
@@ -204,6 +262,11 @@ PLAIN_SOURCES = {
     "importlib-name-only": "import importlib",
     "sys-use-without-path": "import sys; sys.exit(1)",
     "from-import-with-alias": "from pathlib import Path as P",
+    "os-path-join": "import os; os.path.join('a', 'b')",
+    "a-variable-named-path": "path = 'a'; path.upper()",
+    "sys-argv": "import sys; sys.argv",
+    "joined-texts-of-no-import": "'a' + 'b'",
+    "from-sys-import-argv": "from sys import argv; argv",
 }
 
 
