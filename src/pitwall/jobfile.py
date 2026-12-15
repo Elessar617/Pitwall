@@ -1,4 +1,4 @@
-"""Helpers for the job file on disk: the mode, the time fields of a job, the atomic write and the capped read.
+"""Helpers for the job file on disk and the time of a job: the mode, the time fields, the atomic write and the capped read.
 
 A job program runs under `python -I`, so this module imports the standard library and `pitwall.jobio` only.
 """
@@ -6,6 +6,7 @@ A job program runs under `python -I`, so this module imports the standard librar
 import os
 import stat
 import tempfile
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -75,3 +76,14 @@ def can_run(python: Path, program: Path) -> bool:
     if not (python.is_absolute() and program.is_absolute()):
         return False
     return python.is_file() and os.access(python, os.X_OK) and program.is_file()
+
+
+def floor_minute(moment: datetime) -> datetime:
+    """The moment with the seconds and the microseconds set to zero."""
+    return moment.replace(second=0, microsecond=0)
+
+
+def ceil_minute(moment: datetime) -> datetime:
+    """The first whole minute at or after the moment."""
+    floor = floor_minute(moment)
+    return floor if floor == moment else floor + timedelta(minutes=1)

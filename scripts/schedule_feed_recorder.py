@@ -43,7 +43,7 @@ from xml.parsers.expat import ExpatError
 
 import httpx
 
-from pitwall import jobloop
+from pitwall import jobfile, jobloop
 from pitwall.api.jolpica import JolpicaClient
 from pitwall.errors import JolpicaError, JolpicaHttpError
 from pitwall.feedsource.sessions import LEAD_S, SESSION_KINDS
@@ -183,15 +183,6 @@ def is_job_label(text: str) -> bool:
     return len(text) <= MAX_LABEL_CHARS and LABEL_PATTERN.fullmatch(text) is not None
 
 
-def floor_minute(moment: datetime) -> datetime:
-    return moment.replace(second=0, microsecond=0)
-
-
-def ceil_minute(moment: datetime) -> datetime:
-    floor = floor_minute(moment)
-    return floor if floor == moment else floor + timedelta(minutes=1)
-
-
 def slug(label: str) -> str:
     """The label of a session kind in lower case, with a dash for each space."""
     return label.lower().replace(" ", "-")
@@ -217,7 +208,7 @@ def _race_jobs(race: Race, soonest: datetime, horizon: datetime) -> list[Job]:
         if soonest >= end:
             continue
         name = slug(kind.label)
-        fire = max(floor_minute(start - timedelta(seconds=FIRE_LEAD_S)), soonest)
+        fire = max(jobfile.floor_minute(start - timedelta(seconds=FIRE_LEAD_S)), soonest)
         label = f"{LABEL_PREFIX}.{race.season}-{race.round}-{name}"
         jobs.append(Job(label, kind.label, race.season, race.round, fire, end, f"{start:%Y-%m-%d}-{name}"))
     return jobs
@@ -231,7 +222,7 @@ def plan_jobs(races: Sequence[Race], now: datetime, days: int) -> list[Job]:
     """
     now = now.astimezone(UTC)
     horizon = now + timedelta(days=days)
-    soonest = ceil_minute(now + timedelta(seconds=MIN_LEAD_S))
+    soonest = jobfile.ceil_minute(now + timedelta(seconds=MIN_LEAD_S))
     planned: dict[str, Job] = {}
     fit = [race for race in races if _numbers_fit(race)]
     if len(fit) < len(races):
@@ -540,7 +531,7 @@ def cmd_install(env: Env, args: argparse.Namespace, out: Output) -> int:
 
 def cmd_selftest(env: Env, args: argparse.Namespace, out: Output) -> int:
     """Install one job that fires in a few minutes, records for SELFTEST_RECORD_S and removes itself."""
-    fire = ceil_minute(env.clock().astimezone(UTC) + timedelta(minutes=args.in_minutes))
+    fire = jobfile.ceil_minute(env.clock().astimezone(UTC) + timedelta(minutes=args.in_minutes))
     end = fire + timedelta(seconds=SELFTEST_RECORD_S)
     job = Job(SELFTEST_LABEL, "selftest", None, None, fire, end, f"selftest-{fire:%Y%m%dT%H%MZ}")
     return _install_all(env, [job], args.dry_run, out)

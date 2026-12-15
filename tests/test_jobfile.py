@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -161,3 +162,25 @@ def test_can_run_refuses_a_relative_python_and_a_relative_program(run_tree):
 def test_can_run_refuses_a_missing_python_and_a_missing_program(run_tree):
     assert jobfile.can_run(run_tree / "gone", run_tree / "program.py") is False
     assert jobfile.can_run(run_tree / "python", run_tree / "gone.py") is False
+
+
+def test_floor_minute_sets_the_seconds_and_microseconds_to_zero():
+    moment = datetime(2026, 12, 15, 14, 30, 45, 123456, tzinfo=UTC)
+
+    assert jobfile.floor_minute(moment) == datetime(2026, 12, 15, 14, 30, tzinfo=UTC)
+
+
+# One moment for each id and the first whole minute at or after it.
+CEIL_CASES = {
+    "whole-minute": (datetime(2026, 12, 15, 14, 30, tzinfo=UTC), datetime(2026, 12, 15, 14, 30, tzinfo=UTC)),
+    "one-microsecond-over": (
+        datetime(2026, 12, 15, 14, 30, 0, 1, tzinfo=UTC),
+        datetime(2026, 12, 15, 14, 31, tzinfo=UTC),
+    ),
+    "next-hour": (datetime(2026, 12, 15, 14, 59, 30, tzinfo=UTC), datetime(2026, 12, 15, 15, 0, tzinfo=UTC)),
+}
+
+
+@pytest.mark.parametrize(("moment", "expected"), CEIL_CASES.values(), ids=CEIL_CASES.keys())
+def test_ceil_minute_gives_the_first_whole_minute_at_or_after_the_moment(moment, expected):
+    assert jobfile.ceil_minute(moment) == expected
