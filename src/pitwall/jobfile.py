@@ -1,14 +1,18 @@
-"""Helpers for the job file on disk: the mode, the time fields of a job and the atomic write.
+"""Helpers for the job file on disk: the mode, the time fields of a job, the atomic write and the capped read.
 
-A job program runs under `python -I`, so this module imports the standard library only.
+A job program runs under `python -I`, so this module imports the standard library and `pitwall.jobio` only.
 """
 
 import tempfile
 from pathlib import Path
 from typing import Any
 
+from pitwall.jobio import open_without_waiting
+
 # launchd loaded the job files of the lab installer with this mode (the recordings of 2026-12-05 and 2026-12-06).
 PLIST_MODE = 0o644
+# A real job file has about 1 KB. `status` reads one byte more than this and refuses a longer file.
+MAX_JOB_BYTES = 64 * 1024
 # The four fields of StartCalendarInterval that `status` shows, each with its lowest and highest value (launchd's ranges).
 TIME_FIELD_RANGES = (("Month", 1, 12), ("Day", 1, 31), ("Hour", 0, 23), ("Minute", 0, 59))
 
@@ -42,3 +46,14 @@ def _is_whole(value: object) -> bool:
 def time_fields_fit(when: dict[str, Any]) -> bool:
     """True when each time field is an int (not a bool) in its range. A missing field raises KeyError."""
     return all(_is_whole(when[key]) and low <= when[key] <= high for key, low, high in TIME_FIELD_RANGES)
+
+
+def read_job_bytes(path: Path, limit: int) -> bytes | None:
+    """The bytes of a job file, or None when the file holds more than `limit` bytes. A missing file raises FileNotFoundError.
+
+    A job file is outside input, so one read takes at most limit + 1 bytes. The open never waits, so a FIFO raises an
+    OSError at once (see open_without_waiting).
+    """
+    with open(path, "rb", opener=open_without_waiting) as handle:
+        data = handle.read(limit + 1)
+    return data if len(data) <= limit else None

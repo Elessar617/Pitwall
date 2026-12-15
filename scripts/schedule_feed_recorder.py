@@ -47,7 +47,7 @@ from pitwall import jobloop
 from pitwall.api.jolpica import JolpicaClient
 from pitwall.errors import JolpicaError, JolpicaHttpError
 from pitwall.feedsource.sessions import LEAD_S, SESSION_KINDS
-from pitwall.jobfile import PLIST_MODE, replace_file, time_fields_fit
+from pitwall.jobfile import MAX_JOB_BYTES, PLIST_MODE, read_job_bytes, replace_file, time_fields_fit
 from pitwall.jobio import Output, open_without_waiting, point_at_null_device, write_stderr
 from pitwall.models import Race
 
@@ -541,11 +541,13 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
 
     The file is outside input, so each value that a row holds must have the type that the row needs.
     A binary property list of deeply nested arrays makes `plistlib` raise RecursionError, so that error is caught too.
-    The open never waits: a FIFO with that name gives an error row at once.
+    The read never waits and takes MAX_JOB_BYTES at most: a FIFO or a longer file gives an error row.
     """
     try:
-        with open(path, "rb", opener=open_without_waiting) as handle:
-            plist = plistlib.load(handle)
+        data = read_job_bytes(path, MAX_JOB_BYTES)
+        if data is None:
+            return None
+        plist = plistlib.loads(data)
         program = plist["ProgramArguments"]
         when = plist["StartCalendarInterval"]
         if not isinstance(program, list) or len(program) != PROGRAM_ITEMS:

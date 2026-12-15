@@ -31,7 +31,7 @@ from xml.parsers.expat import ExpatError
 
 import schedule_feed_recorder as sched
 
-from pitwall.jobfile import TIME_FIELD_RANGES
+from pitwall.jobfile import MAX_JOB_BYTES, TIME_FIELD_RANGES, read_job_bytes
 
 PROGRAM = "schedule_feed_refresh"
 EXIT_CODES_TEXT = (
@@ -51,8 +51,6 @@ RUNS_LOCAL = [f"{hour:02d}:{RUN_MINUTE:02d}" for hour in RUN_HOURS]
 # The err log keeps no stdout: the rows of `unchanged` jobs would fill the file at 8 or more runs each day.
 NO_STDOUT = "/dev/null"
 PROGRAM_ITEMS = 8
-# A real job file has about 1 KB. `status` reads one byte more than this and refuses a longer file.
-MAX_JOB_BYTES = 64 * 1024
 # A job file is outside input, so `status` takes each of these time fields as an int in its range.
 RUN_FIELD_RANGES = tuple(item for item in TIME_FIELD_RANGES if item[0] in ("Hour", "Minute"))
 UNREADABLE = "unreadable property list"
@@ -229,9 +227,8 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
     gives None at once. A missing file raises FileNotFoundError to the caller. Any other error class of FILE_ERRORS gives None.
     """
     try:
-        with open(path, "rb", opener=sched.open_without_waiting) as handle:
-            data = handle.read(MAX_JOB_BYTES + 1)
-        if len(data) > MAX_JOB_BYTES:
+        data = read_job_bytes(path, MAX_JOB_BYTES)
+        if data is None:
             return None
         plist = plistlib.loads(data)
         program, err_log, when = plist["ProgramArguments"], plist["StandardErrorPath"], plist["StartCalendarInterval"]

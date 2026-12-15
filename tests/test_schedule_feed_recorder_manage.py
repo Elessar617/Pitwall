@@ -493,3 +493,33 @@ def test_a_file_named_like_a_job_with_more_text_is_not_a_job(tmp_path, capsys):
     assert (status, uninstall) == (0, 0)
     assert listed == [QUALIFYING, RACE]
     assert world.plist_files() == [old_copy]
+
+
+# Text of the SPEC section "Texts that the tests pin" (F7-row). The limit is 64 KiB, and a job file has about 1 KB.
+F7_ROW = '{"label": "dev.pitwall.feed-recorder.2026-23-race", "error": "unreadable property list"}'
+JOB_FILE_LIMIT = 65536
+
+
+def pad_job_file(world: World, label: str, size: int) -> None:
+    """Pad a valid job file with spaces to `size` bytes. A property list ignores trailing white space."""
+    path = world.agents / f"{label}.plist"
+    payload = path.read_bytes()
+    path.write_bytes(payload + b" " * (size - len(payload)))
+
+
+@pytest.mark.parametrize(
+    ("size", "code"), [(JOB_FILE_LIMIT, 0), (JOB_FILE_LIMIT + 1, 1)], ids=["at-the-limit", "one-over"]
+)
+def test_status_reads_a_job_file_up_to_the_limit(tmp_path, capsys, size, code):
+    world = World(tmp_path, [make_race(start=at(6, 13))])
+    assert world.main("install") == 0
+    capsys.readouterr()
+    pad_job_file(world, RACE, size)
+
+    exit_code = world.main("status")
+
+    shown = capsys.readouterr().out
+    assert exit_code == code
+    assert shown.count("\n") == 1
+    assert (shown == F7_ROW + "\n") == (code == 1)
+    assert list(json.loads(shown)) == (["label", "error"] if code else STATUS_KEYS)
