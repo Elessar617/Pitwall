@@ -253,6 +253,24 @@ def test_can_run_gives_false_for_a_program_with_no_read_bit(run_tree):
     assert jobfile.can_run(run_tree / "python", program) is False
 
 
+def test_can_run_gives_true_for_a_program_with_only_the_read_bit(run_tree):
+    program = run_tree / "program.py"
+    program.chmod(0o444)
+    # The precondition: as the super user the user can write the file, and the test fails here.
+    assert not os.access(program, os.W_OK)
+
+    assert jobfile.can_run(run_tree / "python", program) is True
+
+
+def test_can_run_gives_false_for_a_program_with_only_the_write_bit(run_tree):
+    program = run_tree / "program.py"
+    program.chmod(0o200)
+    # The precondition: as the super user the user can read the file, and the test fails here.
+    assert not os.access(program, os.R_OK)
+
+    assert jobfile.can_run(run_tree / "python", program) is False
+
+
 # The rule of `runnable`, copied from the SPEC. Each text that states it holds this one sentence.
 RUNNABLE_RULE = "`runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach."
 RULE_TEXTS = {
