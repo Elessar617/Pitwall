@@ -12,7 +12,13 @@ from typing import Any
 import httpx
 import pytest
 import schedule_feed_recorder as sched
-from schedule_feed_fakes import World, abu_dhabi_weekend, no_real_world  # noqa: F401 - pytest finds the fixture by name
+from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by name
+    World,
+    abu_dhabi_weekend,
+    at,
+    make_race,
+    no_real_world,
+)
 
 pytestmark = pytest.mark.usefixtures("no_real_world")
 
@@ -189,4 +195,82 @@ def test_the_run_limit_leaves_room_for_two_reads_and_one_launchctl_call():
 
 
 def test_the_scheduler_exit_text_names_the_time_limit():
-    assert sched.EXIT_CODES_TEXT == SCHED_EXIT_STEP3
+    # Step 4 added the words of the job limit at code 2, so this test takes them out and checks the text of step 3.
+    assert sched.EXIT_CODES_TEXT.replace("2 usage or too many jobs", "2 usage") == SCHED_EXIT_STEP3
+
+
+L3 = (
+    "schedule_feed_recorder: 201 jobs would be installed, the limit is 200, "
+    "run `uv run python scripts/schedule_feed_recorder.py uninstall` and then `install` again\n"
+)
+L4 = (
+    "schedule_feed_recorder: more than 200 jobs would be installed, the limit is 200, "
+    "run `uv run python scripts/schedule_feed_recorder.py uninstall` and then `install` again\n"
+)
+SCHED_EXIT = (
+    "0 done, 1 launchd refused a job or a job could not be stored or the run reached its time limit or `status` found a bad job, "
+    "2 usage or too many jobs, 3 nothing to do, 4 the schedule could not be read or took too long, 70 internal error, "
+    "74 the output closed before all rows printed"
+)
+
+
+def plant_jobs(world: World, recorder_jobs: int, other_files: int = 0) -> None:
+    """Put old recorder job files and other launch agents in the agents folder. Only the names matter."""
+    world.agents.mkdir(parents=True, exist_ok=True)
+    for number in range(recorder_jobs):
+        (world.agents / f"dev.pitwall.feed-recorder.2027-1-job-{number}.plist").write_bytes(b"x")
+    for number in range(other_files):
+        (world.agents / f"other.{number}.plist").write_bytes(b"x")
+
+
+# The plan has one job, the race. `files` counts the old recorder job files, and `others` the other launch agents.
+JOB_LIMIT_CASES = {
+    "one-over": {"files": 200, "argv": ["install"], "code": 2, "err": L3, "actions": []},
+    "more-than-200-files": {"files": 201, "argv": ["install"], "code": 2, "err": L4, "actions": []},
+    "dry-run": {"files": 200, "argv": ["install", "--dry-run"], "code": 2, "err": L3, "actions": []},
+    "exactly-200": {"files": 199, "argv": ["install"], "code": 0, "err": "", "actions": ["installed"]},
+    "planned-job-counts-once": {
+        "files": 199,
+        "argv": ["install"],
+        "code": 0,
+        "err": "",
+        "actions": ["unchanged"],
+        "first_install": True,
+    },
+    "other-launch-agents": {
+        "files": 0,
+        "others": 250,
+        "argv": ["install"],
+        "code": 0,
+        "err": "",
+        "actions": ["installed"],
+    },
+}
+
+
+@pytest.mark.parametrize("case", JOB_LIMIT_CASES.values(), ids=JOB_LIMIT_CASES.keys())
+def test_install_refuses_a_run_that_would_pass_the_job_limit(tmp_path, capsys, case):
+    world = World(tmp_path, [make_race(start=at(6, 13))])
+    if case.get("first_install"):
+        assert world.main("install") == 0
+    plant_jobs(world, case["files"], case.get("others", 0))
+    if case.get("others"):
+        (world.agents / "dev.pitwall.feed-refresh.plist").write_bytes(b"x")
+    files_before = [path.name for path in world.plist_files()]
+    capsys.readouterr()
+    world.launchctl.calls.clear()
+
+    code = world.main(*case["argv"])
+
+    captured = capsys.readouterr()
+    rows = [json.loads(line) for line in captured.out.splitlines()]
+    assert code == case["code"]
+    assert captured.err == case["err"]
+    assert [row["action"] for row in rows] == case["actions"]
+    if case["code"] == 2:
+        assert world.launchctl.calls == []
+        assert [path.name for path in world.plist_files()] == files_before
+
+
+def test_the_scheduler_exit_text_names_the_job_limit():
+    assert sched.EXIT_CODES_TEXT == SCHED_EXIT

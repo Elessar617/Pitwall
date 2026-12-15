@@ -19,7 +19,7 @@ launchd reads the start time as local wall-clock time. After a time-zone change,
 Each command prints one JSON line for each job on stdout. The recorder output of a job goes to
 data/live-validation/feed/<date>-<session>, and its logs go to data/live-validation/feed/logs. Exit codes:
 
-    0 done, 1 launchd refused a job or a job could not be stored or the run reached its time limit or `status` found a bad job, 2 usage, 3 nothing to do, 4 the schedule could not be read or took too long, 70 internal error, 74 the output closed before all rows printed
+    0 done, 1 launchd refused a job or a job could not be stored or the run reached its time limit or `status` found a bad job, 2 usage or too many jobs, 3 nothing to do, 4 the schedule could not be read or took too long, 70 internal error, 74 the output closed before all rows printed
 
 Only the owner runs this script on a Mac. A test never runs launchctl or caffeinate.
 """
@@ -60,7 +60,7 @@ EXIT_INTERNAL = 70
 EXIT_OUTPUT = 74
 EXIT_CODES_TEXT = (
     "0 done, 1 launchd refused a job or a job could not be stored or the run reached its time limit or `status` found a bad job, "
-    "2 usage, 3 nothing to do, 4 the schedule could not be read or took too long, 70 internal error, "
+    "2 usage or too many jobs, 3 nothing to do, 4 the schedule could not be read or took too long, 70 internal error, "
     "74 the output closed before all rows printed"
 )
 CAFFEINATE = "/usr/bin/caffeinate"
@@ -499,6 +499,22 @@ def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool, out: Output) -> i
     return EXIT_DONE
 
 
+def _too_many(env: Env, jobs: Sequence[Job]) -> str | None:
+    """The refusal line when the run would leave more than MAX_LISTED_JOBS recorder jobs, or None.
+
+    The count joins the installed labels with the planned labels, so a planned job that is installed counts once.
+    `uninstall` lists MAX_LISTED_JOBS jobs at most, so a bigger folder could not be cleared in one run.
+    Bound: one folder read and one set of at most MAX_LISTED_JOBS + MAX_JOBS labels.
+    """
+    labels, truncated = installed_labels(env.host)
+    total = len({*labels, *(job.label for job in jobs)})
+    if not truncated and total <= MAX_LISTED_JOBS:
+        return None
+    count = f"more than {MAX_LISTED_JOBS}" if truncated else str(total)
+    repair = f"run `uv run python scripts/{PROGRAM}.py uninstall` and then `install` again"
+    return f"{count} jobs would be installed, the limit is {MAX_LISTED_JOBS}, {repair}"
+
+
 def cmd_install(env: Env, args: argparse.Namespace, out: Output) -> int:
     """Install one job for each session that starts in the next days or is live now."""
     now = env.clock()
@@ -514,6 +530,10 @@ def cmd_install(env: Env, args: argparse.Namespace, out: Output) -> int:
         _say(
             f"{len(jobs)} sessions start in the next {args.days} days, the limit is {MAX_JOBS} jobs, so use a smaller --days"
         )
+        return EXIT_USAGE
+    refusal = _too_many(env, jobs)
+    if refusal is not None:
+        _say(refusal)
         return EXIT_USAGE
     return _install_all(_before(env, deadline), jobs, args.dry_run, out)
 
