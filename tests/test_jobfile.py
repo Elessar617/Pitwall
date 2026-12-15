@@ -242,3 +242,12 @@ def test_can_run_gives_false_for_a_path_in_a_folder_with_no_search_bit(run_tree,
             bad.is_file()
 
         assert jobfile.can_run(*pair_with_bad_path(run_tree, side, bad)) is False
+
+
+def test_can_run_gives_false_for_a_program_with_no_read_bit(run_tree):
+    program = run_tree / "program.py"
+    program.chmod(0o000)
+    # The precondition: as the super user the user can read the file, and the test fails here.
+    assert not os.access(program, os.R_OK)
+
+    assert jobfile.can_run(run_tree / "python", program) is False

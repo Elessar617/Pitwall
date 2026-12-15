@@ -70,14 +70,19 @@ def can_run(python: Path, program: Path) -> bool:
 
     Both paths are absolute (a relative path depends on the folder of the caller). The Python is a regular file that
     the user can execute: `os.path.isfile` follows a link, so a link to an executable file passes, and a folder fails.
-    The program is a regular file. The test of the execute bit comes after `os.path.isfile`, because `os.access`
-    raises ValueError for a path with a NUL byte and `os.path.isfile` gives False for it. Bound: three disk calls, no loop.
+    The program is a regular file that the user can read. A test of a bit comes after `os.path.isfile` of its path:
+    `os.access` raises ValueError for a NUL byte, and `os.path.isfile` gives False for it. Bound: four disk calls.
     """
     if not (python.is_absolute() and program.is_absolute()):
         return False
     # launchd starts the job as this user, so a path that this user cannot stat cannot start it: False is the true answer.
     # `Path.is_file` raises OSError for errno 13 and 63, and `os.path.isfile` gives False for each OSError and ValueError.
-    return os.path.isfile(python) and os.access(python, os.X_OK) and os.path.isfile(program)
+    return (
+        os.path.isfile(python)
+        and os.access(python, os.X_OK)
+        and os.path.isfile(program)
+        and os.access(program, os.R_OK)
+    )
 
 
 def floor_minute(moment: datetime) -> datetime:

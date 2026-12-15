@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import os
 import plistlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -158,3 +159,19 @@ def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_folder_above_t
 
     assert_loaded_and_not_runnable(row)
     assert row["err_log"] == str(log)
+
+
+# The program of each script: the recorder runs `scripts/record_feed.py`, and the refresh job runs the scheduler.
+PROGRAM_FILES = {"recorder": "record_feed.py", "refresh": "schedule_feed_recorder.py"}
+
+
+@pytest.mark.parametrize("name", PROGRAM_FILES)
+def test_status_marks_a_job_not_runnable_for_a_program_with_no_read_bit(tmp_path, capsys, name):
+    script = SCRIPTS[name]
+    world = script.build(tmp_path)
+    program = world.repo / "scripts" / PROGRAM_FILES[name]
+    program.chmod(0o000)
+    # The precondition: as the super user the user can read the file, and the test fails here.
+    assert not os.access(program, os.R_OK)
+
+    assert_loaded_and_not_runnable(status_row(script, world, capsys))
