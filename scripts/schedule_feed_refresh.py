@@ -31,6 +31,8 @@ from xml.parsers.expat import ExpatError
 
 import schedule_feed_recorder as sched
 
+from pitwall.jobfile import TIME_FIELD_RANGES
+
 PROGRAM = "schedule_feed_refresh"
 EXIT_CODES_TEXT = (
     "0 done, 1 launchd refused a job or a job file could not be stored or deleted or `status` found no job or a bad job, "
@@ -52,7 +54,7 @@ PROGRAM_ITEMS = 8
 # A real job file has about 1 KB. `status` reads one byte more than this and refuses a longer file.
 MAX_JOB_BYTES = 64 * 1024
 # A job file is outside input, so `status` takes each of these time fields as an int in its range.
-RUN_FIELD_RANGES = tuple(item for item in sched.TIME_FIELD_RANGES if item[0] in ("Hour", "Minute"))
+RUN_FIELD_RANGES = tuple(item for item in TIME_FIELD_RANGES if item[0] in ("Hour", "Minute"))
 UNREADABLE = "unreadable property list"
 NOT_INSTALLED = "not installed"
 REPAIR = f"repair the cause and run `uv run python scripts/{PROGRAM}.py uninstall`"

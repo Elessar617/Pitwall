@@ -1,0 +1,44 @@
+"""Helpers for the job file on disk: the mode, the time fields of a job and the atomic write.
+
+A job program runs under `python -I`, so this module imports the standard library only.
+"""
+
+import tempfile
+from pathlib import Path
+from typing import Any
+
+# launchd loaded the job files of the lab installer with this mode (the recordings of 2026-12-05 and 2026-12-06).
+PLIST_MODE = 0o644
+# The four fields of StartCalendarInterval that `status` shows, each with its lowest and highest value (launchd's ranges).
+TIME_FIELD_RANGES = (("Month", 1, 12), ("Day", 1, 31), ("Hour", 0, 23), ("Minute", 0, 59))
+
+
+def replace_file(path: Path, payload: bytes, label: str) -> None:
+    """Put the payload at the path in one step, through a scratch file that never outlives a failure.
+
+    launchd loads *.plist at login, so the half-written file has another suffix. The scratch file starts with mode
+    0600, and chmod sets 0644 whatever the umask. Any exception, also a KeyboardInterrupt, removes the scratch file.
+    """
+    scratch: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=f"{label}.", suffix=".scratch", delete=False
+        ) as handle:
+            scratch = Path(handle.name)
+            handle.write(payload)
+        scratch.chmod(PLIST_MODE)
+        scratch.replace(path)
+    except BaseException:
+        if scratch is not None:
+            scratch.unlink(missing_ok=True)
+        raise
+
+
+def _is_whole(value: object) -> bool:
+    """True for an int that is not a bool, because a bool is an int in Python."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def time_fields_fit(when: dict[str, Any]) -> bool:
+    """True when each time field is an int (not a bool) in its range. A missing field raises KeyError."""
+    return all(_is_whole(when[key]) and low <= when[key] <= high for key, low, high in TIME_FIELD_RANGES)

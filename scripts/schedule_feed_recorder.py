@@ -32,7 +32,6 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 import traceback
 from collections.abc import Callable, Sequence
@@ -48,6 +47,7 @@ from pitwall import jobloop
 from pitwall.api.jolpica import JolpicaClient
 from pitwall.errors import JolpicaError, JolpicaHttpError
 from pitwall.feedsource.sessions import LEAD_S, SESSION_KINDS
+from pitwall.jobfile import PLIST_MODE, replace_file, time_fields_fit
 from pitwall.jobio import Output, open_without_waiting, point_at_null_device, write_stderr
 from pitwall.models import Race
 
@@ -90,8 +90,6 @@ FETCH_LIMIT_S = 120.0
 # Bound: after a bootout the wait is UNLOAD_ATTEMPTS state checks, UNLOAD_PAUSE_S apart (5 s in all).
 UNLOAD_ATTEMPTS = 20
 UNLOAD_PAUSE_S = 0.25
-# launchd loaded the job files of the lab installer with this mode (the recordings of 2026-12-05 and 2026-12-06).
-PLIST_MODE = 0o644
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # The longest label that record_feed.check_label takes, so a job that this script names can remove itself.
 MAX_LABEL_CHARS = 128
@@ -389,27 +387,6 @@ def render_plist(env: Env, job: Job) -> bytes:
         raise PlistError(f"{job.label} cannot be stored in a property list: {exc}") from exc  # noqa: TRY003 - names the job
 
 
-def _replace_file(path: Path, payload: bytes, label: str) -> None:
-    """Put the payload at the path in one step, through a scratch file that never outlives a failure.
-
-    launchd loads *.plist at login, so the half-written file has another suffix. The scratch file starts with mode
-    0600, and chmod sets 0644 whatever the umask. Any exception, also a KeyboardInterrupt, removes the scratch file.
-    """
-    scratch: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            dir=path.parent, prefix=f"{label}.", suffix=".scratch", delete=False
-        ) as handle:
-            scratch = Path(handle.name)
-            handle.write(payload)
-        scratch.chmod(PLIST_MODE)
-        scratch.replace(path)
-    except BaseException:
-        if scratch is not None:
-            scratch.unlink(missing_ok=True)
-        raise
-
-
 def _store_job(env: Env, label: str, payload: bytes, state: str) -> Path:
     """Make the folders, unload the old job and write the new file. A failed write is a PlistError."""
     host = env.host
@@ -418,7 +395,7 @@ def _store_job(env: Env, label: str, payload: bytes, state: str) -> Path:
         host.log_dir.mkdir(parents=True, exist_ok=True)
         host.agents_dir.mkdir(parents=True, exist_ok=True)
         _unload(env, label, state)
-        _replace_file(path, payload, label)
+        replace_file(path, payload, label)
     except OSError as exc:
         raise PlistError(f"{label} cannot be stored: {exc}") from exc  # noqa: TRY003 - names the job
     return path
@@ -559,20 +536,6 @@ def installed_labels(host: Host) -> tuple[list[str], bool]:
     return labels[:MAX_LISTED_JOBS], len(labels) > MAX_LISTED_JOBS
 
 
-def _is_whole(value: object) -> bool:
-    """True for an int that is not a bool, because a bool is an int in Python."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-# The four fields of StartCalendarInterval that `status` shows, each with its lowest and highest value (launchd's ranges).
-TIME_FIELD_RANGES = (("Month", 1, 12), ("Day", 1, 31), ("Hour", 0, 23), ("Minute", 0, 59))
-
-
-def _time_fields_fit(when: dict[str, Any]) -> bool:
-    """True when each time field is an int (not a bool) in its range. A missing field raises KeyError."""
-    return all(_is_whole(when[key]) and low <= when[key] <= high for key, low, high in TIME_FIELD_RANGES)
-
-
 def _read_job_file(path: Path) -> dict[str, Any] | None:
     """The fields of a job file that `status` shows, or None when the file is not a job of this script.
 
@@ -590,7 +553,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
         texts = (program[2], program[4], program[5], program[6])
         if not all(isinstance(item, str) for item in texts):
             return None
-        if not _time_fields_fit(when):
+        if not time_fields_fit(when):
             return None
         return {
             "fires_local": f"{when['Month']:02d}-{when['Day']:02d} {when['Hour']:02d}:{when['Minute']:02d}",
