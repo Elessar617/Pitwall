@@ -1,7 +1,11 @@
 """The feed recorder: every record of a data line is kept, the run ends at its end time, and no test leaves the process."""
 
 import json
-from datetime import timedelta
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -329,3 +333,31 @@ async def test_the_recorder_builds_each_http_client_with_trust_env_false(tmp_pat
 
     assert made
     assert [client.trust_env for client in made] == [False] * len(made)
+
+
+@pytest.fixture
+def blocked_lookup(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Make each name lookup wait for up to 5 s, and let the lookup threads go at the end of the test."""
+    release = threading.Event()
+
+    def block(*args: Any, **kwargs: Any) -> list[Any]:
+        release.wait(5)
+        return []
+
+    monkeypatch.setattr(socket, "getaddrinfo", block)
+    yield
+    release.set()
+
+
+def test_the_command_line_entry_ends_on_time_and_removes_the_job_when_a_name_lookup_blocks(tmp_path, blocked_lookup):
+    end_text = (datetime.now(UTC) + timedelta(seconds=0.5)).isoformat()
+    removed: list[str] = []
+    started = time.monotonic()
+
+    code = record_feed.cli(
+        [str(tmp_path / "out"), end_text, "--remove-job", "dev.x"],
+        remove=lambda _, label: removed.append(label) or True,
+    )
+
+    assert time.monotonic() - started < 2.5
+    assert (code, removed) == (1, ["dev.x"])

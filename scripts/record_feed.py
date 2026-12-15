@@ -42,6 +42,7 @@ from typing import TextIO
 
 import httpx
 
+from pitwall import jobloop
 from pitwall.f1feed import FeedError
 from pitwall.f1feed.errors import NO_CONNECTION_ID, FeedProtocolError, FeedTooLargeError
 from pitwall.f1feed.limits import MAX_ANSWER_BYTES
@@ -451,7 +452,7 @@ def cli(argv: list[str], env: Env | None = None, *, remove: Callable[[Path, str]
     With `--dry-run` it prints the plan and returns 0 before any other act. An error that stops `main` goes to
     stderr with its traceback, and the code is 3. The job removal is the last act on each exit path, also for a
     KeyboardInterrupt (that one goes on to the caller), because the bootout stops this process. The code is 3
-    when the removal fails.
+    when the removal fails. A blocked name lookup leaves one daemon thread behind and does not hold the run past its end.
     """
     args = _parse(argv)
     if args.dry_run:
@@ -459,7 +460,7 @@ def cli(argv: list[str], env: Env | None = None, *, remove: Callable[[Path, str]
         return 0
     code = 3
     try:
-        code = asyncio.run(main(args.out_dir, args.end_utc, env))
+        code = jobloop.run(main(args.out_dir, args.end_utc, env))
     except Exception:
         traceback.print_exc()
     finally:

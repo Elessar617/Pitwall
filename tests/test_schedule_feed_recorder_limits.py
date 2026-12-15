@@ -4,6 +4,9 @@ import asyncio
 import contextlib
 import json
 import signal
+import socket
+import threading
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from datetime import timedelta
@@ -103,6 +106,29 @@ def test_one_season_read_stops_at_its_limit():
 
     assert str(raised.value) == L1.removeprefix("schedule_feed_recorder: ").removesuffix("\n")
     assert raised.value.exit_code == 4
+
+
+@pytest.fixture
+def blocked_lookup(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Make each name lookup wait for up to 5 s, and let the lookup threads go at the end of the test."""
+    release = threading.Event()
+
+    def block(*args: Any, **kwargs: Any) -> list[Any]:
+        release.wait(5)
+        return []
+
+    monkeypatch.setattr(socket, "getaddrinfo", block)
+    yield
+    release.set()
+
+
+def test_one_season_read_stops_at_its_limit_when_a_name_lookup_blocks(blocked_lookup):
+    started = time.monotonic()
+
+    with pytest.raises(sched.ScheduleReadError):
+        sched.fetch_races(2026, limit_s=0.2)
+
+    assert time.monotonic() - started < 2
 
 
 def test_install_exits_4_when_the_schedule_read_stops_at_its_limit(tmp_path, capsys):

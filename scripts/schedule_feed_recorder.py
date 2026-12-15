@@ -44,6 +44,7 @@ from xml.parsers.expat import ExpatError
 
 import httpx
 
+from pitwall import jobloop
 from pitwall.api.jolpica import JolpicaClient
 from pitwall.errors import JolpicaError, JolpicaHttpError
 from pitwall.feedsource.sessions import LEAD_S, SESSION_KINDS
@@ -82,8 +83,9 @@ SELFTEST_RECORD_S = 60
 LAUNCHCTL_TIMEOUT_S = 30.0
 # Bound: one `install` run ends within this long of its start. No launchctl call starts with less than
 # LAUNCHCTL_TIMEOUT_S left, so the last call ends before the deadline (at most 600.25 s with one unload pause).
+# A blocked name lookup leaves one daemon thread behind and does not hold the run (see pitwall.jobloop).
 RUN_LIMIT_S = 600.0
-# Bound: the read of one season stops after this long. A run reads 2 seasons at most, so it waits 240 s at most.
+# Bound: one season read stops after this long, also when a name lookup blocks. A run reads 2 seasons: 240 s at most.
 FETCH_LIMIT_S = 120.0
 # Bound: after a bootout the wait is UNLOAD_ATTEMPTS state checks, UNLOAD_PAUSE_S apart (5 s in all).
 UNLOAD_ATTEMPTS = 20
@@ -332,10 +334,11 @@ def fetch_races(
 
     The text holds the year and the error class, and for a bad status the code. It never holds the text of the error,
     because that text can hold a part of the answer. Bound: one client call, at most 4 requests of 10 s each, and the whole
-    read stops after `limit_s` seconds. Only a test sets `limit_s`, so that it needs no real wait of 120 s.
+    read stops after `limit_s` seconds. A blocked name lookup leaves one daemon thread behind and does not hold the read.
+    Only a test sets `limit_s`, so that it needs no real wait of 120 s.
     """
     try:
-        return asyncio.run(_get_races(year, transport, sleep, limit_s))
+        return jobloop.run(_get_races(year, transport, sleep, limit_s))
     except JolpicaHttpError as exc:
         raise ScheduleReadError(f"cannot read the schedule of {year}: HTTP {exc.status}") from exc  # noqa: TRY003 - names the year
     except JolpicaError as exc:
