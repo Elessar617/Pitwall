@@ -19,7 +19,7 @@ launchd reads the start time as local wall-clock time. After a time-zone change,
 Each command prints one JSON line for each job on stdout. The recorder output of a job goes to
 data/live-validation/feed/<date>-<session>, and its logs go to data/live-validation/feed/logs. Exit codes:
 
-    0 done, 1 launchd refused a job or a job could not be stored or `status` found a bad job, 2 usage, 3 nothing to do, 4 the schedule could not be read, 70 internal error, 74 the output closed before all rows printed
+    0 done, 1 launchd refused a job or a job could not be stored or the run reached its time limit or `status` found a bad job, 2 usage, 3 nothing to do, 4 the schedule could not be read or took too long, 70 internal error, 74 the output closed before all rows printed
 
 Only the owner runs this script on a Mac. A test never runs launchctl or caffeinate.
 """
@@ -36,7 +36,7 @@ import tempfile
 import time
 import traceback
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, NoReturn
@@ -59,8 +59,9 @@ EXIT_SCHEDULE = 4
 EXIT_INTERNAL = 70
 EXIT_OUTPUT = 74
 EXIT_CODES_TEXT = (
-    "0 done, 1 launchd refused a job or a job could not be stored or `status` found a bad job, 2 usage, "
-    "3 nothing to do, 4 the schedule could not be read, 70 internal error, 74 the output closed before all rows printed"
+    "0 done, 1 launchd refused a job or a job could not be stored or the run reached its time limit or `status` found a bad job, "
+    "2 usage, 3 nothing to do, 4 the schedule could not be read or took too long, 70 internal error, "
+    "74 the output closed before all rows printed"
 )
 CAFFEINATE = "/usr/bin/caffeinate"
 LAUNCHCTL = "/bin/launchctl"
@@ -79,6 +80,11 @@ MAX_SELFTEST_MINUTES = 60
 SELFTEST_RECORD_S = 60
 # Bound: one launchctl call waits at most this long.
 LAUNCHCTL_TIMEOUT_S = 30.0
+# Bound: one `install` run ends within this long of its start. No launchctl call starts with less than
+# LAUNCHCTL_TIMEOUT_S left, so the last call ends before the deadline (at most 600.25 s with one unload pause).
+RUN_LIMIT_S = 600.0
+# Bound: the read of one season stops after this long. A run reads 2 seasons at most, so it waits 240 s at most.
+FETCH_LIMIT_S = 120.0
 # Bound: after a bootout the wait is UNLOAD_ATTEMPTS state checks, UNLOAD_PAUSE_S apart (5 s in all).
 UNLOAD_ATTEMPTS = 20
 UNLOAD_PAUSE_S = 0.25
@@ -278,6 +284,10 @@ class LaunchdError(ScheduleError):
     """launchctl could not run, or launchd refused what it asked."""
 
 
+class RunLimitError(LaunchdError):
+    """The run reached RUN_LIMIT_S, so no later launchctl call starts. The exit code is 1, as for a refused job."""
+
+
 class PlistError(ScheduleError):
     """A job has a value that a property list cannot store, or its file cannot be written."""
 
@@ -306,26 +316,32 @@ def run_launchctl(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
 
 
 async def _get_races(
-    year: int, transport: httpx.AsyncBaseTransport | None, sleep: Callable[[float], Any] | None
+    year: int, transport: httpx.AsyncBaseTransport | None, sleep: Callable[[float], Any] | None, limit_s: float
 ) -> list[Race]:
-    async with JolpicaClient(transport=transport, sleep=sleep, trust_env=False) as client:
+    async with asyncio.timeout(limit_s), JolpicaClient(transport=transport, sleep=sleep, trust_env=False) as client:
         return await client.get_races(year)
 
 
 def fetch_races(
-    year: int, transport: httpx.AsyncBaseTransport | None = None, sleep: Callable[[float], Any] | None = None
+    year: int,
+    transport: httpx.AsyncBaseTransport | None = None,
+    sleep: Callable[[float], Any] | None = None,
+    limit_s: float = FETCH_LIMIT_S,
 ) -> list[Race]:
     """Read the races of one season from Jolpica. A Jolpica failure is a ScheduleReadError that names the year.
 
     The text holds the year and the error class, and for a bad status the code. It never holds the text of the error,
-    because that text can hold a part of the answer. Bound: one client call, at most 4 requests of 10 s each.
+    because that text can hold a part of the answer. Bound: one client call, at most 4 requests of 10 s each, and the whole
+    read stops after `limit_s` seconds. Only a test sets `limit_s`, so that it needs no real wait of 120 s.
     """
     try:
-        return asyncio.run(_get_races(year, transport, sleep))
+        return asyncio.run(_get_races(year, transport, sleep, limit_s))
     except JolpicaHttpError as exc:
         raise ScheduleReadError(f"cannot read the schedule of {year}: HTTP {exc.status}") from exc  # noqa: TRY003 - names the year
     except JolpicaError as exc:
         raise ScheduleReadError(f"cannot read the schedule of {year}: {type(exc).__name__}") from exc  # noqa: TRY003 - names the year
+    except TimeoutError as exc:
+        raise ScheduleReadError(f"cannot read the schedule of {year}: no answer in {limit_s:g} s") from exc  # noqa: TRY003 - names the year
 
 
 def launchd_state(env: Env, label: str) -> str:
@@ -448,14 +464,37 @@ def _job_row(env: Env, job: Job, action: str) -> dict[str, Any]:
     return row
 
 
+def _before(env: Env, deadline: datetime) -> Env:
+    """The env with a launchctl that refuses a call when less than LAUNCHCTL_TIMEOUT_S remain before the deadline.
+
+    A call that starts keeps its own limit of LAUNCHCTL_TIMEOUT_S and still ends before the deadline. The refusal is a
+    RunLimitError. `Env.launchctl` takes the arguments only, so the wrapper has the same type and adds no seam.
+    """
+    latest = deadline - timedelta(seconds=LAUNCHCTL_TIMEOUT_S)
+
+    def launchctl(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        if env.clock() > latest:
+            raise RunLimitError(f"the run reached its limit of {RUN_LIMIT_S:.0f} s before launchctl {args[0]}")  # noqa: TRY003 - names the step
+        return env.launchctl(args)
+
+    return replace(env, launchctl=launchctl)
+
+
 def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool, out: Output) -> int:
-    """Install the jobs in order and print one row for each. One bad property list installs nothing."""
+    """Install the jobs in order and print one row for each. One bad property list installs nothing.
+
+    A RunLimitError names the jobs that it did not install. Bound: one pass over the jobs, at most MAX_JOBS.
+    """
     payloads = [render_plist(env, job) for job in jobs]
     if not dry_run and not env.host.python.exists():
         _say(f"no project Python at {env.host.python}, run `uv sync` in the checkout")
         return EXIT_USAGE
-    for job, payload in zip(jobs, payloads, strict=True):
-        action = "would-install" if dry_run else install_job(env, job.label, payload)
+    for index, (job, payload) in enumerate(zip(jobs, payloads, strict=True)):
+        try:
+            action = "would-install" if dry_run else install_job(env, job.label, payload)
+        except RunLimitError as exc:
+            names = ", ".join(left.label for left in jobs[index:])
+            raise RunLimitError(f"{exc}, jobs not installed: {names}") from exc  # noqa: TRY003 - names the jobs
         out.row(_job_row(env, job, action))
     return EXIT_DONE
 
@@ -463,6 +502,7 @@ def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool, out: Output) -> i
 def cmd_install(env: Env, args: argparse.Namespace, out: Output) -> int:
     """Install one job for each session that starts in the next days or is live now."""
     now = env.clock()
+    deadline = now + timedelta(seconds=RUN_LIMIT_S)
     # Bound: at most two years, so at most two seasons are read.
     years = sorted({now.year, (now + timedelta(days=args.days)).year})
     races = [race for year in years for race in env.fetch(year)]
@@ -475,7 +515,7 @@ def cmd_install(env: Env, args: argparse.Namespace, out: Output) -> int:
             f"{len(jobs)} sessions start in the next {args.days} days, the limit is {MAX_JOBS} jobs, so use a smaller --days"
         )
         return EXIT_USAGE
-    return _install_all(env, jobs, args.dry_run, out)
+    return _install_all(_before(env, deadline), jobs, args.dry_run, out)
 
 
 def cmd_selftest(env: Env, args: argparse.Namespace, out: Output) -> int:
