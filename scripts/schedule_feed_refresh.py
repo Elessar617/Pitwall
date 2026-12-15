@@ -204,6 +204,17 @@ def _run_fits(item: dict[str, Any]) -> bool:
     return all(type(item[key]) is int and low <= item[key] <= high for key, low, high in RUN_FIELD_RANGES)
 
 
+def _is_runnable(python: Path, scheduler: Path, log: Path) -> bool:
+    """True when each of the three paths is absolute, both programs exist and the folder of the err log exists.
+
+    A relative path proves nothing: its meaning depends on the folder where `status` runs, and an empty err log path
+    gives the folder `.`. Bound: one pass over three paths.
+    """
+    if not all(path.is_absolute() for path in (python, scheduler, log)):
+        return False
+    return python.exists() and scheduler.exists() and log.parent.is_dir()
+
+
 def _read_job_file(path: Path) -> dict[str, Any] | None:
     """The fields of the job file that `status` shows, or None when the file is not a refresh job of this script.
 
@@ -226,7 +237,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
         runs = [f"{item['Hour']:02d}:{item['Minute']:02d}" for item in when]
         return {
             "runs": runs,
-            "runnable": Path(program[2]).exists() and Path(program[4]).exists() and Path(err_log).parent.is_dir(),
+            "runnable": _is_runnable(Path(program[2]), Path(program[4]), Path(err_log)),
             "err_log": err_log,
         }
     except FileNotFoundError:

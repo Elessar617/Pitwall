@@ -641,3 +641,36 @@ def test_the_refresh_help_names_the_status_command(tmp_path, capsys):
 
     # The epilog names `status` too, so the test reads the line of the command list.
     assert re.search(r"^\s+status\s+show the refresh job$", capsys.readouterr().out, re.MULTILINE)
+
+
+# One value of the job file that is not an absolute path. The two program paths exist from the current folder.
+RELATIVE_PATHS = {
+    "err-log-empty": ("StandardErrorPath", None, ""),
+    "err-log-relative": ("StandardErrorPath", None, "x.log"),
+    "python-relative": ("ProgramArguments", 2, ".venv/bin/python"),
+    "scheduler-relative": ("ProgramArguments", 4, "scripts/schedule_feed_recorder.py"),
+}
+
+
+@pytest.mark.parametrize(("key", "index", "value"), RELATIVE_PATHS.values(), ids=RELATIVE_PATHS.keys())
+def test_refresh_status_marks_a_job_not_runnable_when_a_path_is_not_absolute(
+    tmp_path, capsys, monkeypatch, key, index, value
+):
+    world = installed_world(tmp_path, capsys)
+
+    def edit(plist: dict) -> None:
+        if index is None:
+            plist[key] = value
+        else:
+            plist[key][index] = value
+
+    rewrite_plist(world, edit)
+    monkeypatch.chdir(world.repo)
+
+    code = world.refresh("status")
+
+    expected = status_row(world, runnable=False)
+    if key == "StandardErrorPath":
+        expected["err_log"] = value
+    assert code == 1
+    assert rows(capsys) == [expected]
