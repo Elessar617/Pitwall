@@ -184,3 +184,12 @@ CEIL_CASES = {
 @pytest.mark.parametrize(("moment", "expected"), CEIL_CASES.values(), ids=CEIL_CASES.keys())
 def test_ceil_minute_gives_the_first_whole_minute_at_or_after_the_moment(moment, expected):
     assert jobfile.ceil_minute(moment) == expected
+
+
+def test_can_run_gives_false_for_a_nul_byte_in_the_python_path(run_tree):
+    # `os.access` raises ValueError for a NUL byte, so the check of the file must come first.
+    assert jobfile.can_run(Path(f"{run_tree}/python\0x"), run_tree / "program.py") is False
+
+
+def test_can_run_gives_false_for_a_nul_byte_in_the_program_path(run_tree):
+    assert jobfile.can_run(run_tree / "python", Path(f"{run_tree}/program.py\0x")) is False
