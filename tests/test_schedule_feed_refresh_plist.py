@@ -124,24 +124,47 @@ def imported_roots(path: Path) -> set[str]:
     return roots
 
 
-DYNAMIC_IMPORTS = {"__import__", "import_module"}
+# Names that run or load code that the scan of imports cannot see. Rule b reads each name and attribute of this set.
+DYNAMIC_IMPORTS = {"__import__", "import_module", "run_path", "exec_module", "exec"}
+# Rule d reads each text constant of this set: `getattr(builtins, "__import__")` names the import by its text.
+DYNAMIC_TEXTS = {"__import__", "import_module"}
+
+
+def _faults_of(node: ast.AST) -> list[str]:
+    """The faults of one node, by the five rules of `import_faults`."""
+    where = f"line {getattr(node, 'lineno', 0)}"
+    if isinstance(node, ast.ImportFrom):
+        if node.level > 0:  # rule a
+            return [f"{where}: relative import of {node.module or '.'}"]
+        return [
+            f"{where}: alias of {alias.name}" for alias in node.names if alias.name in DYNAMIC_IMPORTS and alias.asname
+        ]  # rule c
+    if isinstance(node, ast.Name | ast.Attribute):
+        name = node.id if isinstance(node, ast.Name) else node.attr
+        if name in DYNAMIC_IMPORTS:  # rule b
+            return [f"{where}: use of {name}"]
+        if (
+            name == "path"
+            and isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "sys"
+        ):
+            return [f"{where}: use of sys.path"]  # rule e
+    if isinstance(node, ast.Constant) and node.value in DYNAMIC_TEXTS:  # rule d
+        return [f"{where}: the text {node.value}"]
+    return []
 
 
 def import_faults(source: str) -> list[str]:
-    """One text for each relative import and each dynamic import in the source.
+    """One text for each fault of the source, by five rules: (a) a relative import, (b) a name or an attribute of
+    DYNAMIC_IMPORTS, (c) an import of one of those names with an `as` alias, (d) a text constant of DYNAMIC_TEXTS and
+    (e) the attribute `sys.path`.
 
     A job program runs under `python -I`, so a relative import fails at run time. A dynamic import hides a module name
-    from the scan of `imported_roots`. The name `importlib` alone is no fault: only a call of a dynamic import is.
+    from the scan of `imported_roots`. The name `importlib` alone is no fault. The scan is a proxy: a form that nobody
+    listed passes it. The sure guard is a run under `-I`, which fails loud for a sibling import.
     """
-    faults: list[str] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom) and node.level > 0:
-            faults.append(f"line {node.lineno}: relative import of {node.module or '.'}")
-        if isinstance(node, ast.Call):
-            name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
-            if name in DYNAMIC_IMPORTS:
-                faults.append(f"line {node.lineno}: call of {name}")
-    return faults
+    return [fault for node in ast.walk(ast.parse(source)) for fault in _faults_of(node)]
 
 
 @pytest.mark.parametrize("script", ["schedule_feed_recorder.py", "record_feed.py"])
@@ -160,11 +183,23 @@ FAULT_SOURCES = {
     "dunder-import": "__import__('record_feed')",
     "import-module-call": "import importlib; importlib.import_module('record_feed')",
     "bare-import-module-call": "from importlib import import_module; import_module('record_feed')",
+    "aliased-import-module": "from importlib import import_module as load; load('record_feed')",
+    "getattr-on-builtins": "import builtins; getattr(builtins, '__import__')('record_feed')",
+    "name-bound-to-dunder-import": "f = __import__; f('record_feed')",
+    "importlib-util-exec-module": (
+        "import importlib.util; spec = importlib.util.spec_from_file_location('m', 'record_feed.py'); "
+        "module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)"
+    ),
+    "runpy-run-path": "import runpy; runpy.run_path('record_feed.py')",
+    "exec-of-a-file": "exec(open('record_feed.py').read())",
+    "sys-path-append": "import sys; sys.path.append('/x')",
 }
 PLAIN_SOURCES = {
     "plain-import": "import json",
     "plain-from": "from pitwall import models",
     "importlib-name-only": "import importlib",
+    "sys-use-without-path": "import sys; sys.exit(1)",
+    "from-import-with-alias": "from pathlib import Path as P",
 }
 
 
