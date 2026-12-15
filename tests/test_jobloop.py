@@ -16,9 +16,13 @@ import pitwall.jobloop as jobloop
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
-# The child program of the exit test. It blocks a lookup for up to 5 s inside a time limit of 0.2 s, and it prints
+# The child program of the exit test blocks its lookup for BLOCK_S inside a time limit of 0.2 s, and it prints
 # `timeout` when the limit stops the wait. The exit of the program must not wait for the lookup thread.
-CHILD = """
+# A correct child ends in under 1 s. The child lasts BLOCK_S only when the program has the fault, and the test ends it
+# after START_LIMIT_S. The wide margin on both sides keeps a slow Mac from failing a correct program.
+BLOCK_S = 30
+START_LIMIT_S = 10
+CHILD = f"""
 import asyncio, socket, sys, threading
 sys.path.insert(0, sys.argv[1])
 import pitwall.jobloop as jobloop
@@ -26,7 +30,7 @@ import pitwall.jobloop as jobloop
 release = threading.Event()
 
 def blocked(*args, **kwargs):
-    release.wait(5)
+    release.wait({BLOCK_S})
     return []
 
 socket.getaddrinfo = blocked
@@ -111,10 +115,10 @@ def test_a_program_with_a_blocked_lookup_exits_without_waiting_for_it():
     command = [sys.executable, "-I", "-c", CHILD, str(SRC)]
     started = time.monotonic()
 
-    done = subprocess.run(command, capture_output=True, text=True, timeout=3, check=False)  # noqa: S603 - a fixed program with one path argument
+    done = subprocess.run(command, capture_output=True, text=True, timeout=START_LIMIT_S, check=False)  # noqa: S603 - a fixed program with one path argument
 
     assert (done.returncode, done.stdout.strip(), done.stderr) == (0, "timeout", "")
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < START_LIMIT_S
 
 
 class Stop(BaseException):
