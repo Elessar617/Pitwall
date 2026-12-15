@@ -62,3 +62,16 @@ def read_job_bytes(path: Path, limit: int) -> bytes | None:
             raise OSError(f"{path}: not a regular file")  # noqa: TRY003 - the message names the path
         data = handle.read(limit + 1)
     return data if len(data) <= limit else None
+
+
+def can_run(python: Path, program: Path) -> bool:
+    """True when launchd can start the program with the Python, by the facts of the disk that `status` can read.
+
+    Both paths are absolute (a relative path depends on the folder of the caller). The Python is a regular file that
+    the user can execute: `is_file` follows a link, so a link to an executable file passes, and a folder fails. The
+    program is a regular file. The test of the execute bit comes after `is_file`, because `os.access` raises
+    ValueError for a path with a NUL byte and `is_file` gives False for it. Bound: three disk calls, no loop.
+    """
+    if not (python.is_absolute() and program.is_absolute()):
+        return False
+    return python.is_file() and os.access(python, os.X_OK) and program.is_file()

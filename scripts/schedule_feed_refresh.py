@@ -31,7 +31,7 @@ from xml.parsers.expat import ExpatError
 
 import schedule_feed_recorder as sched
 
-from pitwall.jobfile import MAX_JOB_BYTES, TIME_FIELD_RANGES, read_job_bytes
+from pitwall.jobfile import MAX_JOB_BYTES, TIME_FIELD_RANGES, can_run, read_job_bytes
 
 PROGRAM = "schedule_feed_refresh"
 EXIT_CODES_TEXT = (
@@ -210,14 +210,12 @@ def _run_fits(item: dict[str, Any]) -> bool:
 
 
 def _is_runnable(python: Path, scheduler: Path, log: Path) -> bool:
-    """True when each of the three paths is absolute, both programs exist and the folder of the err log exists.
+    """True when `can_run` accepts the Python and the scheduler, the err log path is absolute and its folder exists.
 
-    A relative path proves nothing: its meaning depends on the folder where `status` runs, and an empty err log path
-    gives the folder `.`. Bound: one pass over three paths.
+    A relative err log path proves nothing: its meaning depends on the folder where `status` runs, and an empty one
+    gives the folder `.`. Bound: three disk calls in `can_run` and one for the folder of the err log.
     """
-    if not all(path.is_absolute() for path in (python, scheduler, log)):
-        return False
-    return python.exists() and scheduler.exists() and log.parent.is_dir()
+    return log.is_absolute() and can_run(python, scheduler) and log.parent.is_dir()
 
 
 def _read_job_file(path: Path) -> dict[str, Any] | None:

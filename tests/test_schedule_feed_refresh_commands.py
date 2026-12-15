@@ -478,6 +478,41 @@ def test_refresh_status_says_the_job_is_not_runnable_when_its_python_or_the_sche
     assert rows(capsys) == [status_row(world, runnable=False)]
 
 
+def break_python_folder(world: World) -> None:
+    python = world.repo / ".venv" / "bin" / "python"
+    python.unlink()
+    python.mkdir()
+
+
+def break_python_mode(world: World) -> None:
+    (world.repo / ".venv" / "bin" / "python").chmod(0o644)
+
+
+def break_scheduler_folder(world: World) -> None:
+    scheduler = world.repo / "scripts" / "schedule_feed_recorder.py"
+    scheduler.unlink()
+    scheduler.mkdir()
+
+
+# One fact that launchd cannot start the job for each id. `status` exits 1 for `runnable` false.
+UNSTARTABLE = {
+    "python-is-a-folder": break_python_folder,
+    "python-has-no-execute-bit": break_python_mode,
+    "scheduler-is-a-folder": break_scheduler_folder,
+}
+
+
+@pytest.mark.parametrize("breaker", UNSTARTABLE.values(), ids=UNSTARTABLE.keys())
+def test_refresh_status_marks_the_job_not_runnable_when_launchd_cannot_start_its_program(tmp_path, capsys, breaker):
+    world = installed_world(tmp_path, capsys)
+    breaker(world)
+
+    code = world.refresh("status")
+
+    assert code == 1
+    assert rows(capsys) == [status_row(world, runnable=False)]
+
+
 def test_refresh_status_marks_the_job_not_runnable_and_exits_1_when_the_log_folder_is_gone(tmp_path, capsys):
     world = installed_world(tmp_path, capsys)
     shutil.rmtree(world.host().log_dir)

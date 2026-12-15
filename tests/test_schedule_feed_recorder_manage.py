@@ -102,6 +102,42 @@ def test_status_says_a_job_is_not_runnable_when_its_python_or_script_is_gone(tmp
     assert [row["runnable"] for row in rows(capsys)] == [False, False]
 
 
+def break_python_folder(world: World) -> None:
+    python = world.repo / ".venv" / "bin" / "python"
+    python.unlink()
+    python.mkdir()
+
+
+def break_python_mode(world: World) -> None:
+    (world.repo / ".venv" / "bin" / "python").chmod(0o644)
+
+
+def break_recorder_folder(world: World) -> None:
+    recorder = world.repo / "scripts" / "record_feed.py"
+    recorder.unlink()
+    recorder.mkdir()
+
+
+# One fact that launchd cannot start the job for each id, and `status` still exits 0 for `runnable` false.
+UNSTARTABLE = {
+    "python-is-a-folder": break_python_folder,
+    "python-has-no-execute-bit": break_python_mode,
+    "recorder-is-a-folder": break_recorder_folder,
+}
+
+
+@pytest.mark.parametrize("breaker", UNSTARTABLE.values(), ids=UNSTARTABLE.keys())
+def test_status_marks_a_job_not_runnable_when_launchd_cannot_start_its_program(tmp_path, capsys, breaker):
+    world = weekend_world(tmp_path)
+    capsys.readouterr()
+    breaker(world)
+
+    code = world.main("status")
+
+    assert code == 0
+    assert [row["runnable"] for row in rows(capsys)] == [False, False]
+
+
 def test_status_ignores_other_launch_agents_and_prints_nothing_with_no_job(tmp_path, capsys):
     world = World(tmp_path)
     world.agents.mkdir()

@@ -202,6 +202,7 @@ class World:
         self.repo = tmp_path / "repo"
         (self.repo / ".venv" / "bin").mkdir(parents=True)
         (self.repo / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
+        (self.repo / ".venv" / "bin" / "python").chmod(0o755)
         (self.repo / "scripts").mkdir()
         (self.repo / "scripts" / "record_feed.py").write_text("", encoding="utf-8")
         (self.repo / "scripts" / "schedule_feed_recorder.py").write_text("", encoding="utf-8")

@@ -101,3 +101,63 @@ def test_read_job_bytes_reads_no_byte_of_a_fifo(tmp_path):
 
         # The descriptor does not wait. A read that took the bytes leaves the pipe empty, and this read fails at once.
         assert os.read(held, 64) == b"<plist/>"
+
+
+@pytest.fixture
+def run_tree(tmp_path, monkeypatch):
+    """A folder with an executable Python and a program file. The test runs in that folder, so a relative name exists."""
+    python = tmp_path / "python"
+    python.write_text("", encoding="utf-8")
+    python.chmod(0o755)
+    (tmp_path / "program.py").write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def link_python(root: Path) -> tuple[Path, Path]:
+    (root / "python-link").symlink_to(root / "python")
+    return root / "python-link", root / "program.py"
+
+
+def folder_python(root: Path) -> tuple[Path, Path]:
+    (root / "python-dir").mkdir()
+    return root / "python-dir", root / "program.py"
+
+
+def no_execute_bit(root: Path) -> tuple[Path, Path]:
+    (root / "python").chmod(0o644)
+    return root / "python", root / "program.py"
+
+
+def folder_program(root: Path) -> tuple[Path, Path]:
+    (root / "program-dir").mkdir()
+    return root / "python", root / "program-dir"
+
+
+# One pair of paths for each id, and the answer of can_run. A relative name exists in the folder of the test, so only
+# the rule of the absolute path can refuse it.
+CAN_RUN_CASES = {
+    "executable-python-and-program-file": (lambda root: (root / "python", root / "program.py"), True),
+    "python-is-a-link-to-an-executable-file": (link_python, True),
+    "python-is-a-folder": (folder_python, False),
+    "python-has-no-execute-bit": (no_execute_bit, False),
+    "program-is-a-folder": (folder_program, False),
+}
+
+
+@pytest.mark.parametrize(("build", "expected"), CAN_RUN_CASES.values(), ids=CAN_RUN_CASES.keys())
+def test_can_run_gives_the_answer_of_the_disk_for_each_kind_of_path(run_tree, build, expected):
+    python, program = build(run_tree)
+
+    assert jobfile.can_run(python, program) is expected
+
+
+def test_can_run_refuses_a_relative_python_and_a_relative_program(run_tree):
+    assert jobfile.can_run(run_tree / "python", run_tree / "program.py") is True
+    assert jobfile.can_run(Path("python"), run_tree / "program.py") is False
+    assert jobfile.can_run(run_tree / "python", Path("program.py")) is False
+
+
+def test_can_run_refuses_a_missing_python_and_a_missing_program(run_tree):
+    assert jobfile.can_run(run_tree / "gone", run_tree / "program.py") is False
+    assert jobfile.can_run(run_tree / "python", run_tree / "gone.py") is False
