@@ -255,6 +255,9 @@ FAULT_SOURCES = {
     "importlib-util-find-spec": "import importlib.util; importlib.util.find_spec('record_feed')",
     "getattr-on-importlib-with-joined-texts": "import importlib; getattr(importlib, 'import_' + 'module')('record_feed')",
     "eval-of-a-text": "eval('1')",
+    "getattr-on-importlib-with-a-chain-of-three-texts": (
+        "import importlib; getattr(importlib, 'imp' + 'ort_' + 'module')('record_feed')"
+    ),
 }
 PLAIN_SOURCES = {
     "plain-import": "import json",
@@ -267,6 +270,7 @@ PLAIN_SOURCES = {
     "sys-argv": "import sys; sys.argv",
     "joined-texts-of-no-import": "'a' + 'b'",
     "from-sys-import-argv": "from sys import argv; argv",
+    "chain-of-three-texts-of-no-import": "'a' + 'b' + 'c'",
 }
 
 
