@@ -193,3 +193,11 @@ def test_can_run_gives_false_for_a_nul_byte_in_the_python_path(run_tree):
 
 def test_can_run_gives_false_for_a_nul_byte_in_the_program_path(run_tree):
     assert jobfile.can_run(run_tree / "python", Path(f"{run_tree}/program.py\0x")) is False
+
+
+def test_read_job_bytes_names_a_device_in_its_error(tmp_path):
+    link = tmp_path / "job.plist"
+    link.symlink_to("/dev/null")
+
+    with pytest.raises(OSError, match=re.escape(f"{link}: not a regular file")):
+        jobfile.read_job_bytes(link, 65536)
