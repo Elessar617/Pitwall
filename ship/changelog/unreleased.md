@@ -51,6 +51,7 @@
 - `scripts/schedule_feed_recorder.py status` reads at most 64 KiB of a job file. It shows a longer file as an unreadable property list, and it exits with 1.
 - `scripts/schedule_feed_recorder.py status` marks a job as not runnable when the path of the Python or of the recorder is not absolute.
 - When `scripts/schedule_feed_recorder.py install` reaches its time limit after it removed a loaded job, the error line says that launchd no longer holds the job. The time limit goes on while the Mac sleeps, so a run that wakes after its limit stops.
+- `scripts/schedule_feed_recorder.py status` and `scripts/schedule_feed_refresh.py status` mark a job as not runnable when the Python or the program is a folder, and when the Python has no execute bit. Both commands read a regular job file only, so a FIFO gives an error row.
 
 ## Upgrade notes
 

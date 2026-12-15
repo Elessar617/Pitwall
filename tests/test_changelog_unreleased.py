@@ -63,6 +63,8 @@ CHANGES = [
     "when the path of the Python or of the recorder is not absolute",
     "the error line says that launchd no longer holds the job",
     "goes on while the Mac sleeps",
+    "and when the Python has no execute bit",
+    "read a regular job file only",
 ]
 
 
