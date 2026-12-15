@@ -59,6 +59,10 @@ CHANGES = [
     "install more than 200 jobs",
     "ignore the proxy and certificate variables",
     "exits with 1 when no job file exists",
+    "reads at most 64 KiB of a job file",
+    "when the path of the Python or of the recorder is not absolute",
+    "the error line says that launchd no longer holds the job",
+    "goes on while the Mac sleeps",
 ]
 
 
