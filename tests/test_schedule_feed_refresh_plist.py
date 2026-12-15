@@ -278,3 +278,167 @@ def test_the_import_scan_finds_each_fault(source):
 @pytest.mark.parametrize("source", PLAIN_SOURCES.values(), ids=PLAIN_SOURCES.keys())
 def test_the_import_scan_finds_no_fault_in_a_plain_import(source):
     assert import_faults(source) == []
+
+
+# Roots of the modules that start a thread or a process. A job program must start none outside `pitwall.jobloop`:
+# a thread that a lookup blocks must never hold the exit of the program.
+THREAD_ROOTS = {"threading", "_thread", "concurrent", "multiprocessing"}
+# The one module of the job code that may import a thread root.
+THREAD_HOME = "pitwall/jobloop.py"
+SRC = Path(__file__).resolve().parents[1] / "src"
+
+
+def _pitwall_names(path: Path) -> list[str]:
+    """The dotted name of each `pitwall` module that the file imports, and the names `from pitwall.x import y` may load.
+
+    A relative import raises ValueError: the scan cannot follow it, and it must not pass with no word.
+    """
+    names: list[str] = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names if alias.name.split(".")[0] == "pitwall")
+        if isinstance(node, ast.ImportFrom):
+            if node.level > 0:
+                raise ValueError(f"{path}: relative import that the scan cannot follow")  # noqa: TRY003 - names the file
+            if node.module is not None and node.module.split(".")[0] == "pitwall":
+                names.append(node.module)
+                names.extend(f"{node.module}.{alias.name}" for alias in node.names)
+    return names
+
+
+def _files_of(name: str, src: Path) -> list[Path]:
+    """The files that `import name` runs: the module or the package file, and the `__init__.py` of each parent package."""
+    parts = name.split(".")
+    found = [src.joinpath(*parts[:depth], "__init__.py") for depth in range(1, len(parts))]
+    found.append(src.joinpath(*parts[:-1], f"{parts[-1]}.py"))
+    found.append(src.joinpath(*parts, "__init__.py"))
+    return [path for path in found if path.is_file()]
+
+
+def thread_closure(script: Path, src: Path, limit: int | None = None) -> set[Path]:
+    """The files of `src` that the script loads, found by its import statements. No module is imported.
+
+    Bound: each file enters the list once, so the loop ends within the number of files in `src` plus one passes.
+    A `limit` that is too small raises AssertionError, because a closure that stopped early would pass with no word.
+    """
+    bound = limit if limit is not None else len(list(src.rglob("*.py"))) + 1
+    queued: set[Path] = set()
+    todo = [script]
+    for _ in range(bound):
+        if not todo:
+            break
+        path = todo.pop()
+        for name in _pitwall_names(path):
+            for found in _files_of(name, src):
+                if found not in queued:
+                    queued.add(found)
+                    todo.append(found)
+    if todo:
+        raise AssertionError(f"the thread scan needs more than {bound} passes")  # noqa: TRY003 - names the bound
+    return queued
+
+
+def thread_importers(script: Path, src: Path, limit: int | None = None) -> list[str]:
+    """The files that the script loads, outside THREAD_HOME, and that import a thread root. The script counts too."""
+    files = [script, *thread_closure(script, src, limit)]
+    named = ((path, path.relative_to(src).as_posix() if path != script else script.name) for path in files)
+    return sorted(name for path, name in named if name != THREAD_HOME and imported_roots(path) & THREAD_ROOTS)
+
+
+def small_tree(tmp_path: Path, job: str, files: dict[str, str]) -> tuple[Path, Path]:
+    """A job program and a `src` folder that holds the given files and an empty `pitwall` package."""
+    src = tmp_path / "src"
+    for name, text in {"pitwall/__init__.py": "", **files}.items():
+        path = src / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    script = tmp_path / "job.py"
+    script.write_text(job, encoding="utf-8")
+    return script, src
+
+
+@pytest.mark.parametrize("script", ["schedule_feed_recorder.py", "record_feed.py"])
+def test_no_job_program_loads_a_thread_import_outside_the_job_loop(script):
+    closure = {path.relative_to(SRC).as_posix() for path in thread_closure(SCRIPTS / script, SRC)}
+
+    assert THREAD_HOME in closure
+    assert thread_importers(SCRIPTS / script, SRC) == []
+
+
+THREAD_IMPORTS = {
+    "threading": "import threading",
+    "private-thread-module": "import _thread",
+    "concurrent-futures": "import concurrent.futures",
+    "from-concurrent-futures": "from concurrent.futures import ThreadPoolExecutor",
+    "multiprocessing": "import multiprocessing",
+}
+
+
+@pytest.mark.parametrize("line", THREAD_IMPORTS.values(), ids=THREAD_IMPORTS.keys())
+def test_the_thread_scan_finds_a_thread_import_two_modules_away(tmp_path, line):
+    files = {"pitwall/first.py": "import pitwall.second\n", "pitwall/second.py": f"{line}\n"}
+    script, src = small_tree(tmp_path, "import pitwall.first\n", files)
+
+    assert thread_importers(script, src) == ["pitwall/second.py"]
+
+
+# One way to load a file for each id: the line of `pitwall/first.py`, the other files and the file with the thread import.
+IMPORT_FORMS = {
+    "from-package-name": ("from pitwall import second", {"pitwall/second.py": "import threading"}, "pitwall/second.py"),
+    "from-module": ("from pitwall.second import thing", {"pitwall/second.py": "import threading"}, "pitwall/second.py"),
+    "import-module": ("import pitwall.second", {"pitwall/second.py": "import threading"}, "pitwall/second.py"),
+    "package-init-file": (
+        "import pitwall.pkg",
+        {"pitwall/pkg/__init__.py": "import threading"},
+        "pitwall/pkg/__init__.py",
+    ),
+    "parent-package-init-file": (
+        "import pitwall.pkg.leaf",
+        {"pitwall/pkg/__init__.py": "import threading", "pitwall/pkg/leaf.py": "leaf = 1"},
+        "pitwall/pkg/__init__.py",
+    ),
+}
+
+
+@pytest.mark.parametrize(("line", "files", "found"), IMPORT_FORMS.values(), ids=IMPORT_FORMS.keys())
+def test_the_thread_scan_follows_each_form_of_a_pitwall_import(tmp_path, line, files, found):
+    script, src = small_tree(tmp_path, "import pitwall.first\n", {"pitwall/first.py": f"{line}\n", **files})
+
+    assert thread_importers(script, src) == [found]
+
+
+def test_the_thread_scan_lets_the_job_loop_and_no_other_module_import_a_thread_root(tmp_path):
+    files = {"pitwall/jobloop.py": "import threading\n", "pitwall/other.py": "import threading\n"}
+    script, src = small_tree(tmp_path, "import pitwall.jobloop\nimport pitwall.other\n", files)
+
+    assert thread_importers(script, src) == ["pitwall/other.py"]
+
+
+def test_the_thread_scan_ignores_a_module_that_no_job_program_loads(tmp_path):
+    files = {"pitwall/first.py": "first = 1\n", "pitwall/unused.py": "import threading\n"}
+    script, src = small_tree(tmp_path, "import pitwall.first\n", files)
+
+    assert thread_importers(script, src) == []
+
+
+def test_the_thread_scan_ends_on_two_modules_that_import_each_other(tmp_path):
+    files = {"pitwall/first.py": "import pitwall.second\n", "pitwall/second.py": "import pitwall.first\n"}
+    script, src = small_tree(tmp_path, "import pitwall.first\n", files)
+
+    assert thread_importers(script, src) == []
+
+
+def test_the_thread_scan_refuses_a_relative_import_that_it_cannot_follow(tmp_path):
+    files = {"pitwall/first.py": "from . import second\n", "pitwall/second.py": "import threading\n"}
+    script, src = small_tree(tmp_path, "import pitwall.first\n", files)
+
+    with pytest.raises(ValueError, match="relative import"):
+        thread_importers(script, src)
+
+
+def test_the_thread_scan_fails_loud_when_its_bound_is_too_small(tmp_path):
+    files = {"pitwall/first.py": "import pitwall.second\n", "pitwall/second.py": "import threading\n"}
+    script, src = small_tree(tmp_path, "import pitwall.first\n", files)
+
+    with pytest.raises(AssertionError, match="more than 1 passes"):
+        thread_importers(script, src, limit=1)
