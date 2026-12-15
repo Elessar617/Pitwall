@@ -541,7 +541,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
 
     The file is outside input, so each value that a row holds must have the type that the row needs.
     A binary property list of deeply nested arrays makes `plistlib` raise RecursionError, so that error is caught too.
-    The read never waits and takes MAX_JOB_BYTES at most: a FIFO or a longer file gives an error row.
+    The read never waits and takes MAX_JOB_BYTES at most, so a FIFO or a longer file gives an error row. `runnable` needs absolute paths.
     """
     try:
         data = read_job_bytes(path, MAX_JOB_BYTES)
@@ -561,7 +561,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
             "fires_local": f"{when['Month']:02d}-{when['Day']:02d} {when['Hour']:02d}:{when['Minute']:02d}",
             "end": datetime.strptime(program[6], END_FORMAT).replace(tzinfo=UTC),
             "out_dir": program[5],
-            "runnable": Path(program[2]).exists() and Path(program[4]).exists(),
+            "runnable": all(path.is_absolute() and path.exists() for path in map(Path, (program[2], program[4]))),
         }
     except (OSError, ValueError, ExpatError, KeyError, TypeError, RecursionError):
         return None

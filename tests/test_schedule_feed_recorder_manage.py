@@ -7,6 +7,7 @@ import signal
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import schedule_feed_recorder as sched
@@ -523,3 +524,31 @@ def test_status_reads_a_job_file_up_to_the_limit(tmp_path, capsys, size, code):
     assert shown.count("\n") == 1
     assert (shown == F7_ROW + "\n") == (code == 1)
     assert list(json.loads(shown)) == (["label", "error"] if code else STATUS_KEYS)
+
+
+# One change of the job file for each id: the item of ProgramArguments (2 is the Python, 4 is the recorder) and its text.
+NOT_ABSOLUTE = {
+    "python-relative": (2, ".venv/bin/python"),
+    "recorder-relative": (4, "scripts/record_feed.py"),
+    "python-empty": (2, ""),
+    "recorder-empty": (4, ""),
+}
+
+
+@pytest.mark.parametrize(("item", "value"), NOT_ABSOLUTE.values(), ids=NOT_ABSOLUTE.keys())
+def test_status_marks_a_job_not_runnable_when_a_path_is_not_absolute(tmp_path, capsys, monkeypatch, item, value):
+    world = World(tmp_path, [make_race(start=at(6, 13))])
+    assert world.main("install") == 0
+    capsys.readouterr()
+
+    def change(plist: dict[str, Any]) -> None:
+        plist["ProgramArguments"][item] = value
+
+    rewrite_plist(world, RACE, change)
+    # A relative path then names a file that exists, so only the rule of the absolute path can refuse it.
+    monkeypatch.chdir(world.repo)
+
+    code = world.main("status")
+
+    assert code == 0
+    assert [row["runnable"] for row in rows(capsys)] == [False]
