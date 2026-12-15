@@ -401,3 +401,63 @@ def test_a_run_limit_line_says_that_launchd_lost_the_old_job(tmp_path, capsys, c
     assert code == 1
     assert captured.err == case["err"]
     assert world.launchctl.verbs() == case["verbs"]
+
+
+def env_that_moves(world: World, move: Callable[[], None]) -> sched.Env:
+    """The env of a world where `move` runs after each launchctl call."""
+    base = world.env()
+
+    def launchctl(args: Sequence[str]) -> Any:
+        done = base.launchctl(args)
+        move()
+        return done
+
+    return replace(base, launchctl=launchctl)
+
+
+def test_the_run_deadline_ignores_a_wall_clock_that_steps_back(tmp_path, capsys):
+    world = World(tmp_path, [abu_dhabi_weekend()])
+
+    def step_back() -> None:
+        world.now += timedelta(seconds=200)
+        world.wall_offset_s -= 7200.0
+
+    code = sched.main(["install"], env_that_moves(world, step_back))
+
+    assert code == 1
+    assert (
+        capsys.readouterr().err
+        == "schedule_feed_recorder: the run reached its limit of 600 s before launchctl bootstrap, jobs not installed: dev.pitwall.feed-recorder.2026-23-practice-2, dev.pitwall.feed-recorder.2026-23-practice-3, dev.pitwall.feed-recorder.2026-23-qualifying, dev.pitwall.feed-recorder.2026-23-race\n"
+    )
+    assert world.launchctl.verbs() == ["print", "bootstrap", "print"]
+    assert [path.stem for path in world.plist_files()] == LABELS[:1]
+
+
+def test_the_run_deadline_counts_time_that_only_the_run_clock_shows(tmp_path, capsys):
+    world = World(tmp_path, [abu_dhabi_weekend()])
+
+    def sleep() -> None:
+        world.slept_s += 1000.0
+
+    code = sched.main(["install"], env_that_moves(world, sleep))
+
+    assert code == 1
+    assert (
+        capsys.readouterr().err
+        == "schedule_feed_recorder: the run reached its limit of 600 s before launchctl bootstrap, jobs not installed: dev.pitwall.feed-recorder.2026-23-practice-1, dev.pitwall.feed-recorder.2026-23-practice-2, dev.pitwall.feed-recorder.2026-23-practice-3, dev.pitwall.feed-recorder.2026-23-qualifying, dev.pitwall.feed-recorder.2026-23-race\n"
+    )
+    assert world.launchctl.verbs() == ["print"]
+    assert world.plist_files() == []
+
+
+def test_the_real_env_reads_clock_monotonic_for_the_run_clock(monkeypatch):
+    seen: list[int] = []
+
+    def spy(clock_id: int) -> float:
+        seen.append(clock_id)
+        return 12.5
+
+    monkeypatch.setattr(sched.time, "clock_gettime", spy)
+
+    assert sched.real_env().run_clock() == 12.5
+    assert seen == [time.CLOCK_MONOTONIC]

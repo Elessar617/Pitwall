@@ -305,6 +305,8 @@ class Env:
 
     host: Host
     clock: Callable[[], datetime]
+    # Seconds of a clock that never steps back and counts a sleep. Only the deadline of an `install` run reads it.
+    run_clock: Callable[[], float]
     launchctl: Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
     fetch: Callable[[int], list[Race]]
     sleep: Callable[[float], None]
@@ -451,19 +453,19 @@ def _job_row(env: Env, job: Job, action: str) -> dict[str, Any]:
     return row
 
 
-def _before(env: Env, deadline: datetime) -> Env:
+def _before(env: Env, deadline: float) -> Env:
     """The env with a launchctl that refuses a call when less than LAUNCHCTL_TIMEOUT_S remain before the deadline.
 
     A call that starts keeps its own limit of LAUNCHCTL_TIMEOUT_S and still ends before the deadline. The refusal is a
     RunLimitError. `Env.launchctl` takes the arguments only, so the wrapper has the same type and adds no seam.
     """
-    latest = deadline - timedelta(seconds=LAUNCHCTL_TIMEOUT_S)
+    latest = deadline - LAUNCHCTL_TIMEOUT_S
     # True from a bootout call to the next bootstrap call: in that span launchd holds no job for the label.
     booted_out = False
 
     def launchctl(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
         nonlocal booted_out
-        if env.clock() > latest:
+        if env.run_clock() > latest:
             raise RunLimitError(  # noqa: TRY003 - names the step
                 f"the run reached its limit of {RUN_LIMIT_S:.0f} s before launchctl {args[0]}", after_bootout=booted_out
             )
@@ -516,7 +518,7 @@ def _too_many(env: Env, jobs: Sequence[Job]) -> str | None:
 def cmd_install(env: Env, args: argparse.Namespace, out: Output) -> int:
     """Install one job for each session that starts in the next days or is live now."""
     now = env.clock()
-    deadline = now + timedelta(seconds=RUN_LIMIT_S)
+    deadline = env.run_clock() + RUN_LIMIT_S
     # Bound: at most two years, so at most two seasons are read.
     years = sorted({now.year, (now + timedelta(days=args.days)).year})
     races = [race for year in years for race in env.fetch(year)]
@@ -721,6 +723,7 @@ def real_env() -> Env:
     return Env(
         host=host,
         clock=lambda: datetime.now(UTC),
+        run_clock=lambda: time.clock_gettime(time.CLOCK_MONOTONIC),
         launchctl=run_launchctl,
         fetch=fetch_races,
         sleep=time.sleep,

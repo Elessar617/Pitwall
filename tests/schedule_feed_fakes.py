@@ -211,6 +211,9 @@ class World:
         self.now = now
         self.fetched: list[int] = []
         self.sleeps: list[float] = []
+        # Two knobs for the clock tests: `wall_offset_s` moves the wall clock alone, and `slept_s` moves the run clock alone.
+        self.wall_offset_s = 0.0
+        self.slept_s = 0.0
 
     def host(self) -> sched.Host:
         return sched.Host(repo=self.repo, agents_dir=self.agents, uid=UID)
@@ -222,7 +225,8 @@ class World:
     def env(self, host: sched.Host | None = None) -> sched.Env:
         return sched.Env(
             host=host or self.host(),
-            clock=lambda: self.now,
+            clock=lambda: self.now + timedelta(seconds=self.wall_offset_s),
+            run_clock=lambda: self.now.timestamp() + self.slept_s,
             launchctl=self.launchctl,
             fetch=self.fetch,
             sleep=self.sleeps.append,
