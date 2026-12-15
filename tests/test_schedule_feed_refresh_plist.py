@@ -418,6 +418,12 @@ def test_the_thread_scan_lets_the_job_loop_and_no_other_module_import_a_thread_r
     assert thread_importers(script, src) == ["pitwall/other.py"]
 
 
+def test_the_thread_scan_finds_a_thread_import_in_the_job_program_itself(tmp_path):
+    script, src = small_tree(tmp_path, "import threading\nimport pitwall.first\n", {"pitwall/first.py": "first = 1\n"})
+
+    assert thread_importers(script, src) == ["job.py"]
+
+
 def test_the_thread_scan_ignores_a_module_that_no_job_program_loads(tmp_path):
     files = {"pitwall/first.py": "first = 1\n", "pitwall/unused.py": "import threading\n"}
     script, src = small_tree(tmp_path, "import pitwall.first\n", files)
