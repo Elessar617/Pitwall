@@ -1,0 +1,160 @@
+"""The `runnable` field of both status commands for a path that the user cannot reach or read, through main with a fake launchd."""
+
+import contextlib
+import json
+import plistlib
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any, NamedTuple
+
+import pytest
+from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by name
+    World,
+    at,
+    make_race,
+    no_real_world,
+)
+
+pytestmark = pytest.mark.usefixtures("no_real_world")
+
+RECORDER_LABEL = "dev.pitwall.feed-recorder.2026-23-race"
+REFRESH_LABEL = "dev.pitwall.feed-refresh"
+# One name of 300 characters is above the limit of 255 bytes for a name, so a stat of it fails with errno 63.
+NAME_ABOVE_LIMIT = "a" * 300
+# The item of ProgramArguments for each path: 2 is the Python, 4 is the program.
+PATH_ITEMS = {"python": 2, "program": 4}
+
+
+class Script(NamedTuple):
+    """One status command: its world, its job label, how it runs `status`, its exit code for `runnable` false and its row keys."""
+
+    build: Callable[[Path], World]
+    label: str
+    status: Callable[[World], int]
+    exit_code: int
+    keys: list[str]
+
+
+def recorder_world(tmp_path: Path) -> World:
+    world = World(tmp_path, [make_race(start=at(6, 13))])
+    assert world.main("install") == 0
+    return world
+
+
+def refresh_world(tmp_path: Path) -> World:
+    world = World(tmp_path)
+    assert world.refresh("install") == 0
+    return world
+
+
+SCRIPTS = {
+    "recorder": Script(
+        recorder_world,
+        RECORDER_LABEL,
+        lambda world: world.main("status"),
+        0,
+        ["label", "loaded", "fires_local", "ends_utc", "out_dir", "runnable", "expired"],
+    ),
+    "refresh": Script(
+        refresh_world,
+        REFRESH_LABEL,
+        lambda world: world.refresh("status"),
+        1,
+        ["label", "loaded", "runs_local", "runnable", "err_log"],
+    ),
+}
+# One id for each script and each path.
+SCRIPT_PATHS = [(script, path) for script in SCRIPTS for path in PATH_ITEMS]
+SCRIPT_PATH_IDS = [f"{script}-{path}" for script, path in SCRIPT_PATHS]
+
+
+def rewrite(world: World, label: str, change: Callable[[dict[str, Any]], None]) -> None:
+    path = world.agents / f"{label}.plist"
+    plist = plistlib.loads(path.read_bytes())
+    change(plist)
+    path.write_bytes(plistlib.dumps(plist))
+
+
+@contextlib.contextmanager
+def locked_folder(path: Path) -> Iterator[Path]:
+    """A new folder with mode 000, so a stat below it fails with errno 13. It gets mode 0700 back, so pytest can delete it."""
+    path.mkdir()
+    path.chmod(0o000)
+    try:
+        yield path
+    finally:
+        path.chmod(0o700)
+
+
+def status_row(script: Script, world: World, capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
+    """Run `status`, check the exit code and that one row with the normal keys came out, and give the row."""
+    capsys.readouterr()
+    code = script.status(world)
+    shown = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert code == script.exit_code
+    assert len(shown) == 1
+    assert list(shown[0]) == script.keys
+    return shown[0]
+
+
+def assert_loaded_and_not_runnable(row: dict[str, object]) -> None:
+    assert row["loaded"] is True
+    assert row["runnable"] is False
+
+
+@pytest.mark.parametrize(("name", "path"), SCRIPT_PATHS, ids=SCRIPT_PATH_IDS)
+def test_status_marks_a_job_not_runnable_for_a_name_above_the_name_limit(tmp_path, capsys, name, path):
+    script = SCRIPTS[name]
+    world = script.build(tmp_path)
+    bad = tmp_path / NAME_ABOVE_LIMIT
+    with pytest.raises(OSError, match="File name too long"):
+        bad.is_file()
+
+    rewrite(world, script.label, lambda plist: plist["ProgramArguments"].__setitem__(PATH_ITEMS[path], str(bad)))
+
+    assert_loaded_and_not_runnable(status_row(script, world, capsys))
+
+
+@pytest.mark.parametrize(("name", "path"), SCRIPT_PATHS, ids=SCRIPT_PATH_IDS)
+def test_status_marks_a_job_not_runnable_for_a_path_in_a_folder_with_no_search_bit(tmp_path, capsys, name, path):
+    script = SCRIPTS[name]
+    world = script.build(tmp_path)
+    with locked_folder(tmp_path / "locked") as locked:
+        bad = locked / "file"
+        # The precondition: as the super user the stat succeeds, and the test fails here.
+        with pytest.raises(PermissionError, match="Permission denied"):
+            bad.is_file()
+
+        rewrite(world, script.label, lambda plist: plist["ProgramArguments"].__setitem__(PATH_ITEMS[path], str(bad)))
+
+        assert_loaded_and_not_runnable(status_row(script, world, capsys))
+
+
+def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_folder_that_the_user_cannot_reach(tmp_path, capsys):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+    with locked_folder(tmp_path / "locked") as locked:
+        # The folder of the log lies below the locked folder, so the stat of the folder itself fails with errno 13.
+        log = locked / "logs" / "err.log"
+        with pytest.raises(PermissionError, match="Permission denied"):
+            log.parent.is_dir()
+
+        rewrite(world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", str(log)))
+        row = status_row(script, world, capsys)
+
+    assert_loaded_and_not_runnable(row)
+    assert row["err_log"] == str(log)
+
+
+def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_folder_above_the_name_limit(tmp_path, capsys):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+    log = tmp_path / NAME_ABOVE_LIMIT / "err.log"
+    with pytest.raises(OSError, match="File name too long"):
+        log.parent.is_dir()
+
+    rewrite(world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", str(log)))
+    row = status_row(script, world, capsys)
+
+    assert_loaded_and_not_runnable(row)
+    assert row["err_log"] == str(log)

@@ -21,6 +21,7 @@ Only the owner runs this script on a Mac. A test never runs launchctl or caffein
 """
 
 import argparse
+import os
 import plistlib
 import sys
 import traceback
@@ -212,10 +213,10 @@ def _run_fits(item: dict[str, Any]) -> bool:
 def _is_runnable(python: Path, scheduler: Path, log: Path) -> bool:
     """True when `can_run` accepts the Python and the scheduler, the err log path is absolute and its folder exists.
 
-    A relative err log path proves nothing: its meaning depends on the folder where `status` runs, and an empty one
-    gives the folder `.`. Bound: three disk calls in `can_run` and one for the folder of the err log.
+    A relative err log path proves nothing: its meaning depends on the folder where `status` runs. An empty one gives `.`.
+    `os.path.isdir` gives False for a folder that the user cannot stat. Bound: three disk calls in `can_run`, one here.
     """
-    return log.is_absolute() and can_run(python, scheduler) and log.parent.is_dir()
+    return log.is_absolute() and can_run(python, scheduler) and os.path.isdir(log.parent)
 
 
 def _read_job_file(path: Path) -> dict[str, Any] | None:

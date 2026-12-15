@@ -201,3 +201,44 @@ def test_read_job_bytes_names_a_device_in_its_error(tmp_path):
 
     with pytest.raises(OSError, match=re.escape(f"{link}: not a regular file")):
         jobfile.read_job_bytes(link, 65536)
+
+
+# One name of 300 characters is above the limit of 255 bytes for a name, so a stat of it fails with errno 63.
+NAME_ABOVE_LIMIT = "a" * 300
+
+
+@contextlib.contextmanager
+def locked_folder(path: Path) -> Iterator[Path]:
+    """A new folder with mode 000, so a stat below it fails with errno 13. It gets mode 0700 back, so pytest can delete it."""
+    path.mkdir()
+    path.chmod(0o000)
+    try:
+        yield path
+    finally:
+        path.chmod(0o700)
+
+
+def pair_with_bad_path(root: Path, side: str, bad: Path) -> tuple[Path, Path]:
+    """The valid pair of `run_tree`, with the Python or the program replaced by the bad path."""
+    return (bad, root / "program.py") if side == "python" else (root / "python", bad)
+
+
+@pytest.mark.parametrize("side", ["python", "program"])
+def test_can_run_gives_false_for_a_name_above_the_name_limit(run_tree, side):
+    bad = run_tree / NAME_ABOVE_LIMIT
+    # The precondition: the stat of `Path` raises, so the test fails loud where the rule would raise.
+    with pytest.raises(OSError, match="File name too long"):
+        bad.is_file()
+
+    assert jobfile.can_run(*pair_with_bad_path(run_tree, side, bad)) is False
+
+
+@pytest.mark.parametrize("side", ["python", "program"])
+def test_can_run_gives_false_for_a_path_in_a_folder_with_no_search_bit(run_tree, side):
+    with locked_folder(run_tree / "locked") as locked:
+        bad = locked / "file"
+        # The precondition: as the super user the stat succeeds, and the test fails here.
+        with pytest.raises(PermissionError, match="Permission denied"):
+            bad.is_file()
+
+        assert jobfile.can_run(*pair_with_bad_path(run_tree, side, bad)) is False
