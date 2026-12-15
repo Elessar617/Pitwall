@@ -417,22 +417,50 @@ def test_refresh_status_shows_one_row_for_the_installed_job(tmp_path, capsys):
     unloaded_code = world.refresh("status")
     unloaded = rows(capsys)
 
-    assert (loaded_code, unloaded_code) == (0, 0)
+    assert (loaded_code, unloaded_code) == (0, 1)
     assert loaded == [status_row(world)]
     assert list(loaded[0]) == STATUS_KEYS
     assert unloaded == [status_row(world, loaded=False)]
 
 
-def test_refresh_status_prints_nothing_with_no_job_file(tmp_path, capsys):
-    world = World(tmp_path)
-    world.agents.mkdir()
-    (world.agents / f"{RECORDER_LABEL}.plist").write_bytes(plistlib.dumps({"Label": RECORDER_LABEL}))
+NOT_INSTALLED_ROW = {"label": LABEL, "error": "not installed"}
+
+
+def test_refresh_status_prints_the_not_installed_row_and_exits_1_with_no_job_file(tmp_path, capsys):
+    empty = World(tmp_path / "empty")
+    other = World(tmp_path / "other")
+    other.agents.mkdir()
+    (other.agents / f"{RECORDER_LABEL}.plist").write_bytes(plistlib.dumps({"Label": RECORDER_LABEL}))
+
+    results = []
+    for world in (empty, other):
+        code = world.refresh("status")
+        captured = capsys.readouterr()
+        results.append((code, [json.loads(line) for line in captured.out.splitlines()], captured.err))
+
+    assert results == [(1, [NOT_INSTALLED_ROW], ""), (1, [NOT_INSTALLED_ROW], "")]
+    assert empty.launchctl.calls == []
+    assert other.launchctl.calls == []
+
+
+def test_refresh_status_exits_1_when_launchd_does_not_hold_the_job(tmp_path, capsys):
+    world = installed_world(tmp_path, capsys)
+    world.launchctl.states.clear()
 
     code = world.refresh("status")
 
-    captured = capsys.readouterr()
-    assert (code, captured.out, captured.err) == (0, "", "")
-    assert world.launchctl.calls == []
+    assert code == 1
+    assert rows(capsys) == [status_row(world, loaded=False)]
+
+
+REFRESH_EXIT = (
+    "0 done, 1 launchd refused a job or a job file could not be stored or deleted or `status` found no job or a bad job, "
+    "2 usage, 70 internal error, 74 the output closed before all rows printed"
+)
+
+
+def test_the_refresh_exit_text_names_a_missing_job():
+    assert refresh.EXIT_CODES_TEXT == REFRESH_EXIT
 
 
 @pytest.mark.parametrize("gone", ["python", "scheduler"])

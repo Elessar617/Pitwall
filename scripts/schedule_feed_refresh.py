@@ -15,7 +15,7 @@ not a job program: it imports the scheduler as a sibling module, so run it witho
 Each command prints one JSON line for each job on stdout. The logs of the jobs go to data/live-validation/feed/logs.
 Exit codes:
 
-    0 done, 1 launchd refused a job or a job file could not be stored or deleted or `status` found a bad job, 2 usage, 70 internal error, 74 the output closed before all rows printed
+    0 done, 1 launchd refused a job or a job file could not be stored or deleted or `status` found no job or a bad job, 2 usage, 70 internal error, 74 the output closed before all rows printed
 
 Only the owner runs this script on a Mac. A test never runs launchctl or caffeinate.
 """
@@ -33,7 +33,7 @@ import schedule_feed_recorder as sched
 
 PROGRAM = "schedule_feed_refresh"
 EXIT_CODES_TEXT = (
-    "0 done, 1 launchd refused a job or a job file could not be stored or deleted or `status` found a bad job, "
+    "0 done, 1 launchd refused a job or a job file could not be stored or deleted or `status` found no job or a bad job, "
     "2 usage, 70 internal error, 74 the output closed before all rows printed"
 )
 REFRESH_LABEL = "dev.pitwall.feed-refresh"
@@ -54,6 +54,7 @@ MAX_JOB_BYTES = 64 * 1024
 # A job file is outside input, so `status` takes each of these time fields as an int in its range.
 RUN_FIELD_RANGES = tuple(item for item in sched.TIME_FIELD_RANGES if item[0] in ("Hour", "Minute"))
 UNREADABLE = "unreadable property list"
+NOT_INSTALLED = "not installed"
 # Everything that a job file of the wrong shape can raise. A binary list of deeply nested arrays raises RecursionError.
 FILE_ERRORS = (OSError, ValueError, ExpatError, KeyError, TypeError, RecursionError)
 
@@ -247,14 +248,16 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
 
 
 def cmd_status(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> int:
-    """Print one row for the refresh job. With no job file nothing prints.
+    """Print one row for the refresh job. With no job file the row holds the error `not installed`.
 
-    A bad job file, and a job that cannot run (no Python, no scheduler or no log folder), give exit 1.
+    Exit 1 for no job file, a bad job file, a job that launchd does not hold and a job that cannot run (no Python, no
+    scheduler, a path that is not absolute or no log folder). Only a loaded and runnable job gives exit 0.
     """
     try:
         fields = _read_job_file(env.host.plist_path(REFRESH_LABEL))
     except FileNotFoundError:
-        return sched.EXIT_DONE
+        out.row({"label": REFRESH_LABEL, "error": NOT_INSTALLED})
+        return sched.EXIT_LAUNCHD
     if fields is None:
         out.row({"label": REFRESH_LABEL, "error": UNREADABLE})
         return sched.EXIT_LAUNCHD
@@ -272,7 +275,7 @@ def cmd_status(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> i
             "err_log": fields["err_log"],
         }
     )
-    return sched.EXIT_DONE if fields["runnable"] else sched.EXIT_LAUNCHD
+    return sched.EXIT_DONE if fields["runnable"] and loaded else sched.EXIT_LAUNCHD
 
 
 COMMANDS: dict[str, Callable[[sched.Env, argparse.Namespace, sched.Output], int]] = {
