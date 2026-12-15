@@ -1,6 +1,7 @@
 """An install error after an accepted bootout says that launchd no longer holds the job, through main with a fake launchd."""
 
 import errno
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
@@ -180,3 +181,23 @@ def test_the_refresh_selftest_gets_no_words_because_its_old_job_goes_before_inst
     assert code == 1
     assert world.launchctl.verbs().count("bootout") == 1
     assert capsys.readouterr().err == REFRESH_SELFTEST_LINE.replace("<agents>", str(world.agents)) + "\n"
+
+
+def test_run_launchctl_gives_a_launch_timeout_error_for_a_timeout_only(monkeypatch):
+    def timed_out(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    def cannot_start(command, **kwargs):
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+
+    monkeypatch.setattr(subprocess, "run", timed_out)
+    with pytest.raises(sched.LaunchdError) as timeout:
+        sched.run_launchctl(["print", "gui/501/x"])
+    monkeypatch.setattr(subprocess, "run", cannot_start)
+    with pytest.raises(sched.LaunchdError) as unstartable:
+        sched.run_launchctl(["print", "gui/501/x"])
+
+    assert isinstance(timeout.value, sched.LaunchTimeoutError)
+    assert not isinstance(unstartable.value, sched.LaunchTimeoutError)
+    assert str(timeout.value).startswith("cannot run launchctl: Command ")
+    assert str(unstartable.value).startswith("cannot run launchctl: ")

@@ -264,6 +264,10 @@ class LaunchdError(ScheduleError):
     """launchctl could not run, or launchd refused what it asked."""
 
 
+class LaunchTimeoutError(LaunchdError):
+    """A launchctl call ran past LAUNCHCTL_TIMEOUT_S, so launchd may or may not have done what the call asked."""
+
+
 class StillHeldError(LaunchdError):
     """launchd still holds the job after the bootout, so the job is not lost and `install_job` adds no words."""
 
@@ -302,7 +306,9 @@ def run_launchctl(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run(  # noqa: S603 - fixed program, no shell, fixed verbs, the numeric uid and checked labels
             command, capture_output=True, text=True, timeout=LAUNCHCTL_TIMEOUT_S, check=False
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise LaunchTimeoutError(f"cannot run launchctl: {exc}") from exc  # noqa: TRY003 - names the failed step
+    except OSError as exc:
         raise LaunchdError(f"cannot run launchctl: {exc}") from exc  # noqa: TRY003 - names the failed step
 
 
