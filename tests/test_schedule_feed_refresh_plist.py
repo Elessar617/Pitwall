@@ -125,7 +125,7 @@ def imported_roots(path: Path) -> set[str]:
 
 
 # Names that run or load code that the scan of imports cannot see. Rule b reads each name and attribute of this set.
-DYNAMIC_IMPORTS = {"__import__", "import_module", "run_path", "exec_module", "exec"}
+DYNAMIC_IMPORTS = {"__import__", "import_module", "run_path", "run_module", "exec_module", "load_module", "exec"}
 # Rule d reads each text constant of this set: `getattr(builtins, "__import__")` names the import by its text.
 DYNAMIC_TEXTS = {"__import__", "import_module"}
 
@@ -191,6 +191,10 @@ FAULT_SOURCES = {
         "module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)"
     ),
     "runpy-run-path": "import runpy; runpy.run_path('record_feed.py')",
+    "runpy-run-module": "import runpy; runpy.run_module('record_feed')",
+    "source-file-loader-load-module": (
+        "from importlib.machinery import SourceFileLoader; SourceFileLoader('m', 'record_feed.py').load_module()"
+    ),
     "exec-of-a-file": "exec(open('record_feed.py').read())",
     "sys-path-append": "import sys; sys.path.append('/x')",
 }
