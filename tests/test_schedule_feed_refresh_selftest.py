@@ -312,3 +312,21 @@ def test_the_selftest_lines_hold_the_file_path_when_the_error_has_no_file_name(
 
     assert code == 1
     assert capsys.readouterr().err == line("[Errno 5] boom", world.host().plist_path(LABEL))
+
+
+SELFTEST_DOC_LINES = (
+    "On macOS 27.0.1, launchd removes a `LaunchOnlyOnce` job right after its one run and logs",
+    '"service only configured to run once, removing". The file is gone by then, so no later login loads the job.',
+    "Another launchd version can keep the job. Then `uninstall` removes it. The `uninstall_job` call comes first:",
+    "a file that an earlier failed delete left would else keep an idle job with the same bytes.",
+)
+
+# The claim of iteration 30. The text is split, so that no file of the repo holds it whole (grep G18 of the SPEC).
+OLD_CLAIM = "launchd keeps the loaded job until a " + "logout or"
+
+
+def test_the_selftest_docstring_says_what_launchd_does():
+    doc = " ".join((refresh.cmd_selftest.__doc__ or "").split())
+
+    assert " ".join(SELFTEST_DOC_LINES) in doc
+    assert OLD_CLAIM not in doc

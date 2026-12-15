@@ -151,8 +151,10 @@ def cmd_install(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> 
 def cmd_selftest(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> int:
     """Load a one-time job that runs the scheduler selftest from inside launchd, and delete its file at once.
 
-    launchd keeps the loaded job until a logout or `uninstall`, so no later login loads it again. The `uninstall_job`
-    call comes first: a file that an earlier failed delete left would else keep an idle job with the same bytes.
+    On macOS 27.0.1, launchd removes a `LaunchOnlyOnce` job right after its one run and logs
+    "service only configured to run once, removing". The file is gone by then, so no later login loads the job.
+    Another launchd version can keep the job. Then `uninstall` removes it. The `uninstall_job` call comes first:
+    a file that an earlier failed delete left would else keep an idle job with the same bytes.
     """
     host = env.host
     job_file = host.plist_path(SELFTEST_LABEL)
