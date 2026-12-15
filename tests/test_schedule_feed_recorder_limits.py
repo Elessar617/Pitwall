@@ -226,7 +226,16 @@ def plant_jobs(world: World, recorder_jobs: int, other_files: int = 0) -> None:
 # The plan has one job, the race. `files` counts the old recorder job files, and `others` the other launch agents.
 JOB_LIMIT_CASES = {
     "one-over": {"files": 200, "argv": ["install"], "code": 2, "err": L3, "actions": []},
-    "more-than-200-files": {"files": 201, "argv": ["install"], "code": 2, "err": L4, "actions": []},
+    # The race job is installed first, so its file is the 201st. It sorts first, so the list of 200 labels holds it, and
+    # the planned label adds nothing: only the flag `truncated` makes the run refuse.
+    "more-than-200-files": {
+        "files": 200,
+        "argv": ["install"],
+        "code": 2,
+        "err": L4,
+        "actions": [],
+        "first_install": True,
+    },
     "dry-run": {"files": 200, "argv": ["install", "--dry-run"], "code": 2, "err": L3, "actions": []},
     "exactly-200": {"files": 199, "argv": ["install"], "code": 0, "err": "", "actions": ["installed"]},
     "planned-job-counts-once": {
