@@ -65,6 +65,10 @@ CHANGES = [
     "goes on while the Mac sleeps",
     "and when the Python has no execute bit",
     "read a regular job file only",
+    "when the program has no read bit",
+    "the user cannot reach a path of the job",
+    "the error line ends with `, launchd no longer holds` and the label of the job",
+    "A job that launchd still holds keeps its error line",
 ]
 
 

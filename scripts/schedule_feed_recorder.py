@@ -569,7 +569,9 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
     The file is outside input, so each value that a row holds must have the type that the row needs.
     A binary property list of deeply nested arrays makes `plistlib` raise RecursionError, so that error is caught too.
     The read never waits and takes MAX_JOB_BYTES at most, so a FIFO or a longer file gives an error row.
-    `runnable` is the answer of `can_run`: absolute paths, an executable Python and a regular program file.
+    The field `runnable` is the answer of `can_run`.
+    `runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a
+    Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach.
     """
     try:
         data = read_job_bytes(path, MAX_JOB_BYTES)

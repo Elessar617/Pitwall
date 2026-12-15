@@ -213,8 +213,10 @@ def _run_fits(item: dict[str, Any]) -> bool:
 def _is_runnable(python: Path, scheduler: Path, log: Path) -> bool:
     """True when `can_run` accepts the Python and the scheduler, the err log path is absolute and its folder exists.
 
+    `runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a
+    Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach.
     A relative err log path proves nothing: its meaning depends on the folder where `status` runs. An empty one gives `.`.
-    `os.path.isdir` gives False for a folder that the user cannot stat. Bound: three disk calls in `can_run`, one here.
+    `os.path.isdir` gives False for a folder that the user cannot stat. Bound: four disk calls in `can_run`, one here.
     """
     return log.is_absolute() and can_run(python, scheduler) and os.path.isdir(log.parent)
 
@@ -252,8 +254,11 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
 def cmd_status(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> int:
     """Print one row for the refresh job. With no job file the row holds the error `not installed`.
 
-    Exit 1 for no job file, a bad job file, a job that launchd does not hold and a job that cannot run (no Python, no
-    scheduler, a path that is not absolute or no log folder). Only a loaded and runnable job gives exit 0.
+    Exit 1 for no job file, a bad job file, a job that launchd does not hold and a job that cannot run. Only a loaded
+    and runnable job gives exit 0. The log folder of the job must exist too.
+
+    `runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a
+    Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach.
     """
     try:
         fields = _read_job_file(env.host.plist_path(REFRESH_LABEL))

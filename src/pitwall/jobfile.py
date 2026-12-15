@@ -68,10 +68,11 @@ def read_job_bytes(path: Path, limit: int) -> bytes | None:
 def can_run(python: Path, program: Path) -> bool:
     """True when launchd can start the program with the Python, by the facts of the disk that `status` can read.
 
-    Both paths are absolute (a relative path depends on the folder of the caller). The Python is a regular file that
-    the user can execute: `os.path.isfile` follows a link, so a link to an executable file passes, and a folder fails.
-    The program is a regular file that the user can read. A test of a bit comes after `os.path.isfile` of its path:
-    `os.access` raises ValueError for a NUL byte, and `os.path.isfile` gives False for it. Bound: four disk calls.
+    `runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a
+    Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach.
+    `os.path.isfile` follows a link, so a link to an executable file passes. A test of a bit comes after
+    `os.path.isfile` of its path: `os.access` raises ValueError for a NUL byte, and `os.path.isfile` gives False for it.
+    Bound: four disk calls, no loop.
     """
     if not (python.is_absolute() and program.is_absolute()):
         return False

@@ -251,3 +251,19 @@ def test_can_run_gives_false_for_a_program_with_no_read_bit(run_tree):
     assert not os.access(program, os.R_OK)
 
     assert jobfile.can_run(run_tree / "python", program) is False
+
+
+# The rule of `runnable`, copied from the SPEC. Each text that states it holds this one sentence.
+RUNNABLE_RULE = "`runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach."
+RULE_TEXTS = {
+    "can_run": jobfile.can_run.__doc__,
+    "recorder-read-job-file": sched._read_job_file.__doc__,
+    "refresh-is-runnable": refresh._is_runnable.__doc__,
+    "refresh-cmd-status": refresh.cmd_status.__doc__,
+}
+
+
+@pytest.mark.parametrize("text", RULE_TEXTS.values(), ids=RULE_TEXTS.keys())
+def test_each_text_of_the_runnable_rule_states_it_in_the_same_words(text):
+    # The test joins the white space, so a line break inside the sentence does not matter.
+    assert RUNNABLE_RULE in " ".join((text or "").split())
