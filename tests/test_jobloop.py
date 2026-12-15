@@ -115,3 +115,20 @@ def test_a_program_with_a_blocked_lookup_exits_without_waiting_for_it():
 
     assert (done.returncode, done.stdout.strip(), done.stderr) == (0, "timeout", "")
     assert time.monotonic() - started < 3
+
+
+class Stop(BaseException):
+    """An error that is no Exception, as KeyboardInterrupt and SystemExit are none."""
+
+
+def test_run_gives_an_error_that_is_no_exception_from_a_thread_to_the_coroutine():
+    def leave() -> None:
+        raise Stop
+
+    async def wait_for_the_thread() -> None:
+        # The limit of 2 s only ends a lost error, so that the test fails at once and does not hang.
+        async with asyncio.timeout(2):
+            await asyncio.get_running_loop().run_in_executor(None, leave)
+
+    with pytest.raises(Stop):
+        jobloop.run(wait_for_the_thread())
