@@ -341,3 +341,12 @@ def test_the_roadmap_and_the_checklist_name_the_refresh_command():
 @pytest.mark.parametrize("line", REFRESH_LINES.values(), ids=REFRESH_LINES.keys())
 def test_the_checklist_states_the_limits_of_the_refresh_job(line):
     assert f"> {line}" in _read("ship/live-validation-checklist.md").splitlines()
+
+
+def test_the_checklist_holds_the_refresh_sentence_and_the_lines_in_one_quote_block_in_order():
+    lines = _read("ship/live-validation-checklist.md").splitlines()
+    (start,) = [number for number, line in enumerate(lines) if REFRESH_SENTENCE in line]
+    block = lines[start + 1 : start + 1 + len(REFRESH_LINES)]
+
+    assert lines[start].startswith("> ")
+    assert block == [f"> {line}" for line in REFRESH_LINES.values()]
