@@ -55,6 +55,7 @@ MAX_JOB_BYTES = 64 * 1024
 RUN_FIELD_RANGES = tuple(item for item in sched.TIME_FIELD_RANGES if item[0] in ("Hour", "Minute"))
 UNREADABLE = "unreadable property list"
 NOT_INSTALLED = "not installed"
+REPAIR = f"repair the cause and run `uv run python scripts/{PROGRAM}.py uninstall`"
 # Everything that a job file of the wrong shape can raise. A binary list of deeply nested arrays raises RecursionError.
 FILE_ERRORS = (OSError, ValueError, ExpatError, KeyError, TypeError, RecursionError)
 
@@ -154,6 +155,7 @@ def cmd_selftest(env: sched.Env, args: argparse.Namespace, out: sched.Output) ->
     call comes first: a file that an earlier failed delete left would else keep an idle job with the same bytes.
     """
     host = env.host
+    job_file = host.plist_path(SELFTEST_LABEL)
     payload = _render(SELFTEST_LABEL, build_selftest_plist(host, args.in_minutes))
     action = "would-install"
     if not args.dry_run:
@@ -162,14 +164,14 @@ def cmd_selftest(env: sched.Env, args: argparse.Namespace, out: sched.Output) ->
             sched.uninstall_job(env, SELFTEST_LABEL)
         except OSError as exc:
             raise sched.ScheduleError(  # noqa: TRY003 - names the job and the command that puts it right
-                f"cannot remove the old job of {SELFTEST_LABEL}, run `uv run python scripts/{PROGRAM}.py uninstall`"
+                f"cannot remove the old job of {SELFTEST_LABEL}: {exc}, the file is {job_file}, {REPAIR}"
             ) from exc
         action = sched.install_job(env, SELFTEST_LABEL, payload)
         try:
-            host.plist_path(SELFTEST_LABEL).unlink(missing_ok=True)
+            job_file.unlink(missing_ok=True)
         except OSError as exc:
             raise sched.ScheduleError(  # noqa: TRY003 - names the job and the command that puts it right
-                f"cannot delete the file of {SELFTEST_LABEL}, run `uv run python scripts/{PROGRAM}.py uninstall`"
+                f"cannot delete the file of {SELFTEST_LABEL}: {exc}, the file is {job_file}, {REPAIR}"
             ) from exc
     out.row(
         {

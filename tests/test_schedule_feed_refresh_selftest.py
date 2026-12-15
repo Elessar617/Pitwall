@@ -1,5 +1,6 @@
 """The selftest command of the refresh script, through main with a fake launchd."""
 
+import errno
 import json
 import plistlib
 import re
@@ -32,14 +33,24 @@ KEYS = [
 LOGS = "data/live-validation/feed/logs/dev.pitwall.feed-refresh.selftest"
 NO_PYTHON = "no project Python at {repo}/.venv/bin/python, run `uv sync` in the checkout"
 NO_SCHEDULER = "no scheduler at {repo}/scripts/schedule_feed_recorder.py, the checkout is incomplete"
-CANNOT_DELETE = (
-    "schedule_feed_refresh: cannot delete the file of dev.pitwall.feed-refresh.selftest, "
-    "run `uv run python scripts/schedule_feed_refresh.py uninstall`\n"
-)
-CANNOT_REMOVE = (
-    "schedule_feed_refresh: cannot remove the old job of dev.pitwall.feed-refresh.selftest, "
-    "run `uv run python scripts/schedule_feed_refresh.py uninstall`\n"
-)
+REPAIR = "repair the cause and run `uv run python scripts/schedule_feed_refresh.py uninstall`"
+
+
+def cannot_delete(error: str, path: Path) -> str:
+    """The line E9 of the SPEC, with the text of the OSError and the path of the job file."""
+    return f"schedule_feed_refresh: cannot delete the file of {LABEL}: {error}, the file is {path}, {REPAIR}\n"
+
+
+def cannot_remove(error: str, path: Path) -> str:
+    """The line E8 of the SPEC, with the text of the OSError and the path of the job file."""
+    return f"schedule_feed_refresh: cannot remove the old job of {LABEL}: {error}, the file is {path}, {REPAIR}\n"
+
+
+def unlink_error_text(path: Path) -> str:
+    """The text of the OSError that the failing call of the command raises. The test runs the same call again."""
+    with pytest.raises(OSError) as raised:
+        path.unlink(missing_ok=True)
+    return str(raised.value)
 
 
 def golden_row(world: World, action: str, minutes: int = 2) -> dict[str, object]:
@@ -163,13 +174,15 @@ def test_refresh_selftest_with_a_failed_delete_exits_1_and_names_uninstall(tmp_p
             world.agents.chmod(0o500)
         return done
 
+    path = world.host().plist_path(LABEL)
     try:
         code = refresh.main(["selftest"], replace(world.env(), launchctl=read_only_after_the_load))
+        error = unlink_error_text(path)
     finally:
         world.agents.chmod(0o700)
 
     assert code == 1
-    assert capsys.readouterr().err == CANNOT_DELETE
+    assert capsys.readouterr().err == cannot_delete(error, path)
     assert [path.name for path in world.plist_files()] == [f"{LABEL}.plist"]
 
 
@@ -220,15 +233,17 @@ FAILED_REMOVALS = {
 def test_refresh_selftest_with_a_failed_removal_of_the_old_job_exits_1_and_names_uninstall(tmp_path, capsys, prepare):
     world = World(tmp_path)
     prepare(world)
+    path = world.host().plist_path(LABEL)
 
     try:
         code = world.refresh("selftest")
+        error = unlink_error_text(path)
     finally:
         world.agents.chmod(0o700)
 
     captured = capsys.readouterr()
     assert code == 1
-    assert captured.err == CANNOT_REMOVE
+    assert captured.err == cannot_remove(error, path)
     assert captured.out == ""
     assert "bootstrap" not in world.launchctl.verbs()
 
@@ -258,3 +273,42 @@ def test_the_refresh_help_names_the_selftest_command(tmp_path, capsys):
 
     # The usage line of a bad command could name `selftest` too, so the test reads the line of the command list.
     assert re.search(r"^\s+selftest\s+prove that", capsys.readouterr().out, re.MULTILINE)
+
+
+def _fail_the_old_job_removal(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(env: sched.Env, label: str) -> str:
+        raise OSError(errno.EIO, "boom")
+
+    monkeypatch.setattr(sched, "uninstall_job", fail)
+
+
+def _fail_the_delete_after_the_load(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    job_file = world.host().plist_path(LABEL)
+    real_unlink = Path.unlink
+
+    # `uninstall_job` also calls `unlink`, so the stand-in raises only after the fake launchctl saw `bootstrap`.
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == job_file and "bootstrap" in world.launchctl.verbs():
+            raise OSError(errno.EIO, "boom")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+
+
+NAMELESS_FAILURES = {
+    "old-job": (_fail_the_old_job_removal, cannot_remove),
+    "delete": (_fail_the_delete_after_the_load, cannot_delete),
+}
+
+
+@pytest.mark.parametrize(("fail", "line"), NAMELESS_FAILURES.values(), ids=NAMELESS_FAILURES.keys())
+def test_the_selftest_lines_hold_the_file_path_when_the_error_has_no_file_name(
+    tmp_path, capsys, monkeypatch, fail, line
+):
+    world = World(tmp_path)
+    fail(world, monkeypatch)
+
+    code = world.refresh("selftest")
+
+    assert code == 1
+    assert capsys.readouterr().err == line("[Errno 5] boom", world.host().plist_path(LABEL))
