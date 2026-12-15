@@ -275,15 +275,17 @@ class LaunchdError(ScheduleError):
     """launchctl could not run, or launchd refused what it asked."""
 
 
+class StillHeldError(LaunchdError):
+    """launchd still holds the job after the bootout, so the job is not lost and `install_job` adds no words."""
+
+
 class RunLimitError(LaunchdError):
     """The run reached RUN_LIMIT_S, so no later launchctl call starts. The exit code is 1, as for a refused job.
 
     `after_bootout` is True when a bootout call came before the refusal and no bootstrap call after it.
     """
 
-    def __init__(self, message: str, *, after_bootout: bool = False) -> None:
-        super().__init__(message)
-        self.after_bootout = after_bootout
+    after_bootout = False
 
 
 class PlistError(ScheduleError):
@@ -376,7 +378,7 @@ def _unload(env: Env, label: str, state: str) -> None:
         if launchd_state(env, label) == "absent":
             return
         env.sleep(UNLOAD_PAUSE_S)
-    raise LaunchdError(f"launchd still holds {label} after the bootout")  # noqa: TRY003 - names the job
+    raise StillHeldError(f"launchd still holds {label} after the bootout")  # noqa: TRY003 - names the job
 
 
 def render_plist(env: Env, job: Job) -> bytes:
@@ -411,21 +413,45 @@ def _holds(path: Path, payload: bytes) -> bool:
         return False
 
 
+@dataclass
+class _BootoutWatch:
+    """A launchctl that sets `lost` after a bootout call that returned 0. One object lives for one `install_job` call."""
+
+    launchctl: Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+    lost: bool = False
+
+    def __call__(self, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        done = self.launchctl(args)
+        if args[0] == "bootout" and done.returncode == 0:
+            self.lost = True
+        return done
+
+
 def install_job(env: Env, label: str, payload: bytes) -> str:
     """Write the property list of the job and load it. The answer is installed, kept-running or unchanged.
 
     A running job stays, and so does an idle one with the same bytes. A refused load, or any exception, leaves no file.
+    After an accepted bootout, an error ends with `, launchd no longer holds <label>`, one time. A StillHeldError has none.
     """
     state = launchd_state(env, label)
     if state == "running":
         return "kept-running"
     if state == "idle" and env.host.log_dir.is_dir() and _holds(env.host.plist_path(label), payload):
         return "unchanged"
-    path = _store_job(env, label, payload, state)
+    watch = _BootoutWatch(env.launchctl)
+    watched = replace(env, launchctl=watch)
     try:
-        _checked(env, ["bootstrap", env.host.domain, str(path)])
-    except BaseException:
-        path.unlink(missing_ok=True)
+        path = _store_job(watched, label, payload, state)
+        try:
+            _checked(watched, ["bootstrap", env.host.domain, str(path)])
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+    except (LaunchdError, PlistError) as exc:
+        if isinstance(exc, RunLimitError):
+            exc.after_bootout = watch.lost
+        elif watch.lost and not isinstance(exc, StillHeldError):
+            raise type(exc)(f"{exc}, launchd no longer holds {label}") from exc  # noqa: TRY003 - names the job
         raise
     return "installed"
 
@@ -451,21 +477,11 @@ def _before(env: Env, deadline: float) -> Env:
     RunLimitError. `Env.launchctl` takes the arguments only, so the wrapper has the same type and adds no seam.
     """
     latest = deadline - LAUNCHCTL_TIMEOUT_S
-    # True from a bootout call to the next bootstrap call: in that span launchd holds no job for the label.
-    booted_out = False
 
     def launchctl(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
-        nonlocal booted_out
         if env.run_clock() > latest:
-            raise RunLimitError(  # noqa: TRY003 - names the step
-                f"the run reached its limit of {RUN_LIMIT_S:.0f} s before launchctl {args[0]}", after_bootout=booted_out
-            )
-        done = env.launchctl(args)
-        if args[0] == "bootout":
-            booted_out = True
-        elif args[0] == "bootstrap":
-            booted_out = False
-        return done
+            raise RunLimitError(f"the run reached its limit of {RUN_LIMIT_S:.0f} s before launchctl {args[0]}")  # noqa: TRY003 - names the step
+        return env.launchctl(args)
 
     return replace(env, launchctl=launchctl)
 
