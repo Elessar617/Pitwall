@@ -55,6 +55,10 @@ CHANGES = [
     "scripts/schedule_feed_refresh.py",
     "every 3 hours and at each login",
     schedule_feed_refresh.EXIT_CODES_TEXT,
+    "ends at its time limit of 600 seconds",
+    "install more than 200 jobs",
+    "ignore the proxy and certificate variables",
+    "exits with 1 when no job file exists",
 ]
 
 

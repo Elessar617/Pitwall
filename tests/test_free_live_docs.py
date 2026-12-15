@@ -322,6 +322,7 @@ REFRESH_LINES = {
     "C5": "To stop all jobs, run `uv run python scripts/schedule_feed_refresh.py uninstall` first, and then `uv run python scripts/schedule_feed_recorder.py uninstall`. The refresh `uninstall` also removes the job of the refresh selftest.",
     "C6": "To prove that a launchd job can load a recorder job, run `uv run python scripts/schedule_feed_refresh.py selftest`. The out log `data/live-validation/feed/logs/dev.pitwall.feed-refresh.selftest.out.log` then holds one row, and the recorder selftest job records for 60 seconds and removes itself.",
     "C7": "If `status` shows `runnable` as false and exits with 1, the project Python, the scheduler or the log folder of the refresh job is gone. Run `uv sync` in the checkout when the Python is gone. Run `uv run python scripts/schedule_feed_refresh.py install` again for the log folder. It makes the folder again and loads the job again. If `status` shows `loaded` as false or the error `not installed`, it also exits with 1, and the job does not run. Run `uv run python scripts/schedule_feed_refresh.py install` to load it.",
+    "C8": "The refresh job runs the code of this checkout at each run. After a checkout of a branch that has no `scripts/schedule_feed_recorder.py`, each run fails, and the err log `data/live-validation/feed/logs/dev.pitwall.feed-refresh.err.log` holds the error. Check out the branch with the two scripts again, or run `uv run python scripts/schedule_feed_refresh.py uninstall` from a checkout that has them.",
 }
 
 
