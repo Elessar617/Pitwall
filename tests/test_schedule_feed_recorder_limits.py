@@ -131,6 +131,22 @@ def test_one_season_read_stops_at_its_limit_when_a_name_lookup_blocks(blocked_lo
     assert time.monotonic() - started < 2
 
 
+def test_a_read_with_no_limit_given_uses_the_limit_of_120_s_and_names_it_in_its_error(monkeypatch):
+    seen: list[float] = []
+
+    async def stops_at_its_limit(year: int, transport: Any, sleep: Any, limit_s: float) -> list:
+        seen.append(limit_s)
+        raise TimeoutError
+
+    monkeypatch.setattr(sched, "_get_races", stops_at_its_limit)
+
+    with pytest.raises(sched.ScheduleReadError) as raised:
+        sched.fetch_races(2026)
+
+    assert seen == [120.0]
+    assert str(raised.value) == "cannot read the schedule of 2026: no answer in 120 s"
+
+
 def test_install_exits_4_when_the_schedule_read_stops_at_its_limit(tmp_path, capsys):
     world = World(tmp_path, [abu_dhabi_weekend()])
     env = replace(world.env(), fetch=lambda year: sched.fetch_races(year, transport=hanging_transport(), limit_s=0.05))
