@@ -235,17 +235,6 @@ def plan_jobs(races: Sequence[Race], now: datetime, days: int) -> list[Job]:
     return sorted(planned.values(), key=lambda job: (job.fire_at, job.label))
 
 
-def calendar_interval(fire_at: datetime, tz: tzinfo | None = None) -> dict[str, int]:
-    """The launchd start time. launchd reads it as local wall-clock time, so the date of the fire time sets the offset.
-
-    At the end of daylight saving one hour of local time occurs two times. A fire time in the second occurrence gives the
-    same fields as one hour before it. launchd fires at the first occurrence, so that job can start up to one hour early.
-    The recorder then records the extra hour and stops at its UTC end time.
-    """
-    local = fire_at.astimezone(tz)
-    return {"Month": local.month, "Day": local.day, "Hour": local.hour, "Minute": local.minute}
-
-
 def build_plist(job: Job, host: Host, tz: tzinfo | None = None) -> dict[str, Any]:
     """The property list of one job. The program is the recorder, which removes the job at its end."""
     out_dir = host.feed_dir / job.folder
@@ -262,7 +251,7 @@ def build_plist(job: Job, host: Host, tz: tzinfo | None = None) -> dict[str, Any
             "--remove-job",
             job.label,
         ],
-        "StartCalendarInterval": calendar_interval(job.fire_at, tz),
+        "StartCalendarInterval": jobfile.calendar_interval(job.fire_at, tz),
         "WorkingDirectory": str(host.repo),
         "StandardOutPath": str(host.log_dir / f"{job.label}.out.log"),
         "StandardErrorPath": str(host.log_dir / f"{job.label}.err.log"),

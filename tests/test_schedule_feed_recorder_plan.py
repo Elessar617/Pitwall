@@ -20,6 +20,7 @@ from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by na
     no_real_world,
 )
 
+from pitwall import jobfile
 from pitwall.feedsource.sessions import LEAD_S, SESSION_KINDS
 
 pytestmark = pytest.mark.usefixtures("no_real_world")
@@ -318,7 +319,7 @@ def test_the_calendar_interval_is_the_local_wall_clock_time():
     ]
     jobs = {job.label.removeprefix(f"{PREFIX}2026-23-"): job for job in plan(abu_dhabi_weekend())}
 
-    local = {slug: sched.calendar_interval(job.fire_at, TZ) for slug, job in jobs.items()}
+    local = {slug: jobfile.calendar_interval(job.fire_at, TZ) for slug, job in jobs.items()}
 
     assert local["practice-1"] == {"Month": 12, "Day": 4, "Hour": 13, "Minute": 10}
     assert local["practice-2"] == {"Month": 12, "Day": 4, "Hour": 16, "Minute": 40}
@@ -326,7 +327,7 @@ def test_the_calendar_interval_is_the_local_wall_clock_time():
     assert local["qualifying"] == {"Month": 12, "Day": 5, "Hour": 17, "Minute": 40}
     assert local["race"] == {"Month": 12, "Day": 6, "Hour": 16, "Minute": 40}
     for fire, zone, (month, day, hour, minute) in zone_cases:
-        assert sched.calendar_interval(fire, zone) == {"Month": month, "Day": day, "Hour": hour, "Minute": minute}
+        assert jobfile.calendar_interval(fire, zone) == {"Month": month, "Day": day, "Hour": hour, "Minute": minute}
 
 
 def race_job():
@@ -340,8 +341,8 @@ def test_two_fire_times_of_the_fall_back_night_give_the_same_interval():
     # At the end of daylight saving 01:30 occurs two times, one hour apart: fold 0 is EDT and fold 1 is EST.
     assert [first.astimezone(new_york).fold, second.astimezone(new_york).fold] == [0, 1]
     assert [first.astimezone(new_york).hour, second.astimezone(new_york).hour] == [1, 1]
-    assert sched.calendar_interval(first, new_york) == {"Month": 11, "Day": 1, "Hour": 1, "Minute": 30}
-    assert sched.calendar_interval(second, new_york) == sched.calendar_interval(first, new_york)
+    assert jobfile.calendar_interval(first, new_york) == {"Month": 11, "Day": 1, "Hour": 1, "Minute": 30}
+    assert jobfile.calendar_interval(second, new_york) == jobfile.calendar_interval(first, new_york)
 
 
 def test_the_property_list_has_exactly_these_keys_and_values(tmp_path):
