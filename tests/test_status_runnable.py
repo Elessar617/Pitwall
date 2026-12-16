@@ -256,6 +256,17 @@ def err_log_that_is_a_link_to_a_file_that_the_user_can_write(root: Path) -> Iter
 
 
 @contextlib.contextmanager
+def err_log_that_only_the_user_can_write(root: Path) -> Iterator[Path]:
+    log = root / "err.log"
+    log.write_text("", encoding="utf-8")
+    with mode_set(log, 0o200):
+        # The preconditions: the user can write the file but not read it. As the super user the test fails here.
+        assert os.access(log, os.W_OK)
+        assert not os.access(log, os.R_OK)
+        yield log
+
+
+@contextlib.contextmanager
 def no_err_log_in_a_folder_with_no_write_bit(root: Path) -> Iterator[Path]:
     folder = root / "logs"
     folder.mkdir()
@@ -322,6 +333,7 @@ BAD_ERR_LOGS = {
 GOOD_ERR_LOGS = {
     "file-that-the-user-can-write": err_log_that_the_user_can_write,
     "link-to-a-file-that-the-user-can-write": err_log_that_is_a_link_to_a_file_that_the_user_can_write,
+    "file-with-only-the-write-bit": err_log_that_only_the_user_can_write,
     "no-file-in-a-folder-that-the-user-can-write": no_err_log_in_a_folder_that_the_user_can_write,
 }
 
