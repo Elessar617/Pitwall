@@ -497,3 +497,82 @@ def test_refresh_status_marks_the_job_not_runnable_for_a_relative_err_log_of_a_f
 
     assert_loaded_and_not_runnable(row)
     assert row["err_log"] == "err.log"
+
+
+# The err logs that the owner repairs by removing them (line C7 of the checklist): a folder, a FIFO and a link with no target.
+REMOVABLE_ERR_LOGS = {
+    name: BAD_ERR_LOGS[name]
+    for name in (
+        "folder",
+        "fifo",
+        "link-with-no-target-in-a-missing-folder",
+        "link-with-a-target-that-ends-with-a-slash",
+    )
+}
+
+
+@pytest.mark.parametrize("case", REMOVABLE_ERR_LOGS.values(), ids=REMOVABLE_ERR_LOGS.keys())
+def test_refresh_status_marks_the_job_runnable_again_when_the_owner_removes_the_err_log(tmp_path, capsys, case):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+    root = tmp_path / "root"
+    root.mkdir()
+    with case(root) as log:
+        rewrite(world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", str(log)))
+        assert_loaded_and_not_runnable(status_row(script, world, capsys))
+
+        if log.is_dir() and not log.is_symlink():
+            log.rmdir()
+        else:
+            log.unlink()
+        capsys.readouterr()
+        code = script.status(world)
+        shown = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+    assert code == 0
+    assert [row["runnable"] for row in shown] == [True]
+
+
+def test_install_again_keeps_an_err_log_that_is_a_folder_so_the_job_stays_not_runnable(tmp_path, capsys):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+    log = world.host().log_dir / f"{REFRESH_LABEL}.err.log"
+    log.mkdir()
+    assert_loaded_and_not_runnable(status_row(script, world, capsys))
+
+    assert world.refresh("install") == 0
+
+    assert log.is_dir()
+    assert_loaded_and_not_runnable(status_row(script, world, capsys))
+
+
+# One edit of the job file for each id: the item of ProgramArguments, or the err log (None), and the ending that it gets.
+HAND_EDITS = {
+    "python-slash": ("python", "/"),
+    "program-slash-dot": ("program", "/."),
+    "err-log-slash": (None, "/"),
+    "err-log-slash-dot": (None, "/."),
+}
+
+
+@pytest.mark.parametrize(("item", "ending"), HAND_EDITS.values(), ids=HAND_EDITS.keys())
+def test_install_again_writes_the_job_file_again_after_a_hand_edit_of_a_path(tmp_path, capsys, item, ending):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+
+    def edit(plist: dict[str, Any]) -> None:
+        if item is None:
+            plist["StandardErrorPath"] += ending
+        else:
+            plist["ProgramArguments"][PATH_ITEMS[item]] += ending
+
+    rewrite(world, REFRESH_LABEL, edit, plistlib.FMT_BINARY)
+    assert_loaded_and_not_runnable(status_row(script, world, capsys))
+
+    assert world.refresh("install") == 0
+    capsys.readouterr()
+    code = script.status(world)
+    shown = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+    assert code == 0
+    assert [row["runnable"] for row in shown] == [True]
