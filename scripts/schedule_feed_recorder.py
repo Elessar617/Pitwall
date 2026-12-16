@@ -38,6 +38,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, NoReturn
 from xml.parsers.expat import ExpatError
 
@@ -409,11 +410,14 @@ def _holds(path: Path, payload: bytes) -> bool:
 
 
 # The words that end an error line, for the last launchctl event of one `install_job` call. No event gives no words.
-EVENT_WORDS = {
-    "accepted": ", launchd accepted the bootout of {label}",
-    "released": ", launchd no longer holds {label}",
-    "unknown": ", the state of {label} in launchd is not known",
-}
+# The table is read-only: a plain `dict` would let any code change a word of an error line at run time.
+EVENT_WORDS = MappingProxyType(
+    {
+        "accepted": ", launchd accepted the bootout of {label}",
+        "released": ", launchd no longer holds {label}",
+        "unknown": ", the state of {label} in launchd is not known",
+    }
+)
 
 
 @dataclass

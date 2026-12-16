@@ -1,6 +1,7 @@
 """An install error ends with the words of the last launchctl event, through main with a fake launchd."""
 
 import errno
+import operator
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -303,3 +304,29 @@ def test_the_refresh_selftest_says_that_the_state_is_not_known_after_a_bootstrap
         "<launchctl>", sched.LAUNCHCTL
     )
     assert capsys.readouterr().err == golden + "\n"
+
+
+# The words of table W, copied from the SPEC. `{label}` stands for the label of the job.
+EVENT_WORD_TEXTS = {
+    "accepted": ", launchd accepted the bootout of {label}",
+    "released": ", launchd no longer holds {label}",
+    "unknown": ", the state of {label} in launchd is not known",
+}
+
+
+def test_the_table_of_event_words_holds_the_three_texts_of_table_w():
+    assert dict(sched.EVENT_WORDS) == EVENT_WORD_TEXTS
+
+
+# One change of the table for each id. A read-only table refuses each of them with a TypeError.
+EVENT_WORD_CHANGES = {
+    "change-a-word": lambda table: operator.setitem(table, "accepted", ", changed"),
+    "add-a-word": lambda table: operator.setitem(table, "other", ", other"),
+    "delete-a-word": lambda table: operator.delitem(table, "unknown"),
+}
+
+
+@pytest.mark.parametrize("change", EVENT_WORD_CHANGES.values(), ids=EVENT_WORD_CHANGES.keys())
+def test_the_table_of_event_words_cannot_change_at_run_time(change):
+    with pytest.raises(TypeError):
+        change(sched.EVENT_WORDS)
