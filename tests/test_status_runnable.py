@@ -207,11 +207,15 @@ def test_status_marks_a_job_not_runnable_for_a_program_with_no_read_bit(tmp_path
     assert_loaded_and_not_runnable(status_row(script, world, capsys))
 
 
-# The mode of the Python, the mode of the program and the answer of `runnable` for each id. The two modes differ in the read
-# bit and the execute bit, so a swap of the two arguments of `can_run` gives the other answer for each id.
+# The mode of the Python, the mode of the program and the answer of `runnable` for each id. The purpose of each case:
+# - python-only-execute-and-program-only-read: a swap of the two arguments of `can_run` gives false, not true.
+# - python-only-read-and-program-read-and-execute: a swap gives true, not false.
+# - python-read-and-execute-and-program-only-execute: the program has the execute bit and no read bit, so a program rule
+#   "read bit or execute bit" gives true, not false. A swap also gives true.
 ARGUMENT_ORDER_CASES = {
     "python-only-execute-and-program-only-read": (0o100, 0o400, True),
     "python-only-read-and-program-read-and-execute": (0o400, 0o500, False),
+    "python-read-and-execute-and-program-only-execute": (0o500, 0o100, False),
 }
 ARGUMENT_ORDER_PAIRS = [(script, case) for script in SCRIPTS for case in ARGUMENT_ORDER_CASES]
 ARGUMENT_ORDER_IDS = [f"{script}-{case}" for script, case in ARGUMENT_ORDER_PAIRS]
