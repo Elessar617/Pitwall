@@ -61,14 +61,17 @@ CHANGES = [
     "exits with 1 when no job file exists",
     "reads at most 64 KiB of a job file",
     "when the path of the Python or of the recorder is not absolute",
-    "the error line says that launchd no longer holds the job",
+    "the error line names what launchd showed last about the job",
     "goes on while the Mac sleeps",
     "and when the Python has no execute bit",
     "read a regular job file only",
     "when the program has no read bit",
     "the user cannot reach a path of the job",
-    "the error line ends with `, launchd no longer holds` and the label of the job",
+    "the error line ends with the state that launchd showed last",
+    "and `, the state of <label> in launchd is not known` after a bootout or a bootstrap call that timed out",
     "A job that launchd still holds keeps its error line",
+    "when launchd cannot open the err log of the job",
+    "or it is a new file in a folder that the user cannot write or search",
 ]
 
 
