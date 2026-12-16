@@ -192,6 +192,42 @@ def test_status_marks_a_job_not_runnable_for_a_program_with_no_read_bit(tmp_path
     assert_loaded_and_not_runnable(status_row(script, world, capsys))
 
 
+# The mode of the Python, the mode of the program and the answer of `runnable` for each id. The two modes differ in the read
+# bit and the execute bit, so a swap of the two arguments of `can_run` gives the other answer for each id.
+ARGUMENT_ORDER_CASES = {
+    "python-only-execute-and-program-only-read": (0o100, 0o400, True),
+    "python-only-read-and-program-read-and-execute": (0o400, 0o500, False),
+}
+ARGUMENT_ORDER_PAIRS = [(script, case) for script in SCRIPTS for case in ARGUMENT_ORDER_CASES]
+ARGUMENT_ORDER_IDS = [f"{script}-{case}" for script, case in ARGUMENT_ORDER_PAIRS]
+
+
+def job_path(world: World, label: str, path: str) -> Path:
+    """The Python or the program of the job, as the job file names it."""
+    plist = plistlib.loads((world.agents / f"{label}.plist").read_bytes())
+    return Path(plist["ProgramArguments"][PATH_ITEMS[path]])
+
+
+@pytest.mark.parametrize(("name", "case"), ARGUMENT_ORDER_PAIRS, ids=ARGUMENT_ORDER_IDS)
+def test_status_checks_the_execute_bit_of_the_python_and_the_read_bit_of_the_program(tmp_path, capsys, name, case):
+    script = SCRIPTS[name]
+    world = script.build(tmp_path)
+    python, program = job_path(world, script.label, "python"), job_path(world, script.label, "program")
+    python_mode, program_mode, runnable = ARGUMENT_ORDER_CASES[case]
+    with mode_set(python, python_mode), mode_set(program, program_mode):
+        # The preconditions: each file has the read bit and the execute bit of its mode. As the super user the test fails here.
+        for file, mode in ((python, python_mode), (program, program_mode)):
+            assert os.access(file, os.R_OK) == bool(mode & stat.S_IRUSR)
+            assert os.access(file, os.X_OK) == bool(mode & stat.S_IXUSR)
+
+        capsys.readouterr()
+        code = script.status(world)
+        shown = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+    assert code == (0 if runnable else script.exit_code)
+    assert [(row["loaded"], row["runnable"]) for row in shown] == [(True, runnable)]
+
+
 def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_folder_that_is_a_regular_file(tmp_path, capsys):
     script = SCRIPTS["refresh"]
     world = script.build(tmp_path)
