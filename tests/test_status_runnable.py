@@ -244,6 +244,18 @@ def err_log_with_no_write_bit(root: Path) -> Iterator[Path]:
 
 
 @contextlib.contextmanager
+def err_log_that_is_a_link_to_a_file_that_the_user_can_write(root: Path) -> Iterator[Path]:
+    target = root / "target.log"
+    target.write_text("", encoding="utf-8")
+    log = root / "err.log"
+    log.symlink_to(target)
+    # The preconditions: `lstat` of the link shows a link, and `stat` follows it to a regular file.
+    assert not stat.S_ISREG(os.lstat(log).st_mode)
+    assert stat.S_ISREG(os.stat(log).st_mode)
+    yield log
+
+
+@contextlib.contextmanager
 def no_err_log_in_a_folder_with_no_write_bit(root: Path) -> Iterator[Path]:
     folder = root / "logs"
     folder.mkdir()
@@ -309,6 +321,7 @@ BAD_ERR_LOGS = {
 }
 GOOD_ERR_LOGS = {
     "file-that-the-user-can-write": err_log_that_the_user_can_write,
+    "link-to-a-file-that-the-user-can-write": err_log_that_is_a_link_to_a_file_that_the_user_can_write,
     "no-file-in-a-folder-that-the-user-can-write": no_err_log_in_a_folder_that_the_user_can_write,
 }
 
