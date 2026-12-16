@@ -233,6 +233,10 @@ def test_status_checks_the_execute_bit_of_the_python_and_the_read_bit_of_the_pro
     world = script.build(tmp_path)
     python, program = job_path(world, script.label, "python"), job_path(world, script.label, "program")
     python_mode, program_mode, runnable = ARGUMENT_ORDER_CASES[case]
+    # The test sets the modes of the two files, so each file must lie below tmp_path. A job file that names a real path
+    # (for example the Python of the live job) would get a chmod, and a kill at that moment would leave the mode behind.
+    for file in (python, program):
+        assert tmp_path.resolve() in file.resolve().parents
     with mode_set(python, python_mode), mode_set(program, program_mode):
         # The preconditions: each file has the read bit and the execute bit of its mode. As the super user the test fails here.
         for file, mode in ((python, python_mode), (program, program_mode)):
