@@ -1,28 +1,12 @@
 """Tests for the paths that scripts/make_openf1_excerpt.py cannot read. They use real mode bits."""
 
 import os
-import stat
 from pathlib import Path
 
 import make_openf1_excerpt as mod
 import pytest
 from excerpt_fakes import capture, fail_line, run, snapshot
-
-
-class Locker:
-    """Changes the mode of paths and puts every mode back."""
-
-    def __init__(self) -> None:
-        self._saved: list[tuple[Path, int]] = []
-
-    def lock(self, path: Path, mode: int) -> None:
-        self._saved.append((path, stat.S_IMODE(path.stat().st_mode)))
-        path.chmod(mode)
-
-    def restore(self) -> None:
-        while self._saved:
-            path, mode = self._saved.pop()
-            path.chmod(mode)
+from mode_locker import Locker
 
 
 @pytest.fixture
