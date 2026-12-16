@@ -72,6 +72,8 @@ CHANGES = [
     "A job that launchd still holds keeps its error line",
     "when launchd cannot open the err log of the job",
     "or it is a new file in a folder that the user cannot write or search",
+    "when the path of the Python or of the program ends with `/` or `/.`",
+    "for an err log that ends with `/` or `/.`, for an err log that is a FIFO, and for an err log that is a link with no target",
 ]
 
 
