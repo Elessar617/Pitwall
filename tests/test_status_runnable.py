@@ -285,11 +285,23 @@ def no_err_log_in_a_folder_that_the_user_can_write(root: Path) -> Iterator[Path]
     yield folder / "err.log"
 
 
+@contextlib.contextmanager
+def err_log_that_is_a_fifo(root: Path) -> Iterator[Path]:
+    """A FIFO. The stat of it opens nothing, so no read of the test waits for a writer."""
+    log = root / "err.log"
+    os.mkfifo(log)
+    # The preconditions: the write bit alone does not refuse a FIFO, and its kind is not a regular file.
+    assert os.access(log, os.W_OK)
+    assert stat.S_ISFIFO(os.stat(log).st_mode)
+    yield log
+
+
 # One id for each err log that launchd cannot open (the cases of rule R4 of the SPEC). The path of the log lies in `root`.
 BAD_ERR_LOGS = {
     "nul-byte": err_log_with_a_nul_byte,
     "name-above-the-limit": err_log_above_the_name_limit,
     "folder": err_log_that_is_a_folder,
+    "fifo": err_log_that_is_a_fifo,
     "no-write-bit": err_log_with_no_write_bit,
     "folder-with-no-write-bit": no_err_log_in_a_folder_with_no_write_bit,
     "folder-with-no-search-bit": no_err_log_in_a_folder_with_no_search_bit,
