@@ -1,13 +1,16 @@
-"""Output helpers that the job programs share: stderr text, JSON rows on stdout and a safe open for a job file.
+"""Helpers that the job programs share: stderr text, JSON rows on stdout, a safe open for a job file and a count check.
 
 A job program runs under `python -I`, so a module that it imports from this package must import the standard library
-only. The scheduler and the refresh script use these four names, and a closed stdout or stderr never stops a run.
+only. The scheduler and the refresh script use these five names, and a closed stdout or stderr never stops a run.
 """
 
+import argparse
 import contextlib
 import json
 import os
+import re
 import sys
+from collections.abc import Callable
 from typing import Any
 
 
@@ -92,3 +95,15 @@ def point_at_null_device(stream: object) -> None:
     finally:
         with contextlib.suppress(OSError):
             os.close(null)
+
+
+def whole_number(low: int, high: int) -> Callable[[str], int]:
+    """The argparse check of a count. It takes ASCII digits only, so no sign, no point and no other script."""
+    message = f"must be a whole number from {low} to {high}"
+
+    def parse(text: str) -> int:
+        if re.fullmatch(r"[0-9]{1,4}", text) is None or not low <= int(text) <= high:
+            raise argparse.ArgumentTypeError(message)
+        return int(text)
+
+    return parse

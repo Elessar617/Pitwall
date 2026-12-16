@@ -48,7 +48,7 @@ from pitwall.api.jolpica import JolpicaClient
 from pitwall.errors import JolpicaError, JolpicaHttpError
 from pitwall.feedsource.sessions import LEAD_S, SESSION_KINDS
 from pitwall.jobfile import MAX_JOB_BYTES, PLIST_MODE, can_run, read_job_bytes, replace_file, time_fields_fit
-from pitwall.jobio import Output, open_without_waiting, point_at_null_device, write_stderr
+from pitwall.jobio import Output, open_without_waiting, point_at_null_device, whole_number, write_stderr
 from pitwall.models import Race
 
 PROGRAM = "schedule_feed_recorder"
@@ -695,18 +695,6 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         self.print_usage(sys.stderr)
         self.exit(EXIT_USAGE, f"{PROGRAM}.py: error: {message}\n")
-
-
-def whole_number(low: int, high: int) -> Callable[[str], int]:
-    """The argparse check of a count. It takes ASCII digits only, so no sign, no point and no other script."""
-    message = f"must be a whole number from {low} to {high}"
-
-    def parse(text: str) -> int:
-        if re.fullmatch(r"[0-9]{1,4}", text) is None or not low <= int(text) <= high:
-            raise argparse.ArgumentTypeError(message)
-        return int(text)
-
-    return parse
 
 
 def _label_argument(text: str) -> str:
