@@ -1,6 +1,7 @@
 """The `runnable` field of both status commands for a path that the user cannot reach or read, through main with a fake launchd."""
 
 import contextlib
+import errno
 import json
 import os
 import plistlib
@@ -82,9 +83,14 @@ def rewrite(
 
 @contextlib.contextmanager
 def locked_folder(path: Path) -> Iterator[Path]:
-    """A new folder with mode 000, so a stat below it fails with errno 13. It gets mode 0700 back, so pytest can delete it."""
+    """A new empty folder with mode 0600, so a stat below it fails with errno 13.
+
+    The folder keeps the owner read bit, because `rm_rf` of pytest must open a folder to delete it. A hard kill skips
+    `finally`, and pytest then cannot delete a folder with mode 000 or 0200. The folder must stay empty: with no search bit
+    pytest cannot remove an entry of it. The mode is 0700 again after the `with` block.
+    """
     path.mkdir()
-    path.chmod(0o000)
+    path.chmod(0o600)
     try:
         yield path
     finally:
@@ -116,6 +122,15 @@ def status_row(script: Script, world: World, capsys: pytest.CaptureFixture[str])
 def assert_loaded_and_not_runnable(row: dict[str, object]) -> None:
     assert row["loaded"] is True
     assert row["runnable"] is False
+
+
+def test_a_locked_folder_keeps_the_read_bit_and_refuses_a_stat_below_it(tmp_path):
+    with locked_folder(tmp_path / "locked") as locked:
+        # The folder is empty and the user can open it, so `rm_rf` of pytest can delete it after a hard kill.
+        assert os.listdir(locked) == []
+        with pytest.raises(PermissionError) as refused:
+            os.stat(locked / "file")
+        assert refused.value.errno == errno.EACCES
 
 
 @pytest.mark.parametrize(("name", "path"), SCRIPT_PATHS, ids=SCRIPT_PATH_IDS)
@@ -352,8 +367,10 @@ def no_err_log_in_a_folder_with_no_write_bit(root: Path) -> Iterator[Path]:
 def no_err_log_in_a_folder_with_no_search_bit(root: Path) -> Iterator[Path]:
     folder = root / "logs"
     folder.mkdir()
-    with mode_set(folder, 0o200):
-        # The precondition: the user can write the folder but not search it. As the super user the test fails here.
+    with mode_set(folder, 0o600):
+        # The precondition: the user can read and write the folder but not search it. The read bit keeps the folder
+        # deletable after a hard kill. As the super user the test fails here.
+        assert os.access(folder, os.R_OK)
         assert os.access(folder, os.W_OK)
         assert not os.access(folder, os.X_OK)
         yield folder / "err.log"
