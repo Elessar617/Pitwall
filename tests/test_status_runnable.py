@@ -4,11 +4,13 @@ import contextlib
 import json
 import os
 import plistlib
+import stat
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
+import schedule_feed_refresh as refresh
 from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by name
     World,
     at,
@@ -69,11 +71,13 @@ SCRIPT_PATHS = [(script, path) for script in SCRIPTS for path in PATH_ITEMS]
 SCRIPT_PATH_IDS = [f"{script}-{path}" for script, path in SCRIPT_PATHS]
 
 
-def rewrite(world: World, label: str, change: Callable[[dict[str, Any]], None]) -> None:
+def rewrite(
+    world: World, label: str, change: Callable[[dict[str, Any]], None], fmt: plistlib.PlistFormat = plistlib.FMT_XML
+) -> None:
     path = world.agents / f"{label}.plist"
     plist = plistlib.loads(path.read_bytes())
     change(plist)
-    path.write_bytes(plistlib.dumps(plist))
+    path.write_bytes(plistlib.dumps(plist, fmt=fmt))
 
 
 @contextlib.contextmanager
@@ -85,6 +89,17 @@ def locked_folder(path: Path) -> Iterator[Path]:
         yield path
     finally:
         path.chmod(0o700)
+
+
+@contextlib.contextmanager
+def mode_set(path: Path, mode: int) -> Iterator[Path]:
+    """Give the path the mode, and give back its old mode in `finally`, so pytest can delete it."""
+    old = stat.S_IMODE(path.stat().st_mode)
+    path.chmod(mode)
+    try:
+        yield path
+    finally:
+        path.chmod(old)
 
 
 def status_row(script: Script, world: World, capsys: pytest.CaptureFixture[str]) -> dict[str, object]:
@@ -193,3 +208,142 @@ def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_folder_that_is
 
     assert_loaded_and_not_runnable(row)
     assert row["err_log"] == str(log)
+
+
+@contextlib.contextmanager
+def err_log_with_a_nul_byte(root: Path) -> Iterator[Path]:
+    log = root / "err\0log"
+    with pytest.raises(ValueError, match="embedded null character"):
+        os.stat(log)
+    yield log
+
+
+@contextlib.contextmanager
+def err_log_above_the_name_limit(root: Path) -> Iterator[Path]:
+    log = root / NAME_ABOVE_LIMIT
+    with pytest.raises(OSError, match="File name too long"):
+        os.stat(log)
+    yield log
+
+
+@contextlib.contextmanager
+def err_log_that_is_a_folder(root: Path) -> Iterator[Path]:
+    log = root / "err.log"
+    log.mkdir()
+    yield log
+
+
+@contextlib.contextmanager
+def err_log_with_no_write_bit(root: Path) -> Iterator[Path]:
+    log = root / "err.log"
+    log.write_text("", encoding="utf-8")
+    with mode_set(log, 0o444):
+        # The precondition: as the super user the user can write the file, and the test fails here.
+        assert not os.access(log, os.W_OK)
+        yield log
+
+
+@contextlib.contextmanager
+def no_err_log_in_a_folder_with_no_write_bit(root: Path) -> Iterator[Path]:
+    folder = root / "logs"
+    folder.mkdir()
+    with mode_set(folder, 0o500):
+        # The precondition: as the super user the user can write the folder, and the test fails here.
+        assert not os.access(folder, os.W_OK | os.X_OK)
+        yield folder / "err.log"
+
+
+@contextlib.contextmanager
+def no_err_log_in_a_folder_with_no_search_bit(root: Path) -> Iterator[Path]:
+    folder = root / "logs"
+    folder.mkdir()
+    with mode_set(folder, 0o200):
+        # The precondition: the user can write the folder but not search it. As the super user the test fails here.
+        assert os.access(folder, os.W_OK)
+        assert not os.access(folder, os.X_OK)
+        yield folder / "err.log"
+
+
+@contextlib.contextmanager
+def no_err_log_in_a_missing_folder(root: Path) -> Iterator[Path]:
+    log = root / "missing" / "err.log"
+    assert not log.parent.exists()
+    yield log
+
+
+@contextlib.contextmanager
+def err_log_that_the_user_can_write(root: Path) -> Iterator[Path]:
+    log = root / "err.log"
+    log.write_text("", encoding="utf-8")
+    yield log
+
+
+@contextlib.contextmanager
+def no_err_log_in_a_folder_that_the_user_can_write(root: Path) -> Iterator[Path]:
+    folder = root / "logs"
+    folder.mkdir()
+    yield folder / "err.log"
+
+
+# One id for each err log that launchd cannot open (the cases of rule R4 of the SPEC). The path of the log lies in `root`.
+BAD_ERR_LOGS = {
+    "nul-byte": err_log_with_a_nul_byte,
+    "name-above-the-limit": err_log_above_the_name_limit,
+    "folder": err_log_that_is_a_folder,
+    "no-write-bit": err_log_with_no_write_bit,
+    "folder-with-no-write-bit": no_err_log_in_a_folder_with_no_write_bit,
+    "folder-with-no-search-bit": no_err_log_in_a_folder_with_no_search_bit,
+    "missing-folder": no_err_log_in_a_missing_folder,
+}
+GOOD_ERR_LOGS = {
+    "file-that-the-user-can-write": err_log_that_the_user_can_write,
+    "no-file-in-a-folder-that-the-user-can-write": no_err_log_in_a_folder_that_the_user_can_write,
+}
+
+
+@pytest.mark.parametrize("case", BAD_ERR_LOGS.values(), ids=BAD_ERR_LOGS.keys())
+def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_that_launchd_cannot_open(tmp_path, capsys, case):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+    root = tmp_path / "root"
+    root.mkdir()
+    with case(root) as log:
+        rewrite(
+            world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", str(log)), plistlib.FMT_BINARY
+        )
+        row = status_row(script, world, capsys)
+
+    assert_loaded_and_not_runnable(row)
+    assert row["err_log"] == str(log)
+
+
+@pytest.mark.parametrize("case", GOOD_ERR_LOGS.values(), ids=GOOD_ERR_LOGS.keys())
+def test_refresh_status_marks_the_job_runnable_for_an_err_log_that_launchd_can_open(tmp_path, capsys, case):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+    root = tmp_path / "root"
+    root.mkdir()
+    with case(root) as log:
+        rewrite(
+            world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", str(log)), plistlib.FMT_BINARY
+        )
+        capsys.readouterr()
+        code = script.status(world)
+        shown = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+    assert code == 0
+    assert [row["runnable"] for row in shown] == [True]
+    assert shown[0]["err_log"] == str(log)
+
+
+# The rule of the err log, copied from the SPEC. The two refresh texts that state `runnable` hold this one sentence.
+ERR_LOG_RULE = "The err log of the job must be absolute, and it is a regular file that the user can write, or no file has its name and its folder is a folder that the user can write and search."
+ERR_LOG_RULE_TEXTS = {
+    "refresh-is-runnable": refresh._is_runnable.__doc__,
+    "refresh-cmd-status": refresh.cmd_status.__doc__,
+}
+
+
+@pytest.mark.parametrize("text", ERR_LOG_RULE_TEXTS.values(), ids=ERR_LOG_RULE_TEXTS.keys())
+def test_each_refresh_text_of_the_err_log_rule_states_it_in_the_same_words(text):
+    assert ERR_LOG_RULE in " ".join((text or "").split())
