@@ -267,6 +267,42 @@ def err_log_that_only_the_user_can_write(root: Path) -> Iterator[Path]:
 
 
 @contextlib.contextmanager
+def err_log_that_is_a_link_with_no_target_in_a_missing_folder(root: Path) -> Iterator[Path]:
+    log = root / "err.log"
+    log.symlink_to(root / "missing" / "target.log")
+    # The preconditions: the link exists, its stat gives errno 2, and the folder of the target is missing.
+    assert os.path.lexists(log)
+    with pytest.raises(FileNotFoundError):
+        os.stat(log)
+    assert not (root / "missing").exists()
+    yield log
+
+
+@contextlib.contextmanager
+def err_log_that_is_a_link_with_no_target_in_a_folder_that_the_user_can_write(root: Path) -> Iterator[Path]:
+    log = root / "err.log"
+    log.symlink_to(root / "target.log")
+    # The preconditions: the link exists, its stat gives errno 2, and the folder of the target is writable.
+    assert os.path.lexists(log)
+    with pytest.raises(FileNotFoundError):
+        os.stat(log)
+    assert os.access(root, os.W_OK)
+    yield log
+
+
+@contextlib.contextmanager
+def err_log_that_is_a_link_with_a_target_that_ends_with_a_slash(root: Path) -> Iterator[Path]:
+    log = root / "err.log"
+    log.symlink_to(f"{root}/target.log/")
+    # The preconditions: the link exists, its stat gives errno 2, and `os.path.realpath` drops the slash of the target.
+    assert os.path.lexists(log)
+    with pytest.raises(FileNotFoundError):
+        os.stat(log)
+    assert os.path.realpath(log) == f"{root}/target.log"
+    yield log
+
+
+@contextlib.contextmanager
 def no_err_log_in_a_folder_with_no_write_bit(root: Path) -> Iterator[Path]:
     folder = root / "logs"
     folder.mkdir()
@@ -325,6 +361,9 @@ BAD_ERR_LOGS = {
     "name-above-the-limit": err_log_above_the_name_limit,
     "folder": err_log_that_is_a_folder,
     "fifo": err_log_that_is_a_fifo,
+    "link-with-no-target-in-a-missing-folder": err_log_that_is_a_link_with_no_target_in_a_missing_folder,
+    "link-with-no-target-in-a-folder-that-the-user-can-write": err_log_that_is_a_link_with_no_target_in_a_folder_that_the_user_can_write,
+    "link-with-a-target-that-ends-with-a-slash": err_log_that_is_a_link_with_a_target_that_ends_with_a_slash,
     "no-write-bit": err_log_with_no_write_bit,
     "folder-with-no-write-bit": no_err_log_in_a_folder_with_no_write_bit,
     "folder-with-no-search-bit": no_err_log_in_a_folder_with_no_search_bit,

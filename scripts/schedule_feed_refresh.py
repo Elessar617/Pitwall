@@ -216,13 +216,17 @@ def _can_open_err_log(log: Path) -> bool:
 
     The err log is absolute, and it is a regular file that the user can write, or no file has its name and its folder is
     a folder that the user can write and search. A relative path proves nothing: its meaning depends on the folder where
-    `status` runs, and an empty one gives `.`. Bound: one stat and one `os.access`, no loop.
+    `status` runs, and an empty one gives `.`. Bound: one stat, one `os.path.lexists` and one `os.access`, no loop.
     """
     if not log.is_absolute():
         return False
     try:
         mode = os.stat(log).st_mode
     except FileNotFoundError:
+        # A link with no target is a file with this name, and the open of it fails or makes the target. Do not resolve it:
+        # `os.path.realpath` drops a `/` that the target can end with, and the rule would give True for an open that fails.
+        if os.path.lexists(log):
+            return False
         # No file has this name, so launchd makes it. The stat found the folder searchable, so the write bit is left.
         # A missing folder gives False.
         return os.access(log.parent, os.W_OK)
