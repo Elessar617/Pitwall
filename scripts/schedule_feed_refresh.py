@@ -211,37 +211,41 @@ def _run_fits(item: dict[str, Any]) -> bool:
     return all(type(item[key]) is int and low <= item[key] <= high for key, low, high in RUN_FIELD_RANGES)
 
 
-def _can_open_err_log(log: Path) -> bool:
+def _can_open_err_log(log: str | Path) -> bool:
     """True when launchd can open the err log for writing, by the facts of the disk that `status` can read.
 
     The err log is absolute, and it is a regular file that the user can write, or no file has its name and its folder is
     a folder that the user can write and search. A relative path proves nothing: its meaning depends on the folder where
-    `status` runs, and an empty one gives `.`. Bound: one stat, one `os.path.lexists` and one `os.access`, no loop.
+    `status` runs, and an empty text is not absolute. Bound: one stat, one `os.path.lexists` and one `os.access`, no loop.
     """
-    if not log.is_absolute():
+    text = os.fspath(log)
+    # The caller gives the text of the job file, because a `Path` and its `parent` drop a trailing `/` and `/.`. The stat
+    # of the text and `os.path.dirname` of it keep the ending, so an open that fails with it (errno 2, errno 20) gives False.
+    if not os.path.isabs(text):
         return False
     try:
-        mode = os.stat(log).st_mode
+        mode = os.stat(text).st_mode
     except FileNotFoundError:
         # A link with no target is a file with this name, and the open of it fails or makes the target. Do not resolve it:
         # `os.path.realpath` drops a `/` that the target can end with, and the rule would give True for an open that fails.
-        if os.path.lexists(log):
+        if os.path.lexists(text):
             return False
         # No file has this name, so launchd makes it. The stat found the folder searchable, so the write bit is left.
         # A missing folder gives False.
-        return os.access(log.parent, os.W_OK)
+        return os.access(os.path.dirname(text), os.W_OK)
     except (OSError, ValueError):
         # A NUL byte (ValueError), a name above the limit (errno 63), a part that is no folder (errno 20) and a part with
         # no search bit (errno 13) each mean that the user cannot open the file, and launchd runs as this user.
         return False
-    return stat.S_ISREG(mode) and os.access(log, os.W_OK)
+    return stat.S_ISREG(mode) and os.access(text, os.W_OK)
 
 
-def _is_runnable(python: Path, scheduler: Path, log: Path) -> bool:
+def _is_runnable(python: str | Path, scheduler: str | Path, log: str | Path) -> bool:
     """True when `can_run` accepts the Python and the scheduler, and launchd can open the err log.
 
     `runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a
     Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach.
+    `runnable` is false for a Python path, a program path or an err log path that ends with `/` or `/.`.
     The err log of the job must be absolute, and it is a regular file that the user can write, or no file has its name
     and its folder is a folder that the user can write and search.
     """
@@ -269,7 +273,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
         runs = [f"{item['Hour']:02d}:{item['Minute']:02d}" for item in when]
         return {
             "runs": runs,
-            "runnable": _is_runnable(Path(program[2]), Path(program[4]), Path(err_log)),
+            "runnable": _is_runnable(program[2], program[4], err_log),
             "err_log": err_log,
         }
     except FileNotFoundError:
@@ -286,6 +290,7 @@ def cmd_status(env: sched.Env, args: argparse.Namespace, out: sched.Output) -> i
 
     `runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a
     Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach.
+    `runnable` is false for a Python path, a program path or an err log path that ends with `/` or `/.`.
     The err log of the job must be absolute, and it is a regular file that the user can write, or no file has its name
     and its folder is a folder that the user can write and search.
     """

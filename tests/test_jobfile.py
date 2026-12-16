@@ -285,3 +285,47 @@ RULE_TEXTS = {
 def test_each_text_of_the_runnable_rule_states_it_in_the_same_words(text):
     # The test joins the white space, so a line break inside the sentence does not matter.
     assert RUNNABLE_RULE in " ".join((text or "").split())
+
+
+# The ending of a path text, for each id. A `Path` drops both endings, so a test gives `can_run` the text.
+RAW_ENDINGS = {"slash": "/", "slash-dot": "/."}
+
+
+@pytest.mark.parametrize("side", ["python", "program"])
+@pytest.mark.parametrize("ending", RAW_ENDINGS.values(), ids=RAW_ENDINGS.keys())
+def test_can_run_gives_false_for_the_text_of_a_file_that_ends_with_a_slash_or_a_slash_dot(run_tree, side, ending):
+    python, program = str(run_tree / "python"), str(run_tree / "program.py")
+    # The precondition: the same texts with no ending give True, so the ending is the only cause.
+    assert jobfile.can_run(python, program) is True
+    assert str(Path(python + ending)) == python
+
+    pair = (python + ending, program) if side == "python" else (python, program + ending)
+
+    assert jobfile.can_run(*pair) is False
+
+
+def test_can_run_takes_the_text_of_a_path_and_a_path_alike():
+    program = sys.executable
+    assert jobfile.can_run(program, Path(program)) is True
+    assert jobfile.can_run(Path(program), program) is True
+    assert jobfile.can_run(program.removeprefix("/"), program) is False
+    assert jobfile.can_run(program, "") is False
+
+
+# The sentences about the raw ending of a path, copied from the SPEC. Each text that states `runnable` holds one of them,
+# and each names the paths that its rule checks: the two programs for `can_run` and the recorder, and the err log too for the refresh script.
+PROGRAM_ENDING_RULE = "`runnable` is false for a Python path or a program path that ends with `/` or `/.`."
+ERR_LOG_ENDING_RULE = (
+    "`runnable` is false for a Python path, a program path or an err log path that ends with `/` or `/.`."
+)
+ENDING_RULES = {
+    "can_run": PROGRAM_ENDING_RULE,
+    "recorder-read-job-file": PROGRAM_ENDING_RULE,
+    "refresh-is-runnable": ERR_LOG_ENDING_RULE,
+    "refresh-cmd-status": ERR_LOG_ENDING_RULE,
+}
+
+
+@pytest.mark.parametrize("name", ENDING_RULES)
+def test_each_text_of_the_runnable_rule_states_the_raw_ending_in_the_same_words(name):
+    assert ENDING_RULES[name] in " ".join((RULE_TEXTS[name] or "").split())

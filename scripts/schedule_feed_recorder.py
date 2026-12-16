@@ -593,6 +593,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
     The field `runnable` is the answer of `can_run`.
     `runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a
     Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach.
+    `runnable` is false for a Python path or a program path that ends with `/` or `/.`.
     """
     try:
         data = read_job_bytes(path, MAX_JOB_BYTES)
@@ -612,7 +613,7 @@ def _read_job_file(path: Path) -> dict[str, Any] | None:
             "fires_local": f"{when['Month']:02d}-{when['Day']:02d} {when['Hour']:02d}:{when['Minute']:02d}",
             "end": datetime.strptime(program[6], END_FORMAT).replace(tzinfo=UTC),
             "out_dir": program[5],
-            "runnable": can_run(Path(program[2]), Path(program[4])),
+            "runnable": can_run(program[2], program[4]),
         }
     except (OSError, ValueError, ExpatError, KeyError, TypeError, RecursionError):
         return None

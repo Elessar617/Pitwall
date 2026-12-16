@@ -65,24 +65,27 @@ def read_job_bytes(path: Path, limit: int) -> bytes | None:
     return data if len(data) <= limit else None
 
 
-def can_run(python: Path, program: Path) -> bool:
+def can_run(python: str | Path, program: str | Path) -> bool:
     """True when launchd can start the program with the Python, by the facts of the disk that `status` can read.
 
     `runnable` is false for a path that is not absolute, for a Python or a program that is not a regular file, for a
     Python with no execute bit, for a program with no read bit, and for a path that the user cannot reach.
+    `runnable` is false for a Python path or a program path that ends with `/` or `/.`.
     `os.path.isfile` follows a link, so a link to an executable file passes. A test of a bit comes after
     `os.path.isfile` of its path: `os.access` raises ValueError for a NUL byte, and `os.path.isfile` gives False for it.
-    Bound: four disk calls, no loop.
+    The caller gives the text of the job file with no change: a `Path` drops a trailing `/` and `/.`, and the stat of
+    a file with that ending gives errno 20, so `os.path.isfile` gives False. Bound: four disk calls, no loop.
     """
-    if not (python.is_absolute() and program.is_absolute()):
+    python_text, program_text = os.fspath(python), os.fspath(program)
+    if not (os.path.isabs(python_text) and os.path.isabs(program_text)):
         return False
     # launchd starts the job as this user, so a path that this user cannot stat cannot start it: False is the true answer.
     # `Path.is_file` raises OSError for errno 13 and 63, and `os.path.isfile` gives False for each OSError and ValueError.
     return (
-        os.path.isfile(python)
-        and os.access(python, os.X_OK)
-        and os.path.isfile(program)
-        and os.access(program, os.R_OK)
+        os.path.isfile(python_text)
+        and os.access(python_text, os.X_OK)
+        and os.path.isfile(program_text)
+        and os.access(program_text, os.R_OK)
     )
 
 

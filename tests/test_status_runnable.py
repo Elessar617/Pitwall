@@ -423,3 +423,77 @@ ERR_LOG_RULE_TEXTS = {
 @pytest.mark.parametrize("text", ERR_LOG_RULE_TEXTS.values(), ids=ERR_LOG_RULE_TEXTS.keys())
 def test_each_refresh_text_of_the_err_log_rule_states_it_in_the_same_words(text):
     assert ERR_LOG_RULE in " ".join((text or "").split())
+
+
+# The ending of a path text, for each id. A `Path` drops both endings, so the test writes the text into the job file.
+RAW_ENDINGS = {"slash": "/", "slash-dot": "/."}
+ENDING_CASES = [(script, path, ending) for script, path in SCRIPT_PATHS for ending in RAW_ENDINGS]
+ENDING_CASE_IDS = [f"{script}-{path}-{ending}" for script, path, ending in ENDING_CASES]
+
+
+@pytest.mark.parametrize(("name", "path", "ending"), ENDING_CASES, ids=ENDING_CASE_IDS)
+def test_status_marks_a_job_not_runnable_for_a_path_that_ends_with_a_slash_or_a_slash_dot(
+    tmp_path, capsys, name, path, ending
+):
+    script = SCRIPTS[name]
+    world = script.build(tmp_path)
+    item = PATH_ITEMS[path]
+
+    def add_the_ending(plist: dict[str, Any]) -> None:
+        # The precondition: the path without the ending is a file, and the `Path` of the text drops the ending.
+        assert os.path.isfile(plist["ProgramArguments"][item])
+        plist["ProgramArguments"][item] += RAW_ENDINGS[ending]
+        assert str(Path(plist["ProgramArguments"][item])) == plist["ProgramArguments"][item].removesuffix(
+            RAW_ENDINGS[ending]
+        )
+
+    rewrite(world, script.label, add_the_ending)
+
+    assert_loaded_and_not_runnable(status_row(script, world, capsys))
+
+
+# One err log text for each id: a file that the user can write, and a new file in a folder that the user can write.
+RAW_ERR_LOGS = {"file": err_log_that_the_user_can_write, "new-file": no_err_log_in_a_folder_that_the_user_can_write}
+RAW_ERR_LOG_CASES = [(case, ending) for case in RAW_ERR_LOGS for ending in RAW_ENDINGS]
+RAW_ERR_LOG_IDS = [f"{case}-{ending}" for case, ending in RAW_ERR_LOG_CASES]
+
+
+@pytest.mark.parametrize(("case", "ending"), RAW_ERR_LOG_CASES, ids=RAW_ERR_LOG_IDS)
+def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_that_ends_with_a_slash_or_a_slash_dot(
+    tmp_path, capsys, case, ending
+):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+    root = tmp_path / "root"
+    root.mkdir()
+    with RAW_ERR_LOGS[case](root) as log:
+        text = str(log) + RAW_ENDINGS[ending]
+        rewrite(world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", str(log)))
+        # The precondition: the same log with no ending is runnable, and a `Path` drops the ending.
+        capsys.readouterr()
+        code = script.status(world)
+        assert code == 0
+        assert [json.loads(line)["runnable"] for line in capsys.readouterr().out.splitlines()] == [True]
+        assert str(Path(text)) == str(log)
+        rewrite(world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", text))
+        row = status_row(script, world, capsys)
+
+    assert_loaded_and_not_runnable(row)
+    assert row["err_log"] == text
+
+
+def test_refresh_status_marks_the_job_not_runnable_for_a_relative_err_log_of_a_file_that_exists(tmp_path, capsys):
+    script = SCRIPTS["refresh"]
+    world = script.build(tmp_path)
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "err.log").write_text("", encoding="utf-8")
+    with contextlib.chdir(root):
+        # The precondition: the file exists below the folder of the run, so only the rule of the absolute path refuses it.
+        assert os.access("err.log", os.W_OK)
+
+        rewrite(world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", "err.log"))
+        row = status_row(script, world, capsys)
+
+    assert_loaded_and_not_runnable(row)
+    assert row["err_log"] == "err.log"
