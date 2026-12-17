@@ -25,7 +25,8 @@ STUCK_GUARD = "import signal\nsignal.signal(signal.SIGALRM, signal.SIG_DFL)\nsig
 WAIT_SECONDS = 30
 # The mode that each test folder has before the lock. It has group bits, so a guard that gives back a fixed 0o700 fails.
 SAVED_MODE = 0o750
-# The hard-kill test saves a mode with four octal digits (the sticky bit), so a guard or a Locker that keeps three digits fails.
+# The hard-kill test and the failing-guard test save a mode with four octal digits (the sticky bit), so a guard, a Locker or a
+# restore that keeps three digits fails. The stuck-guard test keeps SAVED_MODE, so a constant in restore fails one of the two.
 STICKY_MODE = 0o1750
 # A test double gives no mode back. The two tests that use one lock with a mode that keeps the owner bits, so a hard kill of the
 # test run in the lock window leaves a folder that pytest can delete.
@@ -114,12 +115,12 @@ def test_restore_gives_the_mode_back_and_waits_for_the_guard(tmp_path, locker):
 def test_restore_fails_loud_when_the_guard_exits_with_an_error(tmp_path):
     guard = tmp_path / "failing_guard.py"
     guard.write_text(FAILING_GUARD, encoding="utf-8")
-    folder = _folder(tmp_path)
+    folder = _folder(tmp_path, mode=STICKY_MODE)
     locker = Locker(guard=guard)
     locker.lock(folder, DOUBLE_LOCK_MODE)
     with pytest.raises(RuntimeError, match=re.escape(f"the lock guard of {folder} exited 3: {FAILING_LINE}") + "$"):
         locker.restore()
-    assert _mode(folder) == SAVED_MODE
+    assert _mode(folder) == STICKY_MODE
 
 
 def test_restore_stops_a_guard_that_does_not_end_and_fails_loud(tmp_path):
