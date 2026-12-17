@@ -20,6 +20,8 @@ STUCK_GUARD = "import signal\nsignal.alarm(60)\nsignal.pause()\n"
 WAIT_SECONDS = 30
 # The mode that each test folder has before the lock. It has group bits, so a guard that gives back a fixed 0o700 fails.
 SAVED_MODE = 0o750
+# The hard-kill test saves a mode with four octal digits (the sticky bit), so a guard or a Locker that keeps three digits fails.
+STICKY_MODE = 0o1750
 # A test double gives no mode back. The two tests that use one lock with a mode that keeps the owner bits, so a hard kill of the
 # test run in the lock window leaves a folder that pytest can delete.
 DOUBLE_LOCK_MODE = 0o700
@@ -29,10 +31,10 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 
 
-def _folder(root: Path, name: str = "held") -> Path:
+def _folder(root: Path, name: str = "held", mode: int = SAVED_MODE) -> Path:
     folder = root / name
     folder.mkdir()
-    folder.chmod(SAVED_MODE)  # the mode that a lock saves does not depend on the umask
+    folder.chmod(mode)  # the mode that a lock saves does not depend on the umask
     return folder
 
 
@@ -124,7 +126,7 @@ def test_restore_stops_a_guard_that_does_not_end_and_fails_loud(tmp_path):
 
 
 def test_the_guard_gives_the_mode_back_after_a_hard_kill_of_the_lock_holder(tmp_path):
-    folder = _folder(tmp_path)
+    folder = _folder(tmp_path, mode=STICKY_MODE)
     # The holder runs without -I, because it imports mode_locker from its own folder.
     command = [sys.executable, str(HOLDER), str(folder), "0"]
     # The holder has its own session, so killing its process group does not reach this test. The guard of the holder
@@ -155,4 +157,4 @@ def test_the_guard_gives_the_mode_back_after_a_hard_kill_of_the_lock_holder(tmp_
     assert (first, locked) == (b"locked\n", 0o000)
     assert rest == b""
     assert holder.returncode == -signal.SIGKILL
-    assert after == SAVED_MODE
+    assert after == STICKY_MODE
