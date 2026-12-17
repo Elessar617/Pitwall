@@ -17,6 +17,8 @@ HOLDER = Path(__file__).with_name("lock_holder.py")
 FAILING_GUARD = "raise SystemExit(3)\n"
 STUCK_GUARD = "import signal\nsignal.pause()\n"
 WAIT_SECONDS = 30
+# The mode that each test folder has before the lock. It has group bits, so a guard that gives back a fixed 0o700 fails.
+SAVED_MODE = 0o750
 
 
 def _mode(path: Path) -> int:
@@ -26,7 +28,7 @@ def _mode(path: Path) -> int:
 def _folder(root: Path) -> Path:
     folder = root / "held"
     folder.mkdir()
-    folder.chmod(0o700)  # the mode that a lock saves does not depend on the umask
+    folder.chmod(SAVED_MODE)  # the mode that a lock saves does not depend on the umask
     return folder
 
 
@@ -53,11 +55,11 @@ def test_restore_gives_the_mode_back_and_waits_for_the_guard(tmp_path, locker):
     (guard,) = locker.guards
     assert _mode(folder) == 0o000
     locker.restore()
-    assert _mode(folder) == 0o700
+    assert _mode(folder) == SAVED_MODE
     assert guard.returncode == 0
     assert locker.guards == ()
     locker.restore()
-    assert _mode(folder) == 0o700
+    assert _mode(folder) == SAVED_MODE
 
 
 def test_restore_fails_loud_when_the_guard_exits_with_an_error(tmp_path):
@@ -68,7 +70,7 @@ def test_restore_fails_loud_when_the_guard_exits_with_an_error(tmp_path):
     locker.lock(folder, 0o000)
     with pytest.raises(RuntimeError, match=re.escape(f"the lock guard of {folder} exited 3: ") + "$"):
         locker.restore()
-    assert _mode(folder) == 0o700
+    assert _mode(folder) == SAVED_MODE
 
 
 def test_restore_stops_a_guard_that_does_not_end_and_fails_loud(tmp_path):
@@ -83,7 +85,7 @@ def test_restore_stops_a_guard_that_does_not_end_and_fails_loud(tmp_path):
         match=re.escape(f"the lock guard of {folder} did not end within 0.5 s") + "$",
     ):
         locker.restore()
-    assert _mode(folder) == 0o700
+    assert _mode(folder) == SAVED_MODE
     assert stuck.returncode == -signal.SIGKILL
 
 
@@ -118,4 +120,4 @@ def test_the_guard_gives_the_mode_back_after_a_hard_kill_of_the_lock_holder(tmp_
     assert (first, locked) == (b"locked\n", 0o000)
     assert rest == b""
     assert holder.returncode == -signal.SIGKILL
-    assert after == 0o700
+    assert after == SAVED_MODE

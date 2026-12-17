@@ -104,12 +104,12 @@ def test_the_guard_program_gives_the_saved_mode_back_when_its_input_ends(tmp_pat
     folder.mkdir()
     folder.chmod(0o500)
     try:
-        done = _run(str(folder), "700")
+        done = _run(str(folder), "750")
         after = _mode(folder)
     finally:
         folder.chmod(0o700)
     assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
-    assert after == 0o700
+    assert after == 0o750
 
 
 def test_the_guard_program_does_not_give_the_mode_back_before_it_has_read_its_input(
