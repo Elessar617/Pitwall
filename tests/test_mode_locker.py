@@ -15,7 +15,8 @@ from mode_locker import Locker
 HOLDER = Path(__file__).with_name("lock_holder.py")
 # The programs of the two failing guards. The guard of a test is a file that the Locker starts as it starts the real one.
 FAILING_GUARD = "raise SystemExit(3)\n"
-STUCK_GUARD = "import signal\nsignal.pause()\n"
+# The stuck guard ends by itself 60 s after its start (SIGALRM), so no run leaves it for ever. The tests wait 0.5 s for it.
+STUCK_GUARD = "import signal\nsignal.alarm(60)\nsignal.pause()\n"
 WAIT_SECONDS = 30
 # The mode that each test folder has before the lock. It has group bits, so a guard that gives back a fixed 0o700 fails.
 SAVED_MODE = 0o750
