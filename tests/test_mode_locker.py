@@ -20,8 +20,9 @@ HOLDER = Path(__file__).with_name("lock_holder.py")
 FAILING_LINE = "failing guard: no mode back"
 FAILING_GUARD = f"import sys\nprint({FAILING_LINE!r}, file=sys.stderr)\nraise SystemExit(3)\n"
 # The stuck guard ends by itself 60 s after its start (SIGALRM), so no run leaves it for ever. It sets the default action of
-# SIGALRM first, because a child keeps the ignore of SIGALRM that its parent has. The tests wait 0.5 s for it.
-STUCK_GUARD = "import signal\nsignal.signal(signal.SIGALRM, signal.SIG_DFL)\nsignal.alarm(60)\nsignal.pause()\n"
+# SIGALRM and unblocks SIGALRM first, because a child keeps the ignore of SIGALRM that its parent has (a parent that ignores
+# it) and the signal mask of its parent (a parent that blocks it). The tests wait 0.5 s for it.
+STUCK_GUARD = "import signal\nsignal.signal(signal.SIGALRM, signal.SIG_DFL)\nsignal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})\nsignal.alarm(60)\nsignal.pause()\n"
 WAIT_SECONDS = 30
 # The mode that each test folder has before the lock. It has group bits, so a guard that gives back a fixed 0o700 fails.
 SAVED_MODE = 0o750
