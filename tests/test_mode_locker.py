@@ -54,6 +54,7 @@ def test_a_lock_starts_one_guard_in_a_session_of_its_own(tmp_path, locker):
     (guard,) = locker.guards
     assert guard.poll() is None
     assert os.getpgid(guard.pid) == guard.pid != os.getpgid(0)
+    assert os.getsid(guard.pid) == guard.pid != os.getsid(0)
     # The input pipe is the seam: the guard holds the mode until the test process closes it or dies.
     assert guard.stdin is not None and not guard.stdin.closed
 
