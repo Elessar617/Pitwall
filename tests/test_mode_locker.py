@@ -13,8 +13,10 @@ import pytest
 from mode_locker import Locker
 
 HOLDER = Path(__file__).with_name("lock_holder.py")
-# The programs of the two failing guards. The guard of a test is a file that the Locker starts as it starts the real one.
-FAILING_GUARD = "raise SystemExit(3)\n"
+# The programs of the two test doubles. The guard of a test is a file that the Locker starts as it starts the real one.
+# The failing guard writes one line to its standard error and exits 3. The message of restore holds that line.
+FAILING_LINE = "failing guard: no mode back"
+FAILING_GUARD = f"import sys\nprint({FAILING_LINE!r}, file=sys.stderr)\nraise SystemExit(3)\n"
 # The stuck guard ends by itself 60 s after its start (SIGALRM), so no run leaves it for ever. It sets the default action of
 # SIGALRM first, because a child keeps the ignore of SIGALRM that its parent has. The tests wait 0.5 s for it.
 STUCK_GUARD = "import signal\nsignal.signal(signal.SIGALRM, signal.SIG_DFL)\nsignal.alarm(60)\nsignal.pause()\n"
@@ -105,7 +107,7 @@ def test_restore_fails_loud_when_the_guard_exits_with_an_error(tmp_path):
     folder = _folder(tmp_path)
     locker = Locker(guard=guard)
     locker.lock(folder, DOUBLE_LOCK_MODE)
-    with pytest.raises(RuntimeError, match=re.escape(f"the lock guard of {folder} exited 3: ") + "$"):
+    with pytest.raises(RuntimeError, match=re.escape(f"the lock guard of {folder} exited 3: {FAILING_LINE}") + "$"):
         locker.restore()
     assert _mode(folder) == SAVED_MODE
 
