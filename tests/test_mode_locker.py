@@ -1,5 +1,6 @@
 """Tests for the Locker of tests/mode_locker.py: each lock has a guard that gives the mode back, also after a hard kill."""
 
+import gc
 import os
 import re
 import select
@@ -7,6 +8,7 @@ import signal
 import stat
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
@@ -66,10 +68,17 @@ def test_a_second_lock_raises_value_error_with_no_guard_and_no_mode_change(tmp_p
     (guard,) = locker.guards
     target = _folder(tmp_path, "other") if second == "another-path" else first
     before = _mode(target)
-    with pytest.raises(
-        ValueError, match=re.escape(f"the Locker holds one lock at a time, and {first} is locked already") + "$"
-    ):
-        locker.lock(target, 0o000)
+    # A second guard that nobody waits for gives a ResourceWarning when its Popen object goes. The record shows it under
+    # every warning filter, so this check does not depend on -W error.
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        with pytest.raises(
+            ValueError, match=re.escape(f"the Locker holds one lock at a time, and {first} is locked already") + "$"
+        ):
+            locker.lock(target, 0o000)
+        gc.collect()
+    unwaited = [str(note.message) for note in seen if issubclass(note.category, ResourceWarning)]
+    assert [text for text in unwaited if text.startswith("subprocess ")] == []
     assert _mode(target) == before
     assert locker.guards == (guard,)
 
