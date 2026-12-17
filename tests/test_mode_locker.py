@@ -20,6 +20,9 @@ STUCK_GUARD = "import signal\nsignal.alarm(60)\nsignal.pause()\n"
 WAIT_SECONDS = 30
 # The mode that each test folder has before the lock. It has group bits, so a guard that gives back a fixed 0o700 fails.
 SAVED_MODE = 0o750
+# A test double gives no mode back. The two tests that use one lock with a mode that keeps the owner bits, so a hard kill of the
+# test run in the lock window leaves a folder that pytest can delete.
+DOUBLE_LOCK_MODE = 0o700
 
 
 def _mode(path: Path) -> int:
@@ -98,7 +101,7 @@ def test_restore_fails_loud_when_the_guard_exits_with_an_error(tmp_path):
     guard.write_text(FAILING_GUARD, encoding="utf-8")
     folder = _folder(tmp_path)
     locker = Locker(guard=guard)
-    locker.lock(folder, 0o000)
+    locker.lock(folder, DOUBLE_LOCK_MODE)
     with pytest.raises(RuntimeError, match=re.escape(f"the lock guard of {folder} exited 3: ") + "$"):
         locker.restore()
     assert _mode(folder) == SAVED_MODE
@@ -109,7 +112,7 @@ def test_restore_stops_a_guard_that_does_not_end_and_fails_loud(tmp_path):
     guard.write_text(STUCK_GUARD, encoding="utf-8")
     folder = _folder(tmp_path)
     locker = Locker(guard=guard, wait_seconds=0.5)
-    locker.lock(folder, 0o000)
+    locker.lock(folder, DOUBLE_LOCK_MODE)
     (stuck,) = locker.guards
     with pytest.raises(
         RuntimeError,
