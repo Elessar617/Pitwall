@@ -92,6 +92,7 @@ def test_restore_stops_a_guard_that_does_not_end_and_fails_loud(tmp_path):
 
 def test_the_guard_gives_the_mode_back_after_a_hard_kill_of_the_lock_holder(tmp_path):
     folder = _folder(tmp_path)
+    # The holder runs without -I, because it imports mode_locker from its own folder.
     command = [sys.executable, str(HOLDER), str(folder), "0"]
     # The holder has its own session, so killing its process group does not reach this test. The guard of the holder
     # inherits the pipe of its output, so the end of that pipe is the end of the holder and of its guard.
