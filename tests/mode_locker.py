@@ -36,6 +36,8 @@ class Locker:
         if self._saved:
             held = self._saved[0][0]
             raise ValueError(f"the Locker holds one lock at a time, and {held} is locked already")  # noqa: TRY003 - one message
+        # The guard exits 2 for a relative path, and the lock would then have no guard. The guard and restore use this path.
+        path = path.absolute()
         saved = stat.S_IMODE(path.stat().st_mode)
         # A new session keeps the guard alive when something stops the process group of the test run.
         guard = subprocess.Popen(  # noqa: S603 - fixed program, and its arguments are a path and an octal number

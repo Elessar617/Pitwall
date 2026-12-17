@@ -65,6 +65,21 @@ def test_a_second_lock_raises_value_error_with_no_guard_and_no_mode_change(tmp_p
     assert locker.guards == (guard,)
 
 
+def test_a_lock_of_a_relative_path_gives_the_guard_and_the_restore_an_absolute_path(tmp_path, locker):
+    folder = _folder(tmp_path)
+    relative = Path(os.path.relpath(folder))
+    assert not relative.is_absolute()
+    locker.lock(relative, 0o000)
+    (guard,) = locker.guards
+    assert isinstance(guard.args, list)
+    assert Path(str(guard.args[3])).is_absolute()
+    assert Path(str(guard.args[3])).samefile(folder)
+    assert _mode(folder) == 0o000
+    locker.restore()
+    assert _mode(folder) == SAVED_MODE
+    assert guard.returncode == 0
+
+
 def test_restore_gives_the_mode_back_and_waits_for_the_guard(tmp_path, locker):
     folder = _folder(tmp_path)
     locker.lock(folder, 0o000)
