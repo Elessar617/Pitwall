@@ -17,6 +17,9 @@ class Locker:
     the test process ends, also by SIGKILL, because the kernel then closes the pipe that the guard reads. Without it a folder
     with no owner read bit stays, and pytest cannot delete it. A child of the test process that holds the write end of that
     pipe (a fork with no exec) delays the guard until the child ends.
+
+    One lock at a time: a second `lock` before `restore` raises ValueError, because the guards of two locks of one path give
+    the modes back in an order that the kernel picks. A link at the path is followed, as in the class before the guard.
     """
 
     def __init__(self, guard: Path = GUARD, wait_seconds: float = GUARD_WAIT_SECONDS) -> None:
@@ -30,6 +33,9 @@ class Locker:
         return tuple(guard for _, _, guard in self._saved)
 
     def lock(self, path: Path, mode: int) -> None:
+        if self._saved:
+            held = self._saved[0][0]
+            raise ValueError(f"the Locker holds one lock at a time, and {held} is locked already")  # noqa: TRY003 - one message
         saved = stat.S_IMODE(path.stat().st_mode)
         # A new session keeps the guard alive when something stops the process group of the test run.
         guard = subprocess.Popen(  # noqa: S603 - fixed program, and its arguments are a path and an octal number

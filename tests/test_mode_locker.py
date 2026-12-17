@@ -26,8 +26,8 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.stat().st_mode)
 
 
-def _folder(root: Path) -> Path:
-    folder = root / "held"
+def _folder(root: Path, name: str = "held") -> Path:
+    folder = root / name
     folder.mkdir()
     folder.chmod(SAVED_MODE)  # the mode that a lock saves does not depend on the umask
     return folder
@@ -48,6 +48,21 @@ def test_a_lock_starts_one_guard_in_a_session_of_its_own(tmp_path, locker):
     assert os.getpgid(guard.pid) == guard.pid != os.getpgid(0)
     # The input pipe is the seam: the guard holds the mode until the test process closes it or dies.
     assert guard.stdin is not None and not guard.stdin.closed
+
+
+@pytest.mark.parametrize("second", ["another-path", "the-same-path"])
+def test_a_second_lock_raises_value_error_with_no_guard_and_no_mode_change(tmp_path, locker, second):
+    first = _folder(tmp_path)
+    locker.lock(first, 0o000)
+    (guard,) = locker.guards
+    target = _folder(tmp_path, "other") if second == "another-path" else first
+    before = _mode(target)
+    with pytest.raises(
+        ValueError, match=re.escape(f"the Locker holds one lock at a time, and {first} is locked already") + "$"
+    ):
+        locker.lock(target, 0o000)
+    assert _mode(target) == before
+    assert locker.guards == (guard,)
 
 
 def test_restore_gives_the_mode_back_and_waits_for_the_guard(tmp_path, locker):
