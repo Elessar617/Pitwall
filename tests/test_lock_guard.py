@@ -17,6 +17,12 @@ GUARD = Path(lock_guard.__file__)
 WAIT_SECONDS = 30
 # A pipe holds 64 KiB. A blocking write of 1 MiB can end only after the reader has read at least 960 KiB of it.
 MEGABYTE = 1024 * 1024
+# The two saved modes of the tests below complement each other on the sticky bit and on 8 of the 9 permission bits, so a guard that
+# clears or sets one of these bits in the mode that it gives back fails a test. STICKY_MODE sets the sticky bit, the owner write and
+# search bits and the group read and search bits. COMPLEMENT_MODE sets the group write bit and the three other bits. Both keep the
+# owner read bit: pytest cannot delete a folder with no owner read bit, and a hard kill after the give-back leaves the saved mode.
+STICKY_MODE = 0o1750
+COMPLEMENT_MODE = 0o427
 
 BAD_ARGUMENTS = {
     "no-arguments": [],
@@ -90,13 +96,13 @@ def test_the_guard_keeps_the_mode_until_its_input_ends_and_then_gives_the_saved_
     folder.chmod(0o500)
     watched = _WatchedInput(folder)
     try:
-        code = lock_guard.main([str(folder), "700"], watched)
+        code = lock_guard.main([str(folder), format(COMPLEMENT_MODE, "o")], watched)
         after = _mode(folder)
     finally:
         folder.chmod(0o700)
     assert code == 0
     assert watched.modes == [0o500]
-    assert after == 0o700
+    assert after == COMPLEMENT_MODE
 
 
 def test_the_guard_program_gives_the_saved_mode_back_when_its_input_ends(tmp_path):
@@ -104,12 +110,12 @@ def test_the_guard_program_gives_the_saved_mode_back_when_its_input_ends(tmp_pat
     folder.mkdir()
     folder.chmod(0o500)
     try:
-        done = _run(str(folder), "750")
+        done = _run(str(folder), format(STICKY_MODE, "o"))
         after = _mode(folder)
     finally:
         folder.chmod(0o700)
     assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
-    assert after == 0o750
+    assert after == STICKY_MODE
 
 
 def test_the_guard_program_does_not_give_the_mode_back_before_it_has_read_its_input(
