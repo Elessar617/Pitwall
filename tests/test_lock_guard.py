@@ -20,6 +20,9 @@ WAIT_SECONDS = 30
 MEGABYTE = 1024 * 1024
 # The family of saved modes is in tests/saved_modes.py. The in-process test saves each mode of the family, so a swap of two mode
 # bits at the chmod of the guard fails a test. The program test saves STICKY_MODE, a mode with four octal digits.
+# The error-line test saves each mode of the family and the mode 700, so a swap of two mode bits at its error line fails a test.
+ERROR_LINE_MODES = (*FAMILY, 0o700)
+ERROR_LINE_IDS = tuple(format(mode, "04o") for mode in ERROR_LINE_MODES)
 
 BAD_ARGUMENTS = {
     "no-arguments": [],
@@ -144,20 +147,19 @@ def test_the_guard_program_ends_with_no_output_when_the_path_is_gone(tmp_path):
     assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
 
 
-def test_the_guard_program_reports_one_line_and_exits_1_when_the_mode_cannot_be_given_back(
-    tmp_path,
-):
+@pytest.mark.parametrize("saved", ERROR_LINE_MODES, ids=ERROR_LINE_IDS)
+def test_the_guard_program_reports_one_line_and_exits_1_when_the_mode_cannot_be_given_back(tmp_path, saved):
     parent = tmp_path / "parent"
     parent.mkdir()
     parent.chmod(0o444)
     target = parent / "child"
     try:
-        done = _run(str(target), "700")
+        done = _run(str(target), format(saved, "o"))
     finally:
         parent.chmod(0o700)
     assert (done.returncode, done.stdout) == (1, b"")
     assert done.stderr.decode().splitlines() == [
-        f"lock_guard: cannot give mode 700 back to {target}: Permission denied"
+        f"lock_guard: cannot give mode {saved:o} back to {target}: Permission denied"
     ]
 
 
