@@ -27,9 +27,10 @@ STUCK_GUARD = "import signal\nsignal.signal(signal.SIGALRM, signal.SIG_DFL)\nsig
 WAIT_SECONDS = 30
 # The mode that each test folder has before the lock. It has group bits, so a guard that gives back a fixed 0o700 fails.
 SAVED_MODE = 0o750
-# The family of saved modes is in tests/saved_modes.py. The hard-kill test saves STICKY_MODE (four octal digits), so a guard or a
-# Locker that keeps three digits fails. The restore test and the stuck-guard test save COMPLEMENT_MODE. The failing-guard test
-# saves each mode of the family, so a swap of two mode bits in the Locker fails a test at the points L, T and R.
+# The family of saved modes is in tests/saved_modes.py. The restore test (with the real guard) saves each mode of the family, so a swap
+# of two mode bits at the points L, F, M and G fails a test. The failing-guard test saves each mode of the family too (the points L, T
+# and R). The hard-kill test saves STICKY_MODE (four octal digits), so a guard or a Locker that keeps three digits fails. The
+# stuck-guard test saves COMPLEMENT_MODE.
 # A test double gives no mode back. The two tests that use one lock with a mode that keeps the owner bits, so a hard kill of the
 # test run in the lock window leaves a folder that pytest can delete.
 DOUBLE_LOCK_MODE = 0o700
@@ -101,17 +102,18 @@ def test_a_lock_of_a_relative_path_gives_the_guard_and_the_restore_an_absolute_p
     assert guard.returncode == 0
 
 
-def test_restore_gives_the_mode_back_and_waits_for_the_guard(tmp_path, locker):
-    folder = _folder(tmp_path, mode=COMPLEMENT_MODE)
+@pytest.mark.parametrize("saved", FAMILY, ids=FAMILY_IDS)
+def test_restore_gives_the_mode_back_and_waits_for_the_guard(tmp_path, locker, saved):
+    folder = _folder(tmp_path, mode=saved)
     locker.lock(folder, 0o000)
     (guard,) = locker.guards
     assert _mode(folder) == 0o000
     locker.restore()
-    assert _mode(folder) == COMPLEMENT_MODE
+    assert _mode(folder) == saved
     assert guard.returncode == 0
     assert locker.guards == ()
     locker.restore()
-    assert _mode(folder) == COMPLEMENT_MODE
+    assert _mode(folder) == saved
 
 
 @pytest.mark.parametrize("saved", FAMILY, ids=FAMILY_IDS)
