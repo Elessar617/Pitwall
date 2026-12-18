@@ -18,9 +18,9 @@ GUARD = Path(lock_guard.__file__)
 WAIT_SECONDS = 30
 # A pipe holds 64 KiB. A blocking write of 1 MiB can end only after the reader has read at least 960 KiB of it.
 MEGABYTE = 1024 * 1024
-# The family of saved modes is in tests/saved_modes.py. The in-process test saves each mode of the family, so a swap of two mode
-# bits at the chmod of the guard fails a test. The program test saves STICKY_MODE, a mode with four octal digits.
-# The error-line test saves each mode of the family and the mode 700, so a swap of two mode bits at its error line fails a test.
+# The family of saved modes is in tests/saved_modes.py. The in-process test saves each mode of the family (points G and M), and the
+# error-line test saves each mode of the family and the mode 700 (points M and E). The first program test saves STICKY_MODE, and two
+# more program tests pass the mode text 700. Each test sees the swaps of two mode bits at the points that it names.
 ERROR_LINE_MODES = (*FAMILY, 0o700)
 ERROR_LINE_IDS = tuple(format(mode, "04o") for mode in ERROR_LINE_MODES)
 
