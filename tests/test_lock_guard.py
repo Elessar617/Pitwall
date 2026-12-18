@@ -11,18 +11,15 @@ from pathlib import Path
 
 import lock_guard
 import pytest
+from saved_modes import FAMILY, FAMILY_IDS, STICKY_MODE
 
 GUARD = Path(lock_guard.__file__)
 # Each wait below ends when the program ends. The program ends as soon as its input ends, and the tests close it at once.
 WAIT_SECONDS = 30
 # A pipe holds 64 KiB. A blocking write of 1 MiB can end only after the reader has read at least 960 KiB of it.
 MEGABYTE = 1024 * 1024
-# The two saved modes of the tests below complement each other on the sticky bit and on 8 of the 9 permission bits, so a guard that
-# clears or sets one of these bits in the mode that it gives back fails a test. STICKY_MODE sets the sticky bit, the owner write and
-# search bits and the group read and search bits. COMPLEMENT_MODE sets the group write bit and the three other bits. Both keep the
-# owner read bit: pytest cannot delete a folder with no owner read bit, and a hard kill after the give-back leaves the saved mode.
-STICKY_MODE = 0o1750
-COMPLEMENT_MODE = 0o427
+# The family of saved modes is in tests/saved_modes.py. The in-process test saves each mode of the family, so a swap of two mode
+# bits at the chmod of the guard fails a test. The program test saves STICKY_MODE, a mode with four octal digits.
 
 BAD_ARGUMENTS = {
     "no-arguments": [],
@@ -88,21 +85,20 @@ def _run(*argv: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(command, input=b"", capture_output=True, timeout=WAIT_SECONDS, check=False)  # noqa: S603 - fixed program
 
 
-def test_the_guard_keeps_the_mode_until_its_input_ends_and_then_gives_the_saved_mode_back(
-    tmp_path,
-):
+@pytest.mark.parametrize("saved", FAMILY, ids=FAMILY_IDS)
+def test_the_guard_keeps_the_mode_until_its_input_ends_and_then_gives_the_saved_mode_back(tmp_path, saved):
     folder = tmp_path / "held"
     folder.mkdir()
     folder.chmod(0o500)
     watched = _WatchedInput(folder)
     try:
-        code = lock_guard.main([str(folder), format(COMPLEMENT_MODE, "o")], watched)
+        code = lock_guard.main([str(folder), format(saved, "o")], watched)
         after = _mode(folder)
     finally:
         folder.chmod(0o700)
     assert code == 0
     assert watched.modes == [0o500]
-    assert after == COMPLEMENT_MODE
+    assert after == saved
 
 
 def test_the_guard_program_gives_the_saved_mode_back_when_its_input_ends(tmp_path):
