@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from mode_locker import Locker
+from saved_modes import COMPLEMENT_MODE, FAMILY, FAMILY_IDS, STICKY_MODE
 
 HOLDER = Path(__file__).with_name("lock_holder.py")
 # The programs of the two test doubles. The guard of a test is a file that the Locker starts as it starts the real one.
@@ -26,15 +27,9 @@ STUCK_GUARD = "import signal\nsignal.signal(signal.SIGALRM, signal.SIG_DFL)\nsig
 WAIT_SECONDS = 30
 # The mode that each test folder has before the lock. It has group bits, so a guard that gives back a fixed 0o700 fails.
 SAVED_MODE = 0o750
-# The hard-kill test and the failing-guard test save a mode with four octal digits (the sticky bit), so a guard, a Locker or a
-# restore that keeps three digits fails. The stuck-guard test saves COMPLEMENT_MODE, so a constant in restore fails one of the two.
-STICKY_MODE = 0o1750
-# The complement of STICKY_MODE: it clears the sticky bit, the owner write and search bits and the group read and search bits, and it
-# sets the group write bit and the three other bits. Each of the 9 permission bits and the sticky bit is set in one of the two modes
-# and clear in the other, except the owner read bit. That bit is set in both: pytest cannot delete an empty folder with no owner read
-# bit, and a hard kill after restore leaves the saved mode. The restore test and the stuck-guard test save it, so a mask or an OR on
-# the saved mode fails a test with the real guard and a test with a test double.
-COMPLEMENT_MODE = 0o427
+# The family of saved modes is in tests/saved_modes.py. The hard-kill test saves STICKY_MODE (four octal digits), so a guard or a
+# Locker that keeps three digits fails. The restore test and the stuck-guard test save COMPLEMENT_MODE. The failing-guard test
+# saves each mode of the family, so a swap of two mode bits in the Locker fails a test at the points L, T and R.
 # A test double gives no mode back. The two tests that use one lock with a mode that keeps the owner bits, so a hard kill of the
 # test run in the lock window leaves a folder that pytest can delete.
 DOUBLE_LOCK_MODE = 0o700
@@ -119,15 +114,16 @@ def test_restore_gives_the_mode_back_and_waits_for_the_guard(tmp_path, locker):
     assert _mode(folder) == COMPLEMENT_MODE
 
 
-def test_restore_fails_loud_when_the_guard_exits_with_an_error(tmp_path):
+@pytest.mark.parametrize("saved", FAMILY, ids=FAMILY_IDS)
+def test_restore_fails_loud_when_the_guard_exits_with_an_error(tmp_path, saved):
     guard = tmp_path / "failing_guard.py"
     guard.write_text(FAILING_GUARD, encoding="utf-8")
-    folder = _folder(tmp_path, mode=STICKY_MODE)
+    folder = _folder(tmp_path, mode=saved)
     locker = Locker(guard=guard)
     locker.lock(folder, DOUBLE_LOCK_MODE)
     with pytest.raises(RuntimeError, match=re.escape(f"the lock guard of {folder} exited 3: {FAILING_LINE}") + "$"):
         locker.restore()
-    assert _mode(folder) == STICKY_MODE
+    assert _mode(folder) == saved
 
 
 def test_restore_stops_a_guard_that_does_not_end_and_fails_loud(tmp_path):
