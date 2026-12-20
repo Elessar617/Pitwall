@@ -3,6 +3,7 @@
 
 import shutil
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -75,12 +76,6 @@ def test_end_state_rows_full_table(excerpt_dir):
     assert rows == expected_rows
 
 
-class DummyPayload:
-    def __init__(self, **kwargs):
-        for k, v in kwargs.items():
-            setattr(self, k, v)
-
-
 def _check_equal_positions_order(drivers):
     """Check that drivers with equal positions sort by driver number."""
     from pitwall.openf1.replay import ReplayEvent
@@ -88,13 +83,13 @@ def _check_equal_positions_order(drivers):
     # 4. two drivers with equal position order by driver_number.
     ev_equal = [
         ReplayEvent(
-            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=1, position=2)
+            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=SimpleNamespace(driver_number=1, position=2)
         ),
         ReplayEvent(
-            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=2, position=2)
+            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=SimpleNamespace(driver_number=2, position=2)
         ),
         ReplayEvent(
-            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=3, position=1)
+            ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=SimpleNamespace(driver_number=3, position=1)
         ),
     ]
     state4 = fold_events(ev_equal)
@@ -122,7 +117,7 @@ def test_pure_helpers_edges():
     # 1. the fold returns new state objects (input state unmutated).
     state0 = fold_events([])
     ev1 = ReplayEvent(
-        ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=1, position=2)
+        ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=SimpleNamespace(driver_number=1, position=2)
     )
     state1 = fold_events([ev1], state0)
     assert state0[0] == {}
@@ -130,7 +125,7 @@ def test_pure_helpers_edges():
 
     # 2. events for a driver number absent from drivers produce no row.
     ev2 = ReplayEvent(
-        ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=DummyPayload(driver_number=99, position=1)
+        ts=datetime(2026, 6, 10, tzinfo=UTC), kind="position", payload=SimpleNamespace(driver_number=99, position=1)
     )
     state2 = fold_events([ev2], state1)
     rows2 = build_tower_rows(state2, drivers, [])
