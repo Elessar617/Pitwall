@@ -108,10 +108,12 @@ def test_pure_helpers_edges():
     from pitwall.openf1.models import SessionDriver
     from pitwall.openf1.replay import ReplayEvent
 
+    # The list is in descending driver order. A stable sort keeps the input order of equal keys,
+    # so a sort without the driver number fails checks 3 and 4.
     drivers = [
-        SessionDriver(driver_number=1, name_acronym="NOR", full_name="Lando Norris", team_name="McLaren"),
-        SessionDriver(driver_number=2, name_acronym="SAR", full_name="Logan Sargeant", team_name="Williams"),
         SessionDriver(driver_number=3, name_acronym="RIC", full_name="Daniel Ricciardo", team_name="RB"),
+        SessionDriver(driver_number=2, name_acronym="SAR", full_name="Logan Sargeant", team_name="Williams"),
+        SessionDriver(driver_number=1, name_acronym="NOR", full_name="Lando Norris", team_name="McLaren"),
     ]
 
     # 1. the fold returns new state objects (input state unmutated).
