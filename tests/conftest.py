@@ -12,6 +12,7 @@ from pitwall.cache.store import SeasonStore
 from pitwall.demo import demo_dir
 
 
+# std-waiver: W-20261220-001 (rule U8: the tests in this folder use the pytest fixture monkeypatch)
 @pytest.fixture(autouse=True)
 def _isolated_user_cache(tmp_path_factory, monkeypatch):
     """Point the user cache folder at a temporary folder, so that no test writes into the real one.

@@ -1,1 +1,13 @@
-[]
+[
+  {
+    "id": "W-20261220-001",
+    "rule_id": "U8",
+    "scope": "path:tests/**",
+    "reason": "The tests use the pytest fixture monkeypatch to replace parts of a program for the time of one test: the network, the clock, the start of other programs, the home folder, the output streams and the limits of a script. The code under test uses these parts directly. Without the fixture, src/ and scripts/ need extra parameters that only the tests use. pytest undoes each change at the end of the test. The exception covers only this fixture. It does not cover eval, exec, setattr or other reflection without the fixture.",
+    "evidence": "The repository owner approved the exception in the agent session on 2026-12-20. At commit f537494, the command `git grep -h monkeypatch -- tests` prints 320 lines, in 38 of the 168 Python files of tests/. The pattern of rule U8 (eval, exec, setattr, monkeypatch) has 0 matches in src/ and scripts/. The help text of the fixture in pytest 9.0.3 states that it undoes all changes.",
+    "requested_by": "Claude Code (orchestrator of iteration 39)",
+    "approved_by": "Elessar617 (repository owner)",
+    "approved_at": "2026-12-20",
+    "expires_at": "2027-12-19"
+  }
+]
