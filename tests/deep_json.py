@@ -23,6 +23,9 @@ def too_deep_list() -> list[Any]:
     A loop builds the list, so that a test can use it on Python 3.13 too. There json.loads refuses each text of such a
     depth. From Python 3.14 on, json.loads accepts more levels than str, so a JSON answer can hold a value that str
     cannot write.
+
+    Use it in the main thread only. Python 3.13 does not measure the stack, so there str of this list stops the whole
+    process in a thread with a stack of 2 MiB or less.
     """
     value: list[Any] = []
     # Bound: DEEP_LEVELS - 1 passes, one for each level around the innermost list.
