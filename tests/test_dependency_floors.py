@@ -8,7 +8,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "uv.lock"
 # The first release without the advisory (ship/docs/2026-12-03-dependency-audit.md).
-FIRST_FIXED = {"anyio": (4, 14, 2), "certifi": (2026, 10, 18), "urllib3": (2, 8, 0)}
+FIRST_FIXED = {
+    "anyio": (4, 14, 2),
+    "certifi": (2026, 10, 18),
+    "mkdocs-material": (9, 7, 7),
+    "pymdown-extensions": (11, 0, 1),
+    "urllib3": (2, 8, 0),
+}
 
 
 def release(version: str) -> tuple[int, ...]:

@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLISHER_ROW = re.compile(r"^ *\| ([A-Z][^|]*?) \| `([^`]+)` \|$", re.MULTILINE)
 BASH_BLOCK = re.compile(r"^ *```bash\n(.*?)^ *```$", re.DOTALL | re.MULTILINE)
 FILE_NAME = re.compile(r"`((?:[\w.-]+/)*[\w.-]+\.(?:md|py|toml|yml))`")
-AUDIT = "ship/docs/2026-12-03-dependency-audit.md"
+AUDIT = "ship/docs/2026-12-20-dependency-audit.md"
 
 
 def checklist() -> str:
