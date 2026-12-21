@@ -45,6 +45,7 @@
 ### Bad input
 
 - On Python 3.14 and 3.15, a very deep JSON value in the season data now shows `load failed`. Such a value in a recording shows `Replay unavailable`. Before, the screen stayed in its loading state and showed no error.
+- On Python 3.13, `--replay` with a folder that you cannot reach now gives the usage error `replay directory does not exist`. Before, Pitwall ended with a Python traceback.
 
 ### For contributors
 
