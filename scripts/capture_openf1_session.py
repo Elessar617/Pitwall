@@ -133,6 +133,17 @@ def print_plan(session_key: int, date_start: str, date_end: str, drivers_str: st
 class NoRedirects(urllib.request.HTTPRedirectHandler):
     """Follow no redirect. Each redirect is the answer, and urllib raises an HTTPError of its code without a read of the body."""
 
+    def http_error_302(self, req, fp, code, msg, headers):
+        try:
+            return super().http_error_302(req, fp, code, msg, headers)
+        except ValueError:
+            # Failure mode: urllib cannot parse the target. Its error does not hold the answer, so only this line can close it.
+            fp.close()
+            raise
+
+    # urllib calls the method of the code, and the base class binds each name to its own function.
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 

@@ -36,17 +36,23 @@ def answer(url: str, code: int, location: str | None = None, body: bytes | io.By
 
 
 class FakeHttps(urllib.request.HTTPSHandler):
-    """Answers each https URL from a table of (code, location, body). An URL not in the table gets 200 and []. It makes no connection."""
+    """Answers each https URL from a table of (code, location, body). An URL not in the table gets 200 and []. It makes no connection.
+
+    `given` keeps each answer alive. An answer that Python deletes closes its body, so without `given` a test could not tell
+    if the script closed it.
+    """
 
     def __init__(self, table: dict[str, tuple[int, str | None, bytes | io.BytesIO]]) -> None:
         super().__init__()
         self.table = table
         self.seen: list[str] = []
+        self.given: list[addinfourl] = []
 
     def https_open(self, req):
         self.seen.append(req.full_url)
         code, location, body = self.table.get(req.full_url, (200, None, b"[]"))
-        return answer(req.full_url, code, location, body)
+        self.given.append(answer(req.full_url, code, location, body))
+        return self.given[-1]
 
 
 class FakeHttp(urllib.request.HTTPHandler):
@@ -130,10 +136,24 @@ def test_a_redirect_is_a_gap_with_its_status(monkeypatch):
     assert cap.fetch_rows(client, URL) == (None, "HTTP 308")
 
 
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_the_answer_with_a_redirect_target_that_cannot_be_parsed_is_closed_and_not_read(monkeypatch, code):
+    body = CountingBody(b"x" * 1000)
+    install(monkeypatch, {URL: (code, "https://[", body)})
+
+    status, _headers, _body = cap.real_fetch(URL, TIMEOUT_S)
+
+    assert status == 0
+    assert body.reads == 0
+    assert body.closed
+
+
 @pytest.mark.parametrize("location", ["https://[", "//["])
 def test_a_redirect_target_that_cannot_be_parsed_is_status_0(monkeypatch, location):
-    install(monkeypatch, {URL: (302, location, b"")})
+    https, _http = install(monkeypatch, {URL: (302, location, b"")})
     client = cap.RateLimitedClient(cap.real_fetch, lambda seconds: None, lambda: 0.0)
 
     assert cap.real_fetch(URL, TIMEOUT_S)[0] == 0
     assert cap.fetch_rows(client, URL) == (None, "transport error")
+    # One answer for the call of real_fetch, and one for each attempt of the client.
+    assert [given.closed for given in https.given] == [True] * (1 + cap.MAX_ATTEMPTS)
