@@ -3,18 +3,20 @@
 import argparse
 import ast
 import contextlib
+import io
 import os
 import sys
 from pathlib import Path
 
 import pytest
 import schedule_feed_recorder as sched
+from schedule_feed_fakes import World, closed_stringio, no_real_world  # noqa: F401 - pytest finds the fixture by name
 
 import pitwall.jobio as jobio
 
 
 def test_the_scheduler_uses_the_output_helpers_of_pitwall_jobio():
-    names = ("write_stderr", "Output", "open_without_waiting", "point_at_null_device")
+    names = ("hide_closed_stdout", "write_stderr", "Output", "open_without_waiting", "point_at_null_device")
 
     assert [getattr(sched, name) is getattr(jobio, name) for name in names] == [True] * len(names)
 
@@ -45,6 +47,44 @@ def test_whole_number_takes_ascii_digits_in_its_range_only(text, expected):
             check(text)
     else:
         assert check(text) == expected
+
+
+def closed_file() -> io.TextIOBase:
+    with Path(os.devnull).open("w", encoding="utf-8") as stream:
+        return stream
+
+
+def detached_stream() -> io.TextIOBase:
+    """A stream without its buffer: each use raises ValueError, also the read of `closed`."""
+    stream = io.TextIOWrapper(io.BytesIO())
+    stream.detach()
+    return stream
+
+
+CLOSED_STREAMS = {"closed-file": closed_file, "closed-stream": closed_stringio, "detached-stream": detached_stream}
+# Each variable that decides the color before argparse of Python 3.14 asks stdout if it is a terminal.
+COLOR_VARIABLES = ("PYTHON_COLORS", "NO_COLOR", "FORCE_COLOR", "TERM")
+
+
+@pytest.mark.usefixtures("no_real_world")
+@pytest.mark.parametrize(("argv", "code"), [(["--help"], 0), (["frobnicate"], 2)], ids=["help", "bad-argument"])
+@pytest.mark.parametrize("make_stdout", CLOSED_STREAMS.values(), ids=CLOSED_STREAMS.keys())
+@pytest.mark.parametrize("program", ["main", "refresh"])
+def test_a_job_program_with_a_closed_stdout_answers_on_stderr(
+    tmp_path, capsys, monkeypatch, program, make_stdout, argv, code
+):
+    for name in COLOR_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    stdout = make_stdout()
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    with pytest.raises(SystemExit) as done:
+        getattr(World(tmp_path), program)(*argv)
+
+    assert done.value.code == code
+    assert "usage: " in capsys.readouterr().err
+    # The run after the parser meets the closed stream itself, and `Output` marks it.
+    assert sys.stdout is stdout
 
 
 def test_the_null_device_helper_leaves_a_descriptor_open_when_the_null_device_gets_the_same_number():

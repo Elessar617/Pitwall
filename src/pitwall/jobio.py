@@ -1,7 +1,7 @@
-"""Helpers that the job programs share: stderr text, JSON rows on stdout, a safe open for a job file and a count check.
+"""Helpers that the job programs share: stderr text, JSON rows on stdout, a safe open, a count check and a stdout guard.
 
 A job program runs under `python -I`, so a module that it imports from this package must import the standard library
-only. The scheduler and the refresh script use these five names, and a closed stdout or stderr never stops a run.
+only. The scheduler and the refresh script use these six names, and a closed stdout or stderr never stops a run.
 """
 
 import argparse
@@ -12,6 +12,20 @@ import re
 import sys
 from collections.abc import Callable
 from typing import Any
+
+
+def hide_closed_stdout() -> contextlib.AbstractContextManager[None]:
+    """Return a context in which a closed `sys.stdout` is None, as Python sets it when descriptor 1 is closed at the start.
+
+    argparse runs in this context. Python 3.14 asks stdout if it is a terminal while it builds a parser, and a closed
+    stream raises ValueError there, before the first job. For None it asks nothing, and the help goes to stderr.
+    After the context the stream is back, so `Output` meets the closed stream and marks the output as closed.
+    """
+    try:
+        closed = getattr(sys.stdout, "closed", False)
+    except ValueError:  # A detached stream cannot give its state, and it takes no text.
+        closed = True
+    return contextlib.redirect_stdout(None) if closed else contextlib.nullcontext()
 
 
 def write_stderr(text: str) -> None:

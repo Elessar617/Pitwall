@@ -49,7 +49,14 @@ from pitwall.api.jolpica import JolpicaClient
 from pitwall.errors import JolpicaError, JolpicaHttpError
 from pitwall.feedsource.sessions import LEAD_S, SESSION_KINDS
 from pitwall.jobfile import MAX_JOB_BYTES, PLIST_MODE, can_run, read_job_bytes, replace_file, time_fields_fit
-from pitwall.jobio import Output, open_without_waiting, point_at_null_device, whole_number, write_stderr
+from pitwall.jobio import (
+    Output,
+    hide_closed_stdout,
+    open_without_waiting,
+    point_at_null_device,
+    whole_number,
+    write_stderr,
+)
 from pitwall.models import Race
 
 PROGRAM = "schedule_feed_recorder"
@@ -769,7 +776,8 @@ def main(argv: Sequence[str] | None = None, env: Env | None = None) -> int:
     KeyboardInterrupt and SystemExit are not Exceptions, so they pass through with no exit code of the table.
     A command that finished while its output was closed gives EXIT_OUTPUT, unless it gave a code that is not 0.
     """
-    args = parse_args(sys.argv[1:] if argv is None else argv)
+    with hide_closed_stdout():
+        args = parse_args(sys.argv[1:] if argv is None else argv)
     if env is None and sys.platform != "darwin":
         _say("launchd is a macOS service, this system is not macOS")
         return EXIT_USAGE

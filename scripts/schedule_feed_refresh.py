@@ -378,7 +378,8 @@ def main(argv: Sequence[str] | None = None, env: sched.Env | None = None) -> int
     KeyboardInterrupt and SystemExit are not Exceptions, so they pass through with no exit code of the table.
     A command that finished while its output was closed gives EXIT_OUTPUT, unless it gave a code that is not 0.
     """
-    args = parse_args(sys.argv[1:] if argv is None else argv)
+    with sched.hide_closed_stdout():
+        args = parse_args(sys.argv[1:] if argv is None else argv)
     if env is None and sys.platform != "darwin":
         _say("launchd is a macOS service, this system is not macOS")
         return sched.EXIT_USAGE
