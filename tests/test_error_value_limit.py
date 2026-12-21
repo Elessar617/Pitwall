@@ -1,14 +1,22 @@
-"""A network value in a parse error text is cut to 200 characters."""
+"""A network value in a parse error text is cut to 200 characters. A value too deep for a text has a fixed text."""
 
 import json
 from collections.abc import Callable
 from typing import Any
 
 import pytest
+from deep_json import too_deep_list
 
 from pitwall import errors
 from pitwall.errors import DataParseError
-from pitwall.models import coerce_float, coerce_int, coerce_position, coerce_required_string, parse_drivers
+from pitwall.models import (
+    coerce_float,
+    coerce_int,
+    coerce_position,
+    coerce_required_string,
+    parse_drivers,
+    parse_races,
+)
 from pitwall.openf1.errors import OpenF1DataError
 from pitwall.openf1.models import parse_drivers as parse_openf1_drivers
 
@@ -16,6 +24,8 @@ DEEP_LEVELS = 9000
 # Measured: the longest value that a coerce path echoes from a real answer has 173 characters.
 LONGEST_REAL_VALUE = 173
 MAX_TEXT = 300
+# The text that stands for a value that str and repr refuse with RecursionError.
+TOO_DEEP_TEXT = "<nested too deep>"
 
 
 def deep_list() -> Any:
@@ -45,6 +55,11 @@ BUILDERS: dict[str, tuple[Callable[[Any], DataParseError], str, str]] = {
         "",
     ),
     "dob": (lambda v: DataParseError.malformed_dob(v), "Malformed dateOfBirth: '", "'"),
+    "pagination": (
+        lambda v: DataParseError.pagination_overflow(v, 5),
+        "Pagination overflow: MRData total (",
+        ") exceeds returned records (5)",
+    ),
 }
 
 
@@ -97,30 +112,57 @@ def test_a_value_nested_9000_levels_gives_a_text_of_at_most_300_characters(build
     assert len(str(make(deep_list()))) <= MAX_TEXT
 
 
+@pytest.mark.parametrize("builder", sorted(BUILDERS))
+def test_a_value_that_is_too_deep_for_a_text_shows_as_a_fixed_text(builder: str) -> None:
+    make, head, tail = BUILDERS[builder]
+
+    assert str(make(too_deep_list())) == head + TOO_DEEP_TEXT + tail
+
+
 def test_a_date_of_birth_of_100000_characters_gives_a_text_of_at_most_300_characters() -> None:
     assert len(str(DataParseError.malformed_dob("9" * 100000))) <= MAX_TEXT
 
 
-def parse_bad_driver_name() -> None:
-    row = {"driver_number": 1, "name_acronym": deep_list(), "full_name": "n", "team_name": "t"}
+def parse_driver_name(value: Any) -> None:
+    row = {"driver_number": 1, "name_acronym": value, "full_name": "n", "team_name": "t"}
     parse_openf1_drivers([row])
 
 
-CALLERS: dict[str, Callable[[], object]] = {
-    "coerce_int": lambda: coerce_int(deep_list(), "n"),
-    "coerce_float": lambda: coerce_float(deep_list(), "n"),
-    "coerce_position": lambda: coerce_position(deep_list()),
-    "coerce_required_string": lambda: coerce_required_string(deep_list(), "n"),
-    "openf1_driver": parse_bad_driver_name,
+CALLERS: dict[str, Callable[[Any], object]] = {
+    "coerce_int": lambda v: coerce_int(v, "n"),
+    "coerce_float": lambda v: coerce_float(v, "n"),
+    "coerce_position": coerce_position,
+    "coerce_required_string": lambda v: coerce_required_string(v, "n"),
+    "openf1_driver": parse_driver_name,
 }
 
 
+@pytest.mark.parametrize("make_value", [deep_list, too_deep_list])
 @pytest.mark.parametrize("caller", sorted(CALLERS))
-def test_each_caller_gives_a_short_text_for_a_deep_value(caller: str) -> None:
+def test_each_caller_gives_a_short_text_for_a_deep_value(caller: str, make_value: Callable[[], Any]) -> None:
     with pytest.raises((DataParseError, OpenF1DataError)) as raised:
-        CALLERS[caller]()
+        CALLERS[caller](make_value())
 
     assert len(str(raised.value)) <= MAX_TEXT
+
+
+# The parser joins the date and the time to one text before it reads them, so each of the two has its own case.
+RACE_FIELDS = {
+    "round": f"Malformed integer value for field 'round': {TOO_DEEP_TEXT}",
+    "date": f"Malformed datetime for field 'start': {TOO_DEEP_TEXT}T04:00:00Z",
+    "time": f"Malformed datetime for field 'start': 2026-03-08T{TOO_DEEP_TEXT}",
+}
+
+
+@pytest.mark.parametrize("field", sorted(RACE_FIELDS))
+def test_a_race_field_that_is_too_deep_for_a_text_is_a_data_parse_error(jolpica_payload, field: str) -> None:
+    payload = jolpica_payload("races")
+    payload["MRData"]["RaceTable"]["Races"][0][field] = too_deep_list()
+
+    with pytest.raises(DataParseError) as raised:
+        parse_races(payload)
+
+    assert str(raised.value) == RACE_FIELDS[field]
 
 
 def test_a_long_date_of_birth_gives_a_short_text() -> None:

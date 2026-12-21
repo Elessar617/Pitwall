@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from pitwall.errors import DataParseError
+from pitwall.errors import DataParseError, value_text
 
 
 @dataclass(frozen=True)
@@ -181,7 +181,9 @@ def coerce_required_string(val: Any, field_name: str) -> str:
 
 def parse_utc_datetime(date_str: str, time_str: str, field_name: str) -> datetime.datetime:
     """Combine date and time strings to form a tz-aware UTC datetime."""
-    val = f"{date_str}T{time_str}"
+    # Assumption: a JSON answer can hold any type here. The fixed text of a value that is too deep is no date, so
+    # fromisoformat refuses it.
+    val = f"{value_text(date_str)}T{value_text(time_str)}"
     try:
         dt = datetime.datetime.fromisoformat(val)
         # astimezone raises OverflowError when the UTC value falls outside the years 1 to 9999.
