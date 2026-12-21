@@ -26,9 +26,9 @@ and the current session time, and grows to fill a wide terminal.
 ## Team colours
 
 Driver codes in the tower and markers on the map are tinted with each team's
-real colour, straight from the OpenF1 drivers feed — McLaren papaya, Ferrari
-red, Mercedes teal. Drivers without a published colour fall back to the
-default text style instead of breaking the row.
+real colour, straight from the timing data — McLaren papaya, Ferrari red,
+Mercedes teal. Drivers without a published colour fall back to the default
+text style instead of breaking the row.
 
 ## Battle views
 
