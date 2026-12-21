@@ -136,7 +136,8 @@ def _check_checkout(host: sched.Host) -> None:
         (_scheduler(host), f"no scheduler at {_scheduler(host)}, the checkout is incomplete"),
     )
     for path, text in problems:
-        if not path.exists():
+        # Not `Path.exists`: in Python 3.13 it raises PermissionError for a path that the user cannot reach.
+        if not os.path.exists(path):
             raise sched.UsageError(text)
 
 

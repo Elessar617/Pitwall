@@ -1,6 +1,7 @@
 """Tests for scripts/make_f1feed_fixture.py on small made-up recordings."""
 
 import json
+import sys
 from pathlib import Path
 
 import make_f1feed_fixture as mod
@@ -205,6 +206,36 @@ def test_verdict_on_a_small_recording_reports_failure(tmp_path, capsys):
     assert capsys.readouterr().out.rstrip().endswith("MATCH VERDICT: FAILURE")
 
 
+# The merge makes one call for each level, so a change with this many levels is past the recursion limit. json.loads
+# reads the text on each Python version: the lowest limit of json.loads is about 10,000 levels, in Python 3.13.
+TOO_MANY_LEVELS = sys.getrecursionlimit()
+# A topic and a change for each error that a readable record can raise in the merge or in the count of the pinned values.
+UNUSABLE_CHANGES = {
+    "too-deep": ("Deep", '{"a":' * TOO_MANY_LEVELS + "1" + "}" * TOO_MANY_LEVELS),
+    "topic-is-a-text": ("RaceControlMessages", '"text"'),
+    "index-below-zero": ("RaceControlMessages", '{"Messages":{"-1":{}}}'),
+    "index-above-the-limit": ("RaceControlMessages", '{"Messages":{"2000":{}}}'),
+    "index-of-20-digits": ("RaceControlMessages", '{"Messages":{"99999999999999999999":{}}}'),
+}
+
+
+@pytest.mark.parametrize(("topic", "change"), UNUSABLE_CHANGES.values(), ids=UNUSABLE_CHANGES)
+def test_verdict_reports_failure_for_a_change_that_it_cannot_merge(tmp_path, capsys, topic, change):
+    raw = tmp_path / "raw.txt"
+    line = feed(topic, "CHANGE").replace('"CHANGE"', change)
+    # The committed recording alone gives SUCCESS, so this one line is the only cause of the failure.
+    raw.write_bytes(FIXTURE.read_bytes() + f"{line}\n".encode())
+
+    code = mod.main([str(raw), "--verdict"])
+
+    shown = capsys.readouterr()
+    *pinned, last = shown.out.splitlines()
+    assert code == 1
+    assert shown.err == ""
+    assert [value.rsplit("=", 1)[1] for value in pinned] == ["missing"] * 6
+    assert last == "MATCH VERDICT: FAILURE"
+
+
 def test_verdict_does_not_write_the_output_file(tmp_path):
     raw = tmp_path / "raw.txt"
     raw.write_text("\n".join(raw_lines()) + "\n", encoding="utf-8")
@@ -234,9 +265,18 @@ def test_derive_merges_lists_with_gaps_and_deleted_keys():
     assert derived["topics"] == 2
 
 
+def test_derive_merges_the_last_index_below_the_limit():
+    lines = [
+        "{}",
+        json.dumps({"type": 3, "result": {"RaceControlMessages": {"Messages": []}}}),
+        feed("RaceControlMessages", {"Messages": {"1999": {"m": 1999}}}),
+    ]
+
+    assert mod.derive(lines)["RaceControlMessages.Messages items"] == 2000
+
+
 def test_the_main_entry_runs_as_a_script(tmp_path):
     import runpy
-    import sys
 
     raw = tmp_path / "raw.txt"
     raw.write_text("\n".join(raw_lines()) + "\n", encoding="utf-8")

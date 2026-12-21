@@ -1,4 +1,7 @@
+import os
+
 import pytest
+from mode_locker import Locker
 
 import pitwall
 from pitwall.cli import build_app, main, parse_args
@@ -131,6 +134,42 @@ def test_replay_flags_nonexistent_dir(capsys):
     assert exc_info.value.code == 2
     captured = capsys.readouterr()
     assert "nonexistent_directory_12345" in captured.err
+
+
+@pytest.fixture
+def locker():
+    assert os.geteuid() != 0, "a root user ignores mode bits, so a test with a locked folder cannot run as root"
+    changer = Locker()
+    yield changer
+    changer.restore()
+
+
+def _assert_no_replay_folder(replay, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        parse_args(["--replay", str(replay)])
+
+    assert exc_info.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1] == f"pitwall: error: replay directory does not exist: {replay}"
+
+
+def test_replay_refuses_a_folder_in_a_folder_that_the_user_cannot_enter(capsys, tmp_path, locker):
+    replay = tmp_path / "locked" / "replay"
+    replay.mkdir(parents=True)
+    locker.lock(replay.parent, 0o000)
+
+    _assert_no_replay_folder(replay, capsys)
+
+
+def test_replay_refuses_a_folder_name_above_the_name_limit(capsys, tmp_path):
+    # The limit is 255 bytes for one name, so the stat of this folder fails, and not with "not found".
+    _assert_no_replay_folder(tmp_path / ("a" * 300), capsys)
+
+
+def test_replay_refuses_a_file(capsys, tmp_path):
+    replay = tmp_path / "recording.txt"
+    replay.write_text("")
+
+    _assert_no_replay_folder(replay, capsys)
 
 
 def test_replay_speed_out_of_bounds(capsys, tmp_path):

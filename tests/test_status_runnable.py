@@ -15,6 +15,7 @@ import schedule_feed_refresh as refresh
 from schedule_feed_fakes import (  # noqa: F401 - pytest finds the fixture by name
     World,
     at,
+    locked_folder,
     make_race,
     no_real_world,
 )
@@ -79,22 +80,6 @@ def rewrite(
     plist = plistlib.loads(path.read_bytes())
     change(plist)
     path.write_bytes(plistlib.dumps(plist, fmt=fmt))
-
-
-@contextlib.contextmanager
-def locked_folder(path: Path) -> Iterator[Path]:
-    """A new empty folder with mode 0600, so a stat below it fails with errno 13.
-
-    The folder keeps the owner read bit, because `rm_rf` of pytest must open a folder to delete it. A hard kill skips
-    `finally`, and pytest then cannot delete a folder with mode 000 or 0200. The folder must stay empty: with no search bit
-    pytest cannot remove an entry of it. The mode is 0700 again after the `with` block.
-    """
-    path.mkdir()
-    path.chmod(0o600)
-    try:
-        yield path
-    finally:
-        path.chmod(0o700)
 
 
 @contextlib.contextmanager

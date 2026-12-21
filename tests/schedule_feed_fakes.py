@@ -1,11 +1,12 @@
 """Fakes of the feed recorder scheduler tests: a fixed clock and zone, a race maker and the guard against the real world."""
 
+import contextlib
 import io
 import os
 import plistlib
 import socket
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -54,6 +55,22 @@ def make_race(season: int = 2026, round_number: int = 23, name: str = "Stub Gran
 def abu_dhabi_weekend() -> Race:
     """The race weekend of the SPEC examples (season 2026, round 23)."""
     return make_race(fp1=at(4, 9, 30), fp2=at(4, 13), fp3=at(5, 10, 30), qualifying=at(5, 14), start=at(6, 13))
+
+
+@contextlib.contextmanager
+def locked_folder(path: Path) -> Iterator[Path]:
+    """A new empty folder with mode 0600, so a stat below it fails with errno 13.
+
+    The folder keeps the owner read bit, because `rm_rf` of pytest must open a folder to delete it. A hard kill skips
+    `finally`, and pytest then cannot delete a folder with mode 000 or 0200. The folder must stay empty: with no search bit
+    pytest cannot remove an entry of it. The mode is 0700 again after the `with` block.
+    """
+    path.mkdir()
+    path.chmod(0o600)
+    try:
+        yield path
+    finally:
+        path.chmod(0o700)
 
 
 def _refuse(name: str):
