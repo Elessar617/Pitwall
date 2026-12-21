@@ -30,6 +30,8 @@ KEPT_PINGS = 3
 KEPT_TIMING = 200
 HEADER_LINES = 2
 TIMING_TOPIC = "TimingData"
+# The longest list of the recording has 108 items. The merge of the app has the same limit.
+MAX_LIST_ITEMS = 2_000
 
 # Pinned values of the Practice 2 fixture. The script derives each one from the lines with its own loop.
 EXPECTED = {
@@ -127,6 +129,9 @@ def _merge(old: Any, change: Any) -> Any:
         merged = list(old)
         for key in sorted((str(name) for name in change), key=int):
             index = int(key)
+            # Bound: the list has at most MAX_LIST_ITEMS items. A list for an index of 10 digits needs 80 GB of memory.
+            if not 0 <= index < MAX_LIST_ITEMS:
+                raise IndexError(index)
             merged.extend([None] * (index + 1 - len(merged)))
             merged[index] = _merge(merged[index], change[key])
         return merged
@@ -166,7 +171,9 @@ def verdict(lines: list[str]) -> tuple[list[str], bool]:
     """Return the report lines (expected and derived for each pinned value) and whether all of them match."""
     try:
         derived = derive(lines)
-    except (KeyError, IndexError, TypeError, ValueError):
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError, RecursionError):
+        # A change that the merge cannot use leaves each value missing, so the verdict is FAILURE.
+        # The recursion limit is the bound for the depth of `_merge`.
         derived = {}
     report = [f"{name}: expected={want} derived={derived.get(name, 'missing')}" for name, want in EXPECTED.items()]
     matched = all(derived.get(name) == want for name, want in EXPECTED.items())
