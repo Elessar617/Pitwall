@@ -48,22 +48,32 @@ def test_the_job_file_module_imports_only_the_standard_library_and_pitwall_jobio
     assert all(name.split(".")[0] in sys.stdlib_module_names or name == "pitwall.jobio" for name in modules)
 
 
-def after_the_scratch_file_closes(monkeypatch: pytest.MonkeyPatch, act: Callable[[Path], None]) -> None:
-    """Call `act` with the path of the scratch file, directly after replace_file closes it."""
-    make = tempfile.NamedTemporaryFile
+def when_the_scratch_file_is(moment: str, act: Callable[[Path], None], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Call `act` with the path of the scratch file, directly after replace_file makes it or directly after the close."""
+    make, open_descriptor = tempfile.mkstemp, os.fdopen
+    scratch_files: list[Path] = []
+
+    def make_then_act(**options: Any) -> tuple[int, str]:
+        descriptor, name = make(**options)
+        scratch_files.append(Path(name))
+        if moment == "made":
+            act(scratch_files[0])
+        return descriptor, name
 
     @contextlib.contextmanager
-    def closed_then_act(**options: Any) -> Iterator[Any]:
-        with make(**options) as handle:
+    def close_then_act(descriptor: int, mode: str) -> Iterator[Any]:
+        with open_descriptor(descriptor, mode) as handle:
             yield handle
-        act(Path(handle.name))
+        if moment == "closed":
+            act(scratch_files[0])
 
-    monkeypatch.setattr(jobfile.tempfile, "NamedTemporaryFile", closed_then_act)
+    monkeypatch.setattr(jobfile.tempfile, "mkstemp", make_then_act)
+    monkeypatch.setattr(jobfile.os, "fdopen", close_then_act)
 
 
 def test_replace_file_makes_its_scratch_file_next_to_the_target_and_not_as_a_plist(tmp_path, monkeypatch):
     scratch_files: list[Path] = []
-    after_the_scratch_file_closes(monkeypatch, scratch_files.append)
+    when_the_scratch_file_is("made", scratch_files.append, monkeypatch)
 
     jobfile.replace_file(tmp_path / "job.plist", b"new", "job")
 
@@ -72,19 +82,26 @@ def test_replace_file_makes_its_scratch_file_next_to_the_target_and_not_as_a_pli
     assert (tmp_path / "job.plist").read_bytes() == b"new"
 
 
-def test_replace_file_keeps_the_mode_of_a_file_when_a_link_to_it_takes_the_scratch_name(tmp_path, monkeypatch):
+@pytest.mark.parametrize("make_link", [Path.symlink_to, Path.hardlink_to], ids=["symlink", "hard-link"])
+@pytest.mark.parametrize("moment", ["made", "closed"])
+def test_replace_file_keeps_the_mode_of_a_file_when_a_link_to_it_takes_the_scratch_name(
+    tmp_path, monkeypatch, moment, make_link
+):
     private = tmp_path / "private"
     private.write_text("keep me\n")
     private.chmod(0o600)
+    links: list[Path] = []
 
     def put_a_link(scratch: Path) -> None:
         scratch.unlink()
-        scratch.symlink_to(private)
+        make_link(scratch, private)
+        links.append(scratch)
 
-    after_the_scratch_file_closes(monkeypatch, put_a_link)
+    when_the_scratch_file_is(moment, put_a_link, monkeypatch)
 
     jobfile.replace_file(tmp_path / "out", b"new", "job")
 
+    assert len(links) == 1
     assert stat.S_IMODE(private.stat().st_mode) == 0o600
     assert private.read_text() == "keep me\n"
 
