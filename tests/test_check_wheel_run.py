@@ -288,6 +288,13 @@ def test_the_uv_steps_use_the_real_environment_and_the_checkout(capsys):
     assert uv_calls[0].cwd == ROOT
 
 
+def test_the_wheel_goes_into_an_environment_of_the_python_that_runs_the_check(capsys):
+    _, _, _, runner = _run(capsys)
+
+    venv_call = next(call for call in runner.calls if call.step == "venv")
+    assert venv_call.args[:4] == ["uv", "venv", "--python", f"{sys.version_info.major}.{sys.version_info.minor}"]
+
+
 def test_main_never_starts_a_process_with_a_fake_runner(capsys, monkeypatch):
     def fail(*args, **kwargs):
         pytest.fail("subprocess.run was called")

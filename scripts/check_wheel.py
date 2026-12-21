@@ -27,7 +27,8 @@ DIST_NAME = "pitwall-f1"
 DIST_FILE_NAME = "pitwall_f1"
 PACKAGE = "pitwall"
 COMMANDS = ("pitwall", "pitwall-f1")
-PYTHON_VERSION = "3.13"
+# The Python that runs this script, so each job of the CI matrix checks the wheel on its own version.
+PYTHON_VERSION = f"{sys.version_info.major}.{sys.version_info.minor}"
 RECORDING = f"{PACKAGE}/demo_data/1285_11291_excerpt"
 RECORDING_FILES = tuple(
     f"{RECORDING}/{name}.json"
