@@ -1,10 +1,14 @@
-"""The CI workflow runs the wheel check after the build, and it keeps its gates."""
+"""The CI workflow runs the wheel check after the build, it keeps its gates, and it runs them on each Python version."""
 
 import re
 from pathlib import Path
 
+from workflow_text import split_jobs
+
 CI_FILE = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
 STEP_START = re.compile(r"^      - ", re.MULTILINE)
+# The one expression of the file. Its values stand in the file itself, so no event and no person sets them.
+PYTHON_OF_THE_JOB = "UV_PYTHON: ${{ matrix.python-version }}"
 
 
 def _steps() -> list[tuple[str, str]]:
@@ -41,5 +45,16 @@ def test_ci_keeps_the_coverage_test_step():
 def test_ci_has_no_event_expression_in_a_run_command():
     text = CI_FILE.read_text(encoding="utf-8")
 
-    assert "${{" not in text
-    assert all("github.event" not in run for _, run in _steps())
+    assert [line.strip() for line in text.splitlines() if "${{" in line] == [PYTHON_OF_THE_JOB]
+    assert all("${{" not in run and "github.event" not in run for _, run in _steps())
+
+
+def test_ci_runs_its_one_job_on_each_python_version():
+    jobs = split_jobs(CI_FILE.read_text(encoding="utf-8"))
+
+    assert list(jobs) == ["test"]
+    # A failure on one version does not stop the jobs of the other versions.
+    matrix = '    strategy:\n      fail-fast: false\n      matrix:\n        python-version: ["3.13", "3.14", "3.15"]\n'
+    assert matrix in jobs["test"]
+    # The variable is at the level of the job, so each step uses the version. It overrides the file .python-version.
+    assert f"    env:\n      {PYTHON_OF_THE_JOB}\n    steps:\n" in jobs["test"]

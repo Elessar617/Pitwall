@@ -2,7 +2,10 @@
 #
 # Security note: no github.event.* fields are interpolated into `run:`
 # commands; every step is a fixed command with no operator-controllable
-# arguments.
+# arguments. The one expression sets UV_PYTHON from the fixed list of the matrix.
+#
+# Each job runs on one Python version. UV_PYTHON overrides the file
+# .python-version, which gives the version of a local checkout.
 #
 # Gates mirrored from the local pipeline: pytest -W error (incl. doctests),
 # ruff lint + format check, ty type check, and a build smoke.
@@ -20,6 +23,12 @@ jobs:
     name: Tests + lint + types
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14", "3.15"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
     steps:
       - uses: actions/checkout@v4
 
