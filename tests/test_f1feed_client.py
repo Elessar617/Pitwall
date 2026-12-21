@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+from deep_json import OPEN_LIST
 from f1feed_fakes import Collector, Conn, Harness, Raise, WaitFor, change_record, good_script, snapshot_record, sse
 
 from pitwall.f1feed.client import DEFAULT_TOPICS, FeedClient, FeedPolicy
@@ -579,7 +580,7 @@ def change_with(stamp):
 # decode error, a ValueError from the time stamp) come first. The text of such an exception can hold the payload.
 RAISE_SITES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
     "record that is not JSON": ({"script": good_script(b"data: {oops\n")}, {}),
-    "record nested past the recursion limit": ({"script": good_script(b"data: " + b"[" * 100_000 + b"\n")}, {}),
+    "record nested past the recursion limit": ({"script": good_script(f"data: {OPEN_LIST}\n".encode())}, {}),
     "stream bytes that are not UTF-8": ({"script": good_script(b"data: \xff\n")}, {}),
     "decode error inside the stream": ({"script": good_script(Raise(httpx.DecodingError("bad gzip")))}, {}),
     "time stamp that is no time": ({"script": change_with("garbage")}, {}),

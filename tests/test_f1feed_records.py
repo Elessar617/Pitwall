@@ -4,6 +4,7 @@ import json
 import time
 
 import pytest
+from deep_json import OPEN_LIST, OPEN_OBJECT
 
 from pitwall.f1feed.errors import FeedDroppedError, FeedProtocolError, FeedRefusedError, FeedTooLargeError
 from pitwall.f1feed.limits import MAX_DEPTH
@@ -38,11 +39,11 @@ def test_parse_record_rejects_nesting_over_the_limit():
         parse_record(nested(MAX_DEPTH + 1))
 
 
-def test_parse_record_rejects_100000_levels_without_recursion_error():
+def test_parse_record_rejects_deep_nesting_without_recursion_error():
     with pytest.raises(FeedProtocolError):
-        parse_record("[" * 100_000)
+        parse_record(OPEN_LIST)
     with pytest.raises(FeedProtocolError):
-        parse_record('{"a":' * 100_000)
+        parse_record(OPEN_OBJECT)
 
 
 def test_parse_record_removes_control_characters_from_keys_and_values():

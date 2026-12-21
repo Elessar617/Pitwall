@@ -5,6 +5,7 @@ from pathlib import Path
 
 import make_f1feed_fixture as mod
 import pytest
+from deep_json import OPEN_LIST
 
 FIXTURE = Path(__file__).parent / "fixtures" / "f1feed" / "practice-2-trimmed.txt"
 
@@ -136,7 +137,7 @@ def test_the_verdict_mode_ignores_the_out_path_checks(tmp_path):
 
 
 MALFORMED_LINES = {
-    "a line nested past the recursion limit": "[" * 100_000,
+    "a line nested past the recursion limit": OPEN_LIST,
     "a feed record with no arguments": '{"type":1,"target":"feed"}',
     "a feed record with empty arguments": '{"type":1,"target":"feed","arguments":[]}',
     "a feed record whose arguments are no list": '{"type":1,"target":"feed","arguments":5}',

@@ -4,6 +4,7 @@ import datetime
 import sqlite3
 
 import pytest
+from deep_json import CLOSED_LIST
 
 from pitwall.api.jolpica import JolpicaClient
 from pitwall.app import PitwallApp
@@ -18,12 +19,10 @@ ERROR_TEXT = "driver_standings.constructor_ids is not a JSON list of text"
 TEAM = Constructor(constructor_id="red_bull", url="https://example.test/rb", name="Red Bull", nationality="Austrian")
 DRIVER = Driver("max", 1, "VER", "https://example.test/max", "Max", "Verstappen", datetime.date(1997, 9, 30), "Dutch")
 STANDING = DriverStanding(position=1, position_text="1", points=25.0, wins=1, driver=DRIVER, constructors=[TEAM])
-# A valid list nested far past the depth that the JSON decoder accepts.
-DEEP_LIST = "[" * 20000 + "]" * 20000
 # The column text is the six ASCII characters of the JSON escape. It decodes to a lone surrogate that UTF-8 cannot encode.
 LONE_SURROGATE = '["\\ud800"]'
-BAD_COLUMNS = ["not json", "", "5", "null", "{}", '"red_bull"', "[1]", "[[1]]", DEEP_LIST, LONE_SURROGATE]
-SPECIAL_IDS = {DEEP_LIST: "deep", LONE_SURROGATE: "lone_surrogate"}
+BAD_COLUMNS = ["not json", "", "5", "null", "{}", '"red_bull"', "[1]", "[[1]]", CLOSED_LIST, LONE_SURROGATE]
+SPECIAL_IDS = {CLOSED_LIST: "deep", LONE_SURROGATE: "lone_surrogate"}
 
 
 def seed_fresh_season(conn: sqlite3.Connection) -> None:

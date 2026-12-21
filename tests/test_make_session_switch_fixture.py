@@ -5,6 +5,7 @@ from pathlib import Path
 
 import make_session_switch_fixture as mod
 import pytest
+from deep_json import OPEN_LIST
 
 HANDSHAKE = "{}"
 SNAPSHOT = json.dumps({"type": 3, "invocationId": "0", "result": {"Heartbeat": {}}})
@@ -116,7 +117,7 @@ def test_main_prints_one_summary_line_on_success(tmp_path, capsys):
 
 BAD_LINES = {
     "a line that is not JSON": "not json",
-    "a line nested past the recursion limit": "[" * 100_000,
+    "a line nested past the recursion limit": OPEN_LIST,
     "a feed record with no arguments": '{"type":1,"target":"feed"}',
     "a feed record with empty arguments": '{"type":1,"target":"feed","arguments":[]}',
     "a feed record with no stamp": '{"type":1,"target":"feed","arguments":["Heartbeat",{}]}',

@@ -11,6 +11,7 @@ from typing import Any
 
 import capture_openf1_session as cap
 import pytest
+from deep_json import OPEN_LIST
 from test_capture_network import START, FakeWorld, ok, read_manifest, reply, run
 
 URL = "https://api.openf1.org/v1/laps?session_key=11291"
@@ -174,9 +175,9 @@ def test_rows_that_are_not_objects_are_a_gap(tmp_path):
     assert not (tmp_path / "1285_11291" / "laps.json").exists()
 
 
-# 200000 levels is far past the recursion limit of CPython. The lone surrogate is the nearest
-# body that fetch_rows can receive: real_fetch maps bytes that are not UTF-8 to status 0.
-UNREADABLE_BODIES = {"deep": "[" * 200000, "lone_surrogate": "\udcff["}
+# The lone surrogate is the nearest body to bad bytes that fetch_rows can receive: real_fetch maps bytes that are not
+# UTF-8 to status 0.
+UNREADABLE_BODIES = {"deep": OPEN_LIST, "lone_surrogate": "\udcff["}
 
 
 def client_answering(body: str) -> cap.RateLimitedClient:

@@ -11,6 +11,7 @@ from typing import Any
 
 import make_openf1_excerpt as mod
 import pytest
+from deep_json import OPEN_LIST
 from excerpt_fakes import capture, fail_line, run, snapshot, tags
 
 SCRIPT = Path(mod.__file__)
@@ -617,7 +618,7 @@ def test_verbose_prints_the_counts_before_a_failure_line(tmp_path, capsys):
 
 def test_json_nested_too_deeply_exits_3_with_one_line_that_names_the_file(tmp_path, capsys):
     src = capture(tmp_path)
-    (src / "laps.json").write_text("[" * 200000, encoding="utf-8")
+    (src / "laps.json").write_text(OPEN_LIST, encoding="utf-8")
     assert run(src, tmp_path / "out") == 3
     assert fail_line(capsys.readouterr().err).startswith(f"cannot read {src / 'laps.json'}: ")
 

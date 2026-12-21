@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from deep_json import OPEN_LIST
 from trackmodel_fakes import valid_track_dict
 
 from pitwall.trackmodel.data import (
@@ -187,7 +188,9 @@ def test_load_track_file_reads_a_valid_file(tmp_path):
 
 def _deep_json(tmp_path: Path) -> Path:
     path = tmp_path / "deep.json"
-    path.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    path.write_text(OPEN_LIST, encoding="utf-8")
+    # The loader refuses a larger file before the parser reads it.
+    assert path.stat().st_size <= MAX_FILE_BYTES
     return path
 
 

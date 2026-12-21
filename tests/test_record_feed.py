@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pytest
 import record_feed
+from deep_json import CLOSED_LIST
 from record_feed_fakes import END, END_TEXT, FakeClock, Server, Stream, Waits, data_line, make_env, record, run, summary
 
 
@@ -127,8 +128,7 @@ async def test_a_run_with_a_bad_end_time_makes_no_folder(tmp_path):
 
 
 async def test_a_record_too_deep_to_parse_counts_as_unparsed(tmp_path):
-    depth = 100_000
-    deep = '{"target":"feed","arguments":' + "[" * depth + "]" * depth + "}"
+    deep = '{"target":"feed","arguments":' + CLOSED_LIST + "}"
     server = Server((200, data_line(deep, record("TimingData", 2)), False))
 
     code, _ = await run(tmp_path, server, END - timedelta(seconds=1), {"jump_to_end_after": 1})

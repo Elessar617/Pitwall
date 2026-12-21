@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from deep_json import OPEN_LIST, OPEN_OBJECT
 from live_timing_fakes import SleepGate as TickGate
 from test_strategy import SleepGate, goto_game, make_app, settle, widgets
 from textual.widgets import Static
@@ -19,8 +20,8 @@ from pitwall.openf1.replay import load_session
 STREAM_FILES = ["drivers", "stints", "laps", "position", "intervals", "pit", "race_control"]
 # Each body builder makes its bytes in the test: no large fixture is stored.
 BODIES = {
-    "deep_list": lambda: b"[" * 200000,
-    "deep_object": lambda: b'{"a":' * 200000,
+    "deep_list": lambda: OPEN_LIST.encode("ascii"),
+    "deep_object": lambda: OPEN_OBJECT.encode("ascii"),
     "bad_utf8": lambda: b"\xff\xfe[]",
     "digits": lambda: b"1" * 5000,
 }
