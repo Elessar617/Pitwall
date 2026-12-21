@@ -9,8 +9,10 @@ topic is not TimingData, and the first 200 type 1 TimingData records. The origin
 The output is the same on each run. With --verdict the script writes no file. It replays the trimmed
 records with its own simple merge loop and prints each pinned value as expected and derived.
 The script refuses an input whose first two lines are not a handshake answer and a type 3 snapshot with a dict
-result. It refuses an --out path that is a symlink or that is the input file.
-Exit codes: 0 success, 1 a pinned value differs, 2 the --out path is refused, 3 the input cannot be read or has a bad line.
+result. It refuses an --out path that is a symlink, the input file, or something else that is no plain file. It writes
+--out in one step, so a failed write leaves the old file as it was.
+Exit codes: 0 success, 1 a pinned value differs, 2 --out is refused or cannot be written, 3 the input cannot be read or
+has a bad line.
 """
 
 import argparse
@@ -18,6 +20,9 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+
+# Only the write comes from the app. The merge below stays separate, because it checks the merge of the app.
+from pitwall.jobfile import replace_file
 
 DEFAULT_OUT = Path("tests/fixtures/f1feed/practice-2-trimmed.txt")
 EXIT_OK = 0
@@ -46,7 +51,8 @@ EXPECTED = {
 
 BAD_LINE = "a line of the input is not JSON, or has no type"
 BAD_HEADER = "the first two lines of the input are not a handshake answer and a snapshot"
-BAD_OUT = "--out must not be a symlink or the input file"
+BAD_OUT = "--out must be a new path or a plain file, and not a symlink or the input file"
+BAD_WRITE = "cannot write --out or make its folder"
 
 
 class SourceError(Exception):
@@ -182,8 +188,8 @@ def verdict(lines: list[str]) -> tuple[list[str], bool]:
 
 
 def _out_is_refused(raw: Path, out: Path) -> bool:
-    """Return True when out is a symlink (also a dangling one) or the same file as the input, by path or hard link."""
-    return out.is_symlink() or (out.exists() and out.samefile(raw))
+    """Return True when out is a symlink (also a dangling one), no plain file, or the input (by path or hard link)."""
+    return out.is_symlink() or (out.exists() and (not out.is_file() or out.samefile(raw)))
 
 
 def main(argv: list[str]) -> int:
@@ -208,11 +214,16 @@ def main(argv: list[str]) -> int:
         report, matched = verdict(trimmed)
         print("\n".join(report))
         return EXIT_OK if matched else EXIT_MISMATCH
-    if _out_is_refused(args.raw, args.out):
-        print(f"{PREFIX}{BAD_OUT}", file=sys.stderr)
+    data = "".join(f"{line}\n" for line in trimmed).encode("utf-8")
+    try:
+        if _out_is_refused(args.raw, args.out):
+            print(f"{PREFIX}{BAD_OUT}", file=sys.stderr)
+            return EXIT_USAGE
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        replace_file(args.out, data, Path(__file__).stem)
+    except OSError as error:  # Also from the check: in Python 3.13 it raises for a path that the user cannot reach.
+        print(f"{PREFIX}{BAD_WRITE}: {error.strerror}", file=sys.stderr)
         return EXIT_USAGE
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text("".join(f"{line}\n" for line in trimmed), encoding="utf-8")
     return EXIT_OK
 
 

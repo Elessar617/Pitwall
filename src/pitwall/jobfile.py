@@ -21,19 +21,22 @@ TIME_FIELD_RANGES = (("Month", 1, 12), ("Day", 1, 31), ("Hour", 0, 23), ("Minute
 
 
 def replace_file(path: Path, payload: bytes, label: str) -> None:
-    """Put the payload at the path in one step, through a scratch file that never outlives a failure.
+    """Put the payload at the path in one step: write a scratch file, then rename it. A failure keeps the old file.
 
-    launchd loads *.plist at login, so the half-written file has another suffix. The scratch file starts with mode
-    0600, and chmod sets 0644 whatever the umask. Any exception, also a KeyboardInterrupt, removes the scratch file.
+    The scheduler writes its job files with it, and three developer scripts write their --out file. launchd loads
+    *.plist at login, so the half-written file has another suffix. The scratch file starts with mode 0600, and fchmod
+    sets 0644 whatever the umask. fchmod takes the open file, because another user of the folder can put a link at its
+    name. After an exception in the write, the close or the rename, also a KeyboardInterrupt, the function removes the
+    scratch file. The file can stay after a hard kill, after a KeyboardInterrupt in mkstemp, or when the removal fails.
     """
     scratch: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(
-            dir=path.parent, prefix=f"{label}.", suffix=".scratch", delete=False
-        ) as handle:
-            scratch = Path(handle.name)
+        # Not NamedTemporaryFile: when its close fails (a full disk), Python 3.14 and later give a ResourceWarning.
+        descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f"{label}.", suffix=".scratch")
+        scratch = Path(name)
+        with os.fdopen(descriptor, "wb") as handle:
             handle.write(payload)
-        scratch.chmod(PLIST_MODE)
+            os.fchmod(descriptor, PLIST_MODE)
         scratch.replace(path)
     except BaseException:
         if scratch is not None:

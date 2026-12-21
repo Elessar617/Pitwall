@@ -13,8 +13,9 @@ from pitwall.f1feed.client import FeedClient, FeedPolicy
 from pitwall.f1feed.errors import FeedError
 
 RS = "\x1e"
-# A guard against a hung test. A passing test never waits for it.
-GUARD_S = 5.0
+# A guard against a hung test. A passing test never waits for it. On a busy computer, a test that reads a complete
+# fixture can need more than 5 seconds, so a limit of 5 seconds is too low.
+GUARD_S = 30.0
 NO_SLEEP = "no sleep call with the delay arrived"
 ENDED = "the iterator ended"
 
