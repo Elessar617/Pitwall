@@ -176,6 +176,7 @@ NAMES = [
 def test_script_exit_codes_and_no_output_file_on_refusal(tmp_path, capsys, name):
     argv, code = refusal_cases(tmp_path)[name]
     guarded = {p: p.read_bytes() for p in (tmp_path / "good.txt", tmp_path / "victim.txt") if p.exists()}
+    before = sorted(tmp_path.rglob("*"))
 
     assert mod.main(argv) == code
 
@@ -186,7 +187,7 @@ def test_script_exit_codes_and_no_output_file_on_refusal(tmp_path, capsys, name)
     assert not (tmp_path / "o.txt").exists()
     assert not (tmp_path / "missing.txt").exists()
     assert {p: p.read_bytes() for p in guarded} == guarded
-    assert sorted(p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")) == []
+    assert sorted(tmp_path.rglob("*")) == before  # so no scratch file stays, whatever its name is
 
 
 def test_main_runs_as_a_script(tmp_path):

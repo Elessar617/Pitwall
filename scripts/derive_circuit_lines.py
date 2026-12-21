@@ -10,9 +10,10 @@ a line with MIN_LINE_SAMPLES crossings counts. It drops OpenF1 (0, 0) points fro
 
 The output is `json.dumps(data, indent=1)` and one newline. Two runs give the same bytes. The only stdout line is
 `circuit=<key> crossings=<n> drivers=<n> lines=<n> references=<n> outline_points=<n> spread_median_m=<x.x>`.
-Exit codes: 0 success. 2 usage error, or an --out that is a symlink, an input file or cannot be written.
+Exit codes: 0 success. 2 usage error, or an --out that is a symlink, an input file, no plain file or cannot be written.
 3 an input that cannot be read or has a bad record. 4 not enough data for a valid file.
-A refusal writes nothing to --out and prints one line to stderr. The script makes no network call.
+The script writes --out in one step. A refusal or a failed write leaves --out as it was and prints one line to stderr.
+The script makes no network call.
 """
 
 import argparse
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from pitwall.feedsource.livemap import crossings_of, layout_of
+from pitwall.jobfile import replace_file
 from pitwall.trackmodel.data import MAX_CIRCUIT_KEY, TrackDataError, parse_track
 
 EXIT_OK = 0
@@ -55,7 +57,8 @@ NO_LAYOUT = "the snapshot of the recording lists no mini-sector layout"
 NO_CROSSING = "the recording holds no crossing of a mini-sector"
 FEW_LINES = "fewer than 2 lines have enough crossings"
 NOT_A_TRACK = "the derived data is not a valid track"
-BAD_OUT = "--out must not be a symlink, an input file, or a path that cannot be written"
+BAD_OUT = "--out must be a new path or a plain file, and not a symlink or an input file"
+BAD_WRITE = "cannot write --out"
 BAD_ARGUMENT = "the arguments are not valid"
 
 
@@ -390,24 +393,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 
 def out_is_refused(args: argparse.Namespace) -> bool:
-    """Return True when --out is a symlink (also a dangling one) or the same file as an input, by path or hard link."""
+    """Return True when --out is a symlink (also a dangling one), no plain file, or an input (by path or hard link)."""
     out: Path = args.out
-    if out.is_symlink() or out.is_dir():
+    # Not the `Path` questions: in Python 3.13 they raise OSError for a path that the user cannot reach.
+    if not os.path.lexists(out):
+        return False
+    if os.path.islink(out) or not os.path.isfile(out):
         return True
     inputs = [args.recording, args.outline, *(sorted(args.location.glob("*")) if args.location.is_dir() else [])]
-    return out.exists() and any(path.exists() and out.samefile(path) for path in inputs)
-
-
-def write_out(out: Path, text: str) -> bool:
-    """Write the text through a temporary file, so that a failure leaves no partial --out. Return False on failure."""
-    temporary = out.with_name(out.name + ".tmp")
-    try:
-        temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, out)
-    except OSError:
-        temporary.unlink(missing_ok=True)
-        return False
-    return True
+    return any(path.exists() and out.samefile(path) for path in inputs)
 
 
 def main(argv: list[str]) -> int:
@@ -432,8 +426,10 @@ def main(argv: list[str]) -> int:
     except TrackDataError:
         print(f"{PREFIX}{NOT_A_TRACK}", file=sys.stderr)
         return EXIT_DATA
-    if not write_out(args.out, json.dumps(data, indent=1) + "\n"):
-        print(f"{PREFIX}{BAD_OUT}", file=sys.stderr)
+    try:
+        replace_file(args.out, f"{json.dumps(data, indent=1)}\n".encode(), Path(__file__).stem)
+    except OSError as error:
+        print(f"{PREFIX}{BAD_WRITE}: {error.strerror}", file=sys.stderr)
         return EXIT_USAGE
     print(summary)
     return EXIT_OK

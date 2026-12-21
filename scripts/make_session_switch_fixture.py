@@ -10,18 +10,19 @@ BURST_END and at or before LAST_STAMP whose Lines hold a driver body with a Numb
 Stamps compare as times, never as text. The original order stays. The rule has a fixed last stamp, so a file
 that only grows gives the same bytes before and after it grows.
 The script refuses an input whose first two lines are not a handshake answer and a type 3 snapshot with a dict
-result. It refuses an --out path that is a symlink or that is the input file. It writes through a temporary file.
-Exit codes: 0 success, 2 the --out path is refused, 3 the input cannot be read or has a bad line.
+result. It refuses an --out path that is a symlink, the input file, or something else that is no plain file. It writes
+--out in one step, so a failed write leaves the old file as it was.
+Exit codes: 0 success, 2 --out is refused or cannot be written, 3 the input cannot be read or has a bad line.
 """
 
 import argparse
 import json
-import os
 import sys
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from pitwall.jobfile import replace_file
 
 DEFAULT_OUT = Path("tests/fixtures/f1feed/qualifying-switch-trimmed.txt")
 EXIT_OK = 0
@@ -38,7 +39,8 @@ PIT_KEY = "NumberOfPitStops"
 
 BAD_LINE = "a line of the input is not JSON, or is a feed record with no topic or no stamp"
 BAD_HEADER = "the first two lines of the input are not a handshake answer and a snapshot"
-BAD_OUT = "--out must not be a symlink or the input file"
+BAD_OUT = "--out must be a new path or a plain file, and not a symlink or the input file"
+BAD_WRITE = "cannot write --out or make its folder"
 BAD_INPUT = "cannot read the input file"
 
 
@@ -141,20 +143,8 @@ def trim(lines: list[str]) -> list[str]:
 
 
 def _out_is_refused(raw: Path, out: Path) -> bool:
-    """Return True when out is a symlink (also a dangling one) or the same file as the input, by path or hard link."""
-    return out.is_symlink() or (out.exists() and out.samefile(raw))
-
-
-def _write(out: Path, text: str) -> None:
-    """Write the text through a temporary file in the folder of out, and move it to out in one step."""
-    out.parent.mkdir(parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            stream.write(text)
-        os.replace(name, out)
-    finally:
-        Path(name).unlink(missing_ok=True)
+    """Return True when out is a symlink (also a dangling one), no plain file, or the input (by path or hard link)."""
+    return out.is_symlink() or (out.exists() and (not out.is_file() or out.samefile(raw)))
 
 
 def main(argv: list[str]) -> int:
@@ -173,12 +163,17 @@ def main(argv: list[str]) -> int:
     except SourceError as error:
         print(f"{PREFIX}{error}", file=sys.stderr)
         return EXIT_SOURCE
-    if _out_is_refused(args.raw, args.out):
-        print(f"{PREFIX}{BAD_OUT}", file=sys.stderr)
+    data = "".join(f"{line}\n" for line in trimmed).encode("utf-8")
+    try:
+        if _out_is_refused(args.raw, args.out):
+            print(f"{PREFIX}{BAD_OUT}", file=sys.stderr)
+            return EXIT_USAGE
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        replace_file(args.out, data, Path(__file__).stem)
+    except OSError as error:  # Also from the check: in Python 3.13 it raises for a path that the user cannot reach.
+        print(f"{PREFIX}{BAD_WRITE}: {error.strerror}", file=sys.stderr)
         return EXIT_USAGE
-    text = "".join(f"{line}\n" for line in trimmed)
-    _write(args.out, text)
-    print(f"lines={len(trimmed)} bytes={len(text.encode())}")
+    print(f"lines={len(trimmed)} bytes={len(data)}")
     return EXIT_OK
 
 
