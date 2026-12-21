@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from f1feed_fakes import Conn, WaitFor
+from f1feed_fakes import GUARD_S, Conn, WaitFor
 from feed_live_fakes import (
     feed_screen,
     head_script,
@@ -26,8 +26,6 @@ from pitwall.screens.live_timing import LiveTimingScreen
 NO_NETWORK = httpx.MockTransport(lambda request: httpx.Response(404))
 # A run of the teardown gap repeats this many times, because the gap depends on the event order.
 GAP_RUNS = 5
-# The hold of the teardown gap waits at most this many seconds. It is a guard and decides nothing.
-HOLD_GUARD_S = 5
 
 
 def replay_app(replay_dir: Path, db_dir: Path, replay_sleep) -> PitwallApp:
@@ -151,7 +149,7 @@ def hold_the_gap(monkeypatch, gap: Gap) -> None:
         await original_exit(self)
         if is_table:
             gap.gone.set()
-            await asyncio.wait_for(gap.ticked.wait(), HOLD_GUARD_S)
+            await asyncio.wait_for(gap.ticked.wait(), GUARD_S)
 
     def traced_refresh(self: LiveTimingScreen) -> None:
         try:
@@ -172,7 +170,7 @@ async def replay_run(gap: Gap, replay_dir: Path, db_dir: Path) -> None:
         nonlocal calls
         calls += 1
         if calls >= 3:
-            await asyncio.wait_for(gap.gone.wait(), HOLD_GUARD_S)
+            await asyncio.wait_for(gap.gone.wait(), GUARD_S)
 
     db_dir.mkdir()
     app = replay_app(replay_dir, db_dir, replay_wait)
