@@ -364,10 +364,15 @@ def write_serialized(path: Path, obj: object) -> None:
 
     INVARIANT: Trailing newline prevents pre-commit hooks from modifying
     serialized files.
+    Failure Modes: raises SourceError if a record is nested too deep to write, because from Python 3.14 on
+    json.load accepts more levels than json.dumps. Raises OutputError if the file cannot be written.
     """
     if not isinstance(path, Path):
         raise TypeError(MSG_PATH_TYPE)
-    content = json.dumps(obj, sort_keys=True, separators=(",", ":")) + "\n"
+    try:
+        content = json.dumps(obj, sort_keys=True, separators=(",", ":")) + "\n"
+    except RecursionError as exc:
+        raise SourceError(f"cannot use the records of {path.name}: {cause_text(exc)}") from exc  # noqa: TRY003 - the exit line names the file and the cause
     try:
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)

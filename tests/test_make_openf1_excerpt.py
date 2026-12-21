@@ -11,7 +11,7 @@ from typing import Any
 
 import make_openf1_excerpt as mod
 import pytest
-from deep_json import OPEN_LIST
+from deep_json import OPEN_LIST, too_deep_list
 from excerpt_fakes import capture, fail_line, run, snapshot, tags
 
 SCRIPT = Path(mod.__file__)
@@ -621,6 +621,15 @@ def test_json_nested_too_deeply_exits_3_with_one_line_that_names_the_file(tmp_pa
     (src / "laps.json").write_text(OPEN_LIST, encoding="utf-8")
     assert run(src, tmp_path / "out") == 3
     assert fail_line(capsys.readouterr().err).startswith(f"cannot read {src / 'laps.json'}: ")
+
+
+def test_a_record_that_is_too_deep_to_write_is_a_source_error_and_makes_no_file(tmp_path):
+    path = tmp_path / "laps.json"
+    with pytest.raises(mod.SourceError) as info:
+        mod.write_serialized(path, [{"note": too_deep_list()}])
+    assert str(info.value).startswith("cannot use the records of laps.json: ")
+    assert info.value.exit_code == 3
+    assert not path.exists()
 
 
 def test_a_long_cause_is_cut_to_200_characters(tmp_path, capsys):
