@@ -15,6 +15,7 @@ from typing import Any
 import derive_circuit_lines as script
 import pytest
 from deep_json import CLOSED_LIST
+from schedule_feed_fakes import locked_folder
 from trackmodel_fakes import golden
 
 from pitwall.trackmodel.data import parse_track
@@ -407,6 +408,23 @@ def test_script_exit_codes_and_no_output_file_on_refusal(tmp_path, capsys, code,
     assert not built.out.exists() or built.out.is_symlink()
     assert not (built.root / "target-that-must-not-exist.json").exists()
     assert sorted(built.root.rglob("*")) == before  # so no scratch file stays, whatever its name is
+
+
+@pytest.mark.parametrize("option", ["--recording", "--location", "--outline"])
+@pytest.mark.parametrize("name", ["locked/input", "n" * 256], ids=["in-a-locked-folder", "a-name-above-the-limit"])
+def test_script_gives_exit_3_for_an_input_that_it_cannot_reach(tmp_path, capsys, name, option):
+    built = build(tmp_path)
+    # The script compares an --out that exists with each input, before it reads the inputs.
+    built.out.write_text("old", encoding="utf-8")
+    argv = built.argv()
+    argv[argv.index(option) + 1] = str(tmp_path / name)
+
+    with locked_folder(tmp_path / "locked"):
+        got, out, err = run(argv, capsys)
+
+    assert (got, out, len(err.splitlines())) == (3, "", 1)
+    assert err.startswith(script.PREFIX)
+    assert built.out.read_text(encoding="utf-8") == "old"
 
 
 def test_script_leaves_a_file_that_it_may_not_overwrite_as_it_was(tmp_path, capsys):

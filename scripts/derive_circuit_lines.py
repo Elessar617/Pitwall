@@ -193,7 +193,8 @@ def read_record(line: str, timing: Any, crossings: list[tuple[int, int, int, flo
 
 def read_location_folder(folder: Path) -> dict[int, list[tuple[float, float, float]]]:
     """Return the points of each driver from the files `*location_<driver>.json` of the folder."""
-    files = sorted(folder.glob("*location_*.json")) if folder.is_dir() else []
+    # Not `Path.is_dir`: in Python 3.13 it raises OSError for a folder that the user cannot reach.
+    files = sorted(folder.glob("*location_*.json")) if os.path.isdir(folder) else []
     if not 1 <= len(files) <= MAX_LOCATION_FILES:
         raise SourceError(BAD_LOCATION)
     tracks: dict[int, list[tuple[float, float, float]]] = {}
@@ -400,8 +401,8 @@ def out_is_refused(args: argparse.Namespace) -> bool:
         return False
     if os.path.islink(out) or not os.path.isfile(out):
         return True
-    inputs = [args.recording, args.outline, *(sorted(args.location.glob("*")) if args.location.is_dir() else [])]
-    return any(path.exists() and out.samefile(path) for path in inputs)
+    inputs = [args.recording, args.outline, *(sorted(args.location.glob("*")) if os.path.isdir(args.location) else [])]
+    return any(os.path.exists(path) and out.samefile(path) for path in inputs)
 
 
 def main(argv: list[str]) -> int:
