@@ -23,8 +23,10 @@ TIME_FIELD_RANGES = (("Month", 1, 12), ("Day", 1, 31), ("Hour", 0, 23), ("Minute
 def replace_file(path: Path, payload: bytes, label: str) -> None:
     """Put the payload at the path in one step, through a scratch file that never outlives a failure.
 
-    launchd loads *.plist at login, so the half-written file has another suffix. The scratch file starts with mode
-    0600, and chmod sets 0644 whatever the umask. Any exception, also a KeyboardInterrupt, removes the scratch file.
+    The scheduler writes its job files with it, and three developer scripts write their --out file. launchd loads
+    *.plist at login, so the half-written file has another suffix. The scratch file starts with mode 0600, and fchmod
+    sets 0644 whatever the umask. fchmod takes the open file, because another user of the folder can put a link at its
+    name. Any exception, also a KeyboardInterrupt, removes the scratch file.
     """
     scratch: Path | None = None
     try:
@@ -33,7 +35,7 @@ def replace_file(path: Path, payload: bytes, label: str) -> None:
         ) as handle:
             scratch = Path(handle.name)
             handle.write(payload)
-        scratch.chmod(PLIST_MODE)
+            os.fchmod(handle.fileno(), PLIST_MODE)
         scratch.replace(path)
     except BaseException:
         if scratch is not None:

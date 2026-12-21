@@ -5,10 +5,13 @@ import contextlib
 import errno
 import os
 import re
+import stat
 import sys
-from collections.abc import Iterator
+import tempfile
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 import schedule_feed_recorder as sched
@@ -43,6 +46,47 @@ def test_the_job_file_module_imports_only_the_standard_library_and_pitwall_jobio
     # A job program runs under -I, so each module that it loads must import no more than this.
     assert modules
     assert all(name.split(".")[0] in sys.stdlib_module_names or name == "pitwall.jobio" for name in modules)
+
+
+def after_the_scratch_file_closes(monkeypatch: pytest.MonkeyPatch, act: Callable[[Path], None]) -> None:
+    """Call `act` with the path of the scratch file, directly after replace_file closes it."""
+    make = tempfile.NamedTemporaryFile
+
+    @contextlib.contextmanager
+    def closed_then_act(**options: Any) -> Iterator[Any]:
+        with make(**options) as handle:
+            yield handle
+        act(Path(handle.name))
+
+    monkeypatch.setattr(jobfile.tempfile, "NamedTemporaryFile", closed_then_act)
+
+
+def test_replace_file_makes_its_scratch_file_next_to_the_target_and_not_as_a_plist(tmp_path, monkeypatch):
+    scratch_files: list[Path] = []
+    after_the_scratch_file_closes(monkeypatch, scratch_files.append)
+
+    jobfile.replace_file(tmp_path / "job.plist", b"new", "job")
+
+    # The same folder, because a rename to another disk fails. Another suffix, because launchd loads each *.plist.
+    assert [(path.parent, path.suffix) for path in scratch_files] == [(tmp_path, ".scratch")]
+    assert (tmp_path / "job.plist").read_bytes() == b"new"
+
+
+def test_replace_file_keeps_the_mode_of_a_file_when_a_link_to_it_takes_the_scratch_name(tmp_path, monkeypatch):
+    private = tmp_path / "private"
+    private.write_text("keep me\n")
+    private.chmod(0o600)
+
+    def put_a_link(scratch: Path) -> None:
+        scratch.unlink()
+        scratch.symlink_to(private)
+
+    after_the_scratch_file_closes(monkeypatch, put_a_link)
+
+    jobfile.replace_file(tmp_path / "out", b"new", "job")
+
+    assert stat.S_IMODE(private.stat().st_mode) == 0o600
+    assert private.read_text() == "keep me\n"
 
 
 def test_read_job_bytes_gives_the_bytes_of_a_file_at_the_limit(tmp_path):
