@@ -120,6 +120,7 @@ BAD_LINES = {
     "a line nested past the recursion limit": OPEN_LIST,
     "a feed record with no arguments": '{"type":1,"target":"feed"}',
     "a feed record with empty arguments": '{"type":1,"target":"feed","arguments":[]}',
+    "a feed record whose topic is no text": feed(["Heartbeat"], {}, DAY + "13:50:00Z"),
     "a feed record with no stamp": '{"type":1,"target":"feed","arguments":["Heartbeat",{}]}',
     "a feed record with a stamp that is no text": '{"type":1,"target":"feed","arguments":["Heartbeat",{},5]}',
     "a feed record with a stamp that is no time": feed("Heartbeat", {}, "yesterday"),

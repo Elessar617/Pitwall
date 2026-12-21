@@ -142,6 +142,7 @@ MALFORMED_LINES = {
     "a feed record with empty arguments": '{"type":1,"target":"feed","arguments":[]}',
     "a feed record whose arguments are no list": '{"type":1,"target":"feed","arguments":5}',
     "a feed record whose arguments are null": '{"type":1,"target":"feed","arguments":null}',
+    "a feed record whose topic is no text": '{"type":1,"target":"feed","arguments":[["Heartbeat"],{}]}',
     "a line that is not JSON": "not json",
 }
 

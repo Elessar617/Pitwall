@@ -70,7 +70,7 @@ def _load(line: str, reason: str = BAD_LINE) -> Any:
 def classify(line: str) -> tuple[int | None, str | None]:
     """Return the record type of a line, and the topic of a type 1 record (None for other types).
 
-    Raise SourceError for a line that is not JSON, and for a feed record that has no topic.
+    Raise SourceError for a line that is not JSON, and for a feed record with no topic or a topic that is no text.
     """
     record = _load(line)
     if not isinstance(record, dict):
@@ -79,9 +79,9 @@ def classify(line: str) -> tuple[int | None, str | None]:
     if kind != 1 or record.get("target") != "feed":
         return kind, None
     arguments = record.get("arguments")
-    if not isinstance(arguments, list) or not arguments:
+    if not isinstance(arguments, list) or not arguments or not isinstance(arguments[0], str):
         raise SourceError(BAD_LINE)
-    return 1, str(arguments[0])
+    return 1, arguments[0]
 
 
 def check_header(lines: list[str]) -> None:
