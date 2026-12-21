@@ -241,9 +241,10 @@ def pair_with_bad_path(root: Path, side: str, bad: Path) -> tuple[Path, Path]:
 @pytest.mark.parametrize("side", ["python", "program"])
 def test_can_run_gives_false_for_a_name_above_the_name_limit(run_tree, side):
     bad = run_tree / NAME_ABOVE_LIMIT
-    # The precondition: the stat of `Path` raises, so the test fails loud where the rule would raise.
+    # The precondition: the stat raises, so the test fails loud where the rule would raise.
+    # `os.stat` and not `Path.is_file`: from Python 3.14 on, `Path.is_file` gives False for this path.
     with pytest.raises(OSError, match="File name too long"):
-        bad.is_file()
+        os.stat(bad)
 
     assert jobfile.can_run(*pair_with_bad_path(run_tree, side, bad)) is False
 
@@ -254,7 +255,7 @@ def test_can_run_gives_false_for_a_path_in_a_folder_with_no_search_bit(run_tree,
         bad = locked / "file"
         # The precondition: as the super user the stat succeeds, and the test fails here.
         with pytest.raises(PermissionError, match="Permission denied"):
-            bad.is_file()
+            os.stat(bad)
 
         assert jobfile.can_run(*pair_with_bad_path(run_tree, side, bad)) is False
 

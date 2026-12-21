@@ -139,7 +139,7 @@ def test_status_marks_a_job_not_runnable_for_a_name_above_the_name_limit(tmp_pat
     world = script.build(tmp_path)
     bad = tmp_path / NAME_ABOVE_LIMIT
     with pytest.raises(OSError, match="File name too long"):
-        bad.is_file()
+        os.stat(bad)
 
     rewrite(world, script.label, lambda plist: plist["ProgramArguments"].__setitem__(PATH_ITEMS[path], str(bad)))
 
@@ -154,7 +154,7 @@ def test_status_marks_a_job_not_runnable_for_a_path_in_a_folder_with_no_search_b
         bad = locked / "file"
         # The precondition: as the super user the stat succeeds, and the test fails here.
         with pytest.raises(PermissionError, match="Permission denied"):
-            bad.is_file()
+            os.stat(bad)
 
         rewrite(world, script.label, lambda plist: plist["ProgramArguments"].__setitem__(PATH_ITEMS[path], str(bad)))
 
@@ -168,7 +168,7 @@ def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_folder_that_th
         # The folder of the log lies below the locked folder, so the stat of the folder itself fails with errno 13.
         log = locked / "logs" / "err.log"
         with pytest.raises(PermissionError, match="Permission denied"):
-            log.parent.is_dir()
+            os.stat(log.parent)
 
         rewrite(world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", str(log)))
         row = status_row(script, world, capsys)
@@ -182,7 +182,7 @@ def test_refresh_status_marks_the_job_not_runnable_for_an_err_log_folder_above_t
     world = script.build(tmp_path)
     log = tmp_path / NAME_ABOVE_LIMIT / "err.log"
     with pytest.raises(OSError, match="File name too long"):
-        log.parent.is_dir()
+        os.stat(log.parent)
 
     rewrite(world, REFRESH_LABEL, lambda plist: plist.__setitem__("StandardErrorPath", str(log)))
     row = status_row(script, world, capsys)

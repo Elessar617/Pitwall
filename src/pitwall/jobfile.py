@@ -80,7 +80,8 @@ def can_run(python: str | Path, program: str | Path) -> bool:
     if not (os.path.isabs(python_text) and os.path.isabs(program_text)):
         return False
     # launchd starts the job as this user, so a path that this user cannot stat cannot start it: False is the true answer.
-    # `Path.is_file` raises OSError for errno 13 and 63, and `os.path.isfile` gives False for each OSError and ValueError.
+    # `os.path.isfile` gives False for each OSError and ValueError. `Path.is_file` of Python 3.13 raises OSError for
+    # errno 13 and 63, and from Python 3.14 on it calls `os.path.isfile`.
     return (
         os.path.isfile(python_text)
         and os.access(python_text, os.X_OK)

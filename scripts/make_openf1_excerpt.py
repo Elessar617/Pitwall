@@ -197,8 +197,9 @@ def cause_text(exc: Exception) -> str:
 def read_stat(path: Path, error: type[ExcerptError], *, follow: bool = True) -> os.stat_result | None:
     """The state of a path, or None if nothing is at the path.
 
-    This is the one place that reads the state of a path. Path.is_file, Path.is_dir and Path.exists
-    raise on a parent folder without search permission. Each other failure becomes the given error.
+    This is the one place that reads the state of a path. On a parent folder without search permission,
+    Path.is_file, Path.is_dir and Path.exists raise in Python 3.13, and they give False from Python 3.14 on.
+    Each other failure becomes the given error.
     """
     try:
         return path.stat(follow_symlinks=follow)
