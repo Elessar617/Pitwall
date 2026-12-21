@@ -42,6 +42,10 @@
 - A gap value with characters other than plain ASCII shows as no gap, so the tower columns stay aligned.
 - When the feed connects with a heartbeat within 10 minutes of the local clock, the map clock starts at the heartbeat time. Then one bad time stamp, the first one included, moves the map clock 150 seconds at most, so the map markers cannot jump far ahead.
 
+### Bad input
+
+- On Python 3.14 and 3.15, a very deep JSON value in the season data now shows `load failed`. Such a value in a recording shows `Replay unavailable`. Before, the screen stayed in its loading state and showed no error.
+
 ### For contributors
 
 - CI runs the full test suite on Python 3.13, 3.14 and 3.15, and the package metadata names the three versions.

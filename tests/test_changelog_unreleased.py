@@ -47,6 +47,7 @@ CHANGES = [
     "folds tabs and line breaks to one space",
     "jumps by more than 8",
     "starts at the heartbeat time",
+    "a very deep JSON value in the season data now shows `load failed`",
     "CI runs the full test suite on Python 3.13, 3.14 and 3.15",
     "scripts/record_feed.py",
     "0 with at least one record, 1 with none, 2 for a bad command line, and 3 when the run or the job removal fails",
