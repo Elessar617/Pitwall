@@ -181,8 +181,10 @@ This is the pillar people remember, and the track map is the heart of it.
 
 ### Drawing a circuit from telemetry, in braille
 
-There is no circuit map in this repo. None. The outline you see is the union of
-every car position sample, drawn as dots. Where cars have driven *is* the track.
+`v0.2.0` had no circuit map. None. The outline you see is the union of every car
+position sample, drawn as dots. Where cars have driven *is* the track. This
+changed for live mode after v0.4.0: the package now ships the outline of one
+circuit, Yas Marina, which is the recorded path of one lap.
 
 The trick that makes it readable at terminal resolution is the braille block.
 Each monospace cell holds a 2×4 grid of dots (the Unicode braille patterns,

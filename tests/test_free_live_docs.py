@@ -226,6 +226,14 @@ def test_the_dev_log_says_live_mode_is_free_now():
     assert "OpenF1's location stream is dense enough to draw a track on its own" in text
 
 
+def test_the_dev_log_names_the_circuit_outline_that_ships():
+    blocks = [" ".join(block.split()) for block in _read("www/dev-log.md").split("\n\n")]
+    (paragraph,) = [block for block in blocks if "Where cars have driven *is* the track." in block]
+
+    assert "There is no circuit map in this repo" not in paragraph
+    assert "the package now ships the outline of one circuit, Yas Marina" in paragraph
+
+
 def _checklist_rows() -> list[str]:
     """Return the first backticked cell of each table row of the checklist."""
     cells = [line.strip().strip("|").split("|") for line in _read(CHECKLIST_NAME).splitlines() if line.startswith("|")]
