@@ -14,6 +14,7 @@ from typing import Any
 
 import derive_circuit_lines as script
 import pytest
+from deep_json import CLOSED_LIST
 from trackmodel_fakes import golden
 
 from pitwall.trackmodel.data import parse_track
@@ -369,11 +370,13 @@ REFUSALS: dict[str, tuple[int, Callable[[Built], list[str]]]] = {
     "out-folder-is-missing": (2, _out_is(lambda built: built.root / "none" / "out.json")),
     "recording-missing": (3, _unlink_recording),
     "recording-not-json": (3, _rewrite(lambda built: built.recording, "not json\n")),
+    "recording-nested-too-deep": (3, _rewrite(lambda built: built.recording, CLOSED_LIST + "\n")),
     "recording-bad-stamp": (3, _rewrite(lambda built: built.recording, _record(["TimingData", {}, "later"]) + "\n")),
     "recording-stamp-without-offset": (3, _stamp_without_offset),
     "location-folder-missing": (3, lambda built: [*built.argv()[:3], str(built.root / "none"), *built.argv()[4:]]),
     "location-folder-empty": (3, _empty_folder),
     "location-not-json": (3, _rewrite(_first_location, "{")),
+    "location-nested-too-deep": (3, _rewrite(_first_location, CLOSED_LIST)),
     "location-not-a-list": (3, _rewrite(_first_location, "{}")),
     "location-point-not-a-dict": (3, _rewrite(_first_location, "[1]")),
     "location-x-is-a-text": (3, _rewrite(_first_location, '[{"date": "2026-12-04T10:00:00+00:00", "x": "1", "y": 2}]')),
