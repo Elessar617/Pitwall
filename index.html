@@ -21,7 +21,7 @@
       
       
       <link rel="icon" href="assets/favicon.svg">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -29,10 +29,10 @@
       
     
     
-      <link rel="stylesheet" href="assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -42,12 +42,6 @@
       
     
     
-      
-        
-        
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
-        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
       
     
     
@@ -265,6 +259,25 @@
         </a>
       </li>
     
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="dev-log/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Dev log
+
+      </a>
+    </li>
   
 
       
@@ -695,6 +708,33 @@
   
 
     
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="dev-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dev log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
   </ul>
 </nav>
                   </div>
@@ -772,7 +812,7 @@
 <h1 id="formula-1-from-your-terminal">Formula 1, from your terminal</h1>
 <p><strong>Pitwall</strong> is an open-source TUI companion for following F1 — live timing with a
 braille track-position map, a full season tracker, and a strategy mini-game you
-play against the actual race.</p>
+play against a recorded race.</p>
 </div>
 <div class="highlight"><pre><span></span><code><span class="gp">$ </span>uvx<span class="w"> </span>--from<span class="w"> </span>git+https://github.com/Elessar617/Pitwall<span class="w"> </span>pitwall
 </code></pre></div>
@@ -785,23 +825,23 @@ play against the actual race.</p>
 <li><strong>Season tracker</strong> — the full calendar with session times in UTC, drivers' and
   constructors' standings, per-round results, and team/driver profiles, served
   cache-first from the <a href="https://github.com/jolpica/jolpica-f1">Jolpica F1 API</a>.</li>
-<li><strong>Live timing &amp; track map</strong> — a timing tower and a track outline drawn from
-  <a href="https://openf1.org/">OpenF1</a> car telemetry, in braille characters at terminal
-  resolution — every car a marker in its team colour, with battle views that
-  focus the lead fight, the podium, or the points. Works live or against a
-  recorded replay that ships in the repo.</li>
+<li><strong>Live timing &amp; track map</strong> — a timing tower and a track map in braille
+  characters at terminal resolution — every car a marker in its team colour,
+  with battle views that focus the lead fight, the podium, or the points. Works
+  live on the free F1 live-timing feed, or against a recorded replay that ships
+  in the package.</li>
 <li><strong>Strategy mini-game</strong> — commit a tyre + pit plan before lights out, answer
   pit-window prompts as the race unfolds, and get scored against what the
-  driver actually did.</li>
+  driver actually did. The game plays on a recorded replay.</li>
 </ul>
 <h2 id="why-you-might-like-it">Why you might like it</h2>
 <ul>
-<li><strong>It's honest about data.</strong> Everything renders from real public telemetry and
-  timing APIs; when data lags (OpenF1 location data can trail a session), the
+<li><strong>It is honest about data.</strong> Everything renders from real public telemetry and
+  timing APIs. When data lags (the live feed can go quiet), the
   app says so instead of pretending.</li>
-<li><strong>It's tested like it matters.</strong> 351 offline-deterministic tests; every
-  feature shipped through an adversarial review gate.</li>
-<li><strong>It's a terminal app.</strong> Starts in about a second, runs over SSH, and the
+<li><strong>It is tested like it matters.</strong> More than 2,000 offline-deterministic tests
+  cover the app. Every feature shipped through an adversarial review gate.</li>
+<li><strong>It is a terminal app.</strong> Starts in about a second, runs over SSH, and the
   track map is drawn in braille glyphs.</li>
 </ul>
 <p><a class="md-button md-button--primary" href="getting-started/">Get started</a>
@@ -866,10 +906,10 @@ play against the actual race.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "content.code.copy", "toc.follow"], "search": "assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "content.code.copy", "toc.follow"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>

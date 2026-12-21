@@ -1,0 +1,1558 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="An open-source terminal companion for Formula 1 — live timing, a braille track map, season tracking, and a strategy mini-game.">
+      
+      
+      
+        <link rel="canonical" href="https://elessar617.github.io/Pitwall/dev-log/">
+      
+      
+        <link rel="prev" href="../reference/credits/">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/favicon.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Dev log - Pitwall</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/pitwall.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#building-pitwall" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Pitwall" class="md-header__button md-logo" aria-label="Pitwall" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Pitwall
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Dev log
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+    
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Elessar617/Pitwall" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Elessar617/Pitwall
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../getting-started/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Getting started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../features/season/" class="md-tabs__link">
+          
+  
+  
+  Features
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/keys/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    <li class="md-tabs__item md-tabs__item--active">
+      <a href="./" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Dev log
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Pitwall" class="md-nav__button md-logo" aria-label="Pitwall" data-md-component="logo">
+      
+  <img src="../assets/favicon.svg" alt="logo">
+
+    </a>
+    Pitwall
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Elessar617/Pitwall" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Elessar617/Pitwall
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/season/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Season tracker
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live timing & track map
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/game/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Strategy game
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/keys/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Keyboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/credits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data sources & credits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dev log
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dev log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-goal-and-why-a-terminal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The goal, and why a terminal
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#de-risking-the-data-before-writing-the-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        De-risking the data before writing the app
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v010-the-season-tracker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.1.0 — the season tracker
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v0.1.0 — the season tracker">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cache-first-offline-first-by-construction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cache-first, offline-first by construction
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-textual-chassis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Textual chassis
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v020-live-timing-and-the-track-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.2.0 — live timing and the track map
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v0.2.0 — live timing and the track map">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#drawing-a-circuit-from-telemetry-in-braille" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Drawing a circuit from telemetry, in braille
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#team-colours-and-a-small-security-gotcha" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Team colours, and a small security gotcha
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#replay-first-live-second" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replay first, live second
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v030-the-strategy-mini-game" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.3.0 — the strategy mini-game
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v0.3.0 — the strategy mini-game">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-pure-core-a-thin-screen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A pure core, a thin screen
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scored-against-reality-not-a-simulator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scored against reality, not a simulator
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hardening-battle-views-an-audit-and-a-bigger-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hardening: battle views, an audit, and a bigger map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shipping-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shipping it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-i-would-tell-you-if-you-were-starting-your-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What I would tell you if you were starting your own
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-goal-and-why-a-terminal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The goal, and why a terminal
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#de-risking-the-data-before-writing-the-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        De-risking the data before writing the app
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v010-the-season-tracker" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.1.0 — the season tracker
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v0.1.0 — the season tracker">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#cache-first-offline-first-by-construction" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cache-first, offline-first by construction
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-textual-chassis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Textual chassis
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v020-live-timing-and-the-track-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.2.0 — live timing and the track map
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v0.2.0 — live timing and the track map">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#drawing-a-circuit-from-telemetry-in-braille" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Drawing a circuit from telemetry, in braille
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#team-colours-and-a-small-security-gotcha" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Team colours, and a small security gotcha
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#replay-first-live-second" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replay first, live second
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#v030-the-strategy-mini-game" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v0.3.0 — the strategy mini-game
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v0.3.0 — the strategy mini-game">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-pure-core-a-thin-screen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A pure core, a thin screen
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scored-against-reality-not-a-simulator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scored against reality, not a simulator
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hardening-battle-views-an-audit-and-a-bigger-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hardening: battle views, an audit, and a bigger map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#shipping-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shipping it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-i-would-tell-you-if-you-were-starting-your-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What I would tell you if you were starting your own
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="building-pitwall">Building Pitwall</h1>
+<p>This is the long version: how Pitwall went from "could you follow a Grand Prix
+from a terminal?" to a published app with live timing, a track map drawn from
+the cars' own telemetry, a season tracker, and a strategy game you play against
+a real race.</p>
+<p>It is written for three kinds of reader: someone who found the repo and wants
+the story behind it, an F1 fan who also writes code, and anyone building a
+terminal app who wants the <em>how</em>. It is honest about the dead ends, because the
+dead ends are where most of the decisions actually got made.</p>
+<figure class="pitwall-shot">
+<p><img alt="Pitwall's live timing screen: a 22-driver timing tower beside a large braille track map of Circuit Gilles Villeneuve, every car a team-coloured marker" src="../assets/demo.svg" /></p>
+<figcaption>The finished thing: the timing tower and the track map, both drawn from real car telemetry.</figcaption>
+</figure>
+<h2 id="the-goal-and-why-a-terminal">The goal, and why a terminal</h2>
+<p>The broadcast is excellent. So why build a CLI?</p>
+<p>Because a terminal is a different kind of seat. It starts in about a second, it
+runs over SSH, it sits in a tmux pane next to the work you were already doing,
+and it asks nothing of your graphics stack. The constraint — monospace cells,
+no pixels — turned out to be the interesting part, not the limitation. A race
+is fundamentally a table of numbers that changes every second, plus twenty-odd
+dots moving around a loop. Both of those things fit a grid of characters
+beautifully.</p>
+<p>The plan was three pillars, shipped in order:</p>
+<ol>
+<li><strong>A season tracker</strong> — schedule, standings, results, profiles.</li>
+<li><strong>Live timing and a track map</strong> — the in-session view.</li>
+<li><strong>A strategy mini-game</strong> — play your own pit strategy against the real race.</li>
+</ol>
+<p>Each shipped as its own version (<code>v0.1.0</code>, <code>v0.2.0</code>, <code>v0.3.0</code>) so the thing was
+always runnable, never a half-finished branch.</p>
+<h2 id="de-risking-the-data-before-writing-the-app">De-risking the data before writing the app</h2>
+<p>The riskiest part of an F1 app is not the UI. It is the data. Two public
+sources do most of the work, and they have very different shapes:</p>
+<ul>
+<li><strong><a href="https://github.com/jolpica/jolpica-f1">Jolpica-F1</a></strong> (the Ergast
+  successor) — schedule, standings, results, rosters. Slow-moving, structured,
+  the season skeleton.</li>
+<li><strong><a href="https://openf1.org/">OpenF1</a></strong> — laps, intervals, positions, stints, pit
+  stops, race control, and crucially <em>car location telemetry</em>. High-volume,
+  per-session, ephemeral.</li>
+</ul>
+<p>Rather than guess, the project started with time-boxed spikes whose only job was
+to answer "pursue, modify, or abandon?" — throwaway code, real verdicts.</p>
+<p>Two findings from those spikes shaped everything after:</p>
+<ul>
+<li><strong>OpenF1's location stream is dense enough to draw a track on its own.</strong> The
+  samples come in at roughly 3.8 Hz per car. That is enough resolution that one
+  full lap traces the circuit — which meant the heavier
+  <a href="https://github.com/theOehrly/Fast-F1">FastF1</a> dependency could be dropped
+  entirely, and a whole planned spike could be cancelled. The track map would be
+  built from the <em>cars' own positions</em>, not from a stored circuit map.</li>
+<li><strong>The data lies about being "live."</strong> OpenF1's newest-session location data
+  can lag by days, and per-driver coverage is patchy. A genuinely-live track map
+  may legitimately never appear for a given session. That is not a bug to fix;
+  it is a property to design around. Everything downstream had to tolerate
+  missing data per driver and missing location everywhere.</li>
+</ul>
+<p>A few client rules also fell out of the spikes and got baked in: percent-encode
+the <code>&gt;</code>/<code>&lt;</code> operators inside OpenF1 date filters, and treat an OpenF1 <code>404</code> as an
+empty window rather than an error (it returns <code>404</code> for a valid-but-empty query).</p>
+<h2 id="v010-the-season-tracker">v0.1.0 — the season tracker</h2>
+<p>The first pillar is the least glamorous and the one that set the architecture.</p>
+<h3 id="cache-first-offline-first-by-construction">Cache-first, offline-first by construction</h3>
+<p>Season data is small and changes only when sessions run. So the data layer is a
+read-through cache over SQLite: ask for a scope (schedule, standings, a round's
+results), and if a fresh copy is cached, it comes back with zero network calls.
+That is what makes startup feel instant.</p>
+<p>The interesting decision is <em>when</em> the cache is considered stale. A flat
+time-to-live is wrong here — standings do not change at 3 a.m. on a Tuesday.
+Instead, staleness is keyed to the calendar: a 24-hour fallback, <em>plus</em>
+invalidation the moment any real session start time falls between the last fetch
+and now.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Invariant: comparison operations must be performed using timezone-aware datetimes.</span>
+<span class="c1"># Failure Mode: if the age meets or exceeds FALLBACK_TTL, the cache is immediately invalid.</span>
+<span class="k">if</span> <span class="n">now</span> <span class="o">-</span> <span class="n">fetched_at</span> <span class="o">&gt;=</span> <span class="n">FALLBACK_TTL</span><span class="p">:</span>
+    <span class="k">return</span> <span class="kc">True</span>
+
+<span class="c1"># Invariant: a session start strictly within (fetched_at, now) invalidates the cache.</span>
+<span class="k">return</span> <span class="nb">any</span><span class="p">(</span><span class="n">fetched_at</span> <span class="o">&lt;</span> <span class="n">start</span> <span class="o">&lt;</span> <span class="n">now</span> <span class="k">for</span> <span class="n">start</span> <span class="ow">in</span> <span class="n">session_starts</span><span class="p">)</span>
+</code></pre></div>
+<p>The session start times come from the cached schedule itself, so the cache
+knows when to invalidate <em>itself</em> right after a race or qualifying runs. This
+function reads no clock of its own — <code>now</code> is passed in — which makes it
+deterministic and trivial to test.</p>
+<p>The other half is what happens when the network fails. With a cache present, a
+fetch failure serves the last-known data, flagged as stale, instead of throwing
+up an error screen. With no cache at all, the error is allowed to surface
+loudly, because there is genuinely nothing to show.</p>
+<div class="highlight"><pre><span></span><code><span class="k">if</span> <span class="ow">not</span> <span class="n">stale</span><span class="p">:</span>
+    <span class="c1"># Invariant: serve fresh cached data immediately.</span>
+    <span class="k">return</span> <span class="n">StoreResult</span><span class="p">(</span><span class="n">data</span><span class="o">=</span><span class="n">cached_data</span><span class="p">,</span> <span class="n">fetched_at</span><span class="o">=</span><span class="n">fetched_at</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="n">Source</span><span class="o">.</span><span class="n">CACHE</span><span class="p">)</span>
+
+<span class="c1"># 3. Cache miss or stale data: perform network fetch</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">data</span> <span class="o">=</span> <span class="k">await</span> <span class="n">fetch_fn</span><span class="p">()</span>
+<span class="k">except</span> <span class="n">JolpicaError</span><span class="p">:</span>
+    <span class="c1"># Invariant: serve degraded stale cache if we have a valid cache present, else propagate error.</span>
+    <span class="k">if</span> <span class="n">cache_present</span> <span class="ow">and</span> <span class="n">fetched_at</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">StoreResult</span><span class="p">(</span><span class="n">data</span><span class="o">=</span><span class="n">cached_data</span><span class="p">,</span> <span class="n">fetched_at</span><span class="o">=</span><span class="n">fetched_at</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="n">Source</span><span class="o">.</span><span class="n">STALE_CACHE</span><span class="p">)</span>
+    <span class="k">raise</span>
+</code></pre></div>
+<p>That <code>Source.CACHE</code> / <code>Source.NETWORK</code> / <code>Source.STALE_CACHE</code> distinction is not
+internal trivia — it drives the UI. When a screen renders stale data, the
+subtitle says so ("data as of HH:MM UTC · stale") and a warning toast fires. The
+app never silently pretends old data is current. Because the degraded path <em>is</em>
+the offline path, a separate <code>--offline</code> flag was never needed.</p>
+<h3 id="the-textual-chassis">The Textual chassis</h3>
+<p>The UI is built on <a href="https://textual.textualize.io/">Textual</a>. The shell is one
+app with six registered screens and a flat, single-key navigation model:</p>
+<div class="highlight"><pre><span></span><code><span class="n">SCREENS</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">dict</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">&quot;schedule&quot;</span><span class="p">:</span> <span class="n">ScheduleScreen</span><span class="p">,</span>
+    <span class="s2">&quot;standings&quot;</span><span class="p">:</span> <span class="n">StandingsScreen</span><span class="p">,</span>
+    <span class="s2">&quot;results&quot;</span><span class="p">:</span> <span class="n">ResultsScreen</span><span class="p">,</span>
+    <span class="s2">&quot;profiles&quot;</span><span class="p">:</span> <span class="n">ProfilesScreen</span><span class="p">,</span>
+    <span class="s2">&quot;live&quot;</span><span class="p">:</span> <span class="n">LiveTimingScreen</span><span class="p">,</span>
+    <span class="s2">&quot;strategy&quot;</span><span class="p">:</span> <span class="n">StrategyScreen</span><span class="p">,</span>
+<span class="p">}</span>
+<span class="n">BINDINGS</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="nb">list</span><span class="p">[</span><span class="n">Binding</span><span class="p">]]</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="n">Binding</span><span class="p">(</span><span class="s2">&quot;s&quot;</span><span class="p">,</span> <span class="s2">&quot;show_screen(&#39;schedule&#39;)&quot;</span><span class="p">,</span> <span class="s2">&quot;Schedule&quot;</span><span class="p">),</span>
+    <span class="n">Binding</span><span class="p">(</span><span class="s2">&quot;n&quot;</span><span class="p">,</span> <span class="s2">&quot;show_screen(&#39;standings&#39;)&quot;</span><span class="p">,</span> <span class="s2">&quot;Standings&quot;</span><span class="p">),</span>
+    <span class="n">Binding</span><span class="p">(</span><span class="s2">&quot;r&quot;</span><span class="p">,</span> <span class="s2">&quot;show_screen(&#39;results&#39;)&quot;</span><span class="p">,</span> <span class="s2">&quot;Results&quot;</span><span class="p">),</span>
+    <span class="n">Binding</span><span class="p">(</span><span class="s2">&quot;p&quot;</span><span class="p">,</span> <span class="s2">&quot;show_screen(&#39;profiles&#39;)&quot;</span><span class="p">,</span> <span class="s2">&quot;Profiles&quot;</span><span class="p">),</span>
+    <span class="n">Binding</span><span class="p">(</span><span class="s2">&quot;l&quot;</span><span class="p">,</span> <span class="s2">&quot;show_screen(&#39;live&#39;)&quot;</span><span class="p">,</span> <span class="s2">&quot;Live&quot;</span><span class="p">),</span>
+    <span class="n">Binding</span><span class="p">(</span><span class="s2">&quot;g&quot;</span><span class="p">,</span> <span class="s2">&quot;show_screen(&#39;strategy&#39;)&quot;</span><span class="p">,</span> <span class="s2">&quot;Game&quot;</span><span class="p">),</span>
+    <span class="n">Binding</span><span class="p">(</span><span class="s2">&quot;q&quot;</span><span class="p">,</span> <span class="s2">&quot;quit&quot;</span><span class="p">,</span> <span class="s2">&quot;Quit&quot;</span><span class="p">),</span>
+<span class="p">]</span>
+</code></pre></div>
+<p>Two architectural choices here paid off repeatedly:</p>
+<ul>
+<li><strong>One source of truth for season data.</strong> The app loads the season once per
+  launch into a reactive variable; the four season screens <em>watch</em> it and render
+  when it lands, rather than each fetching their own copy. Data flows
+  worker → reactive var → per-screen render.</li>
+<li><strong>No custom widgets, no stylesheet files.</strong> The UI is composed from Textual's
+  built-ins (<code>DataTable</code>, <code>Static</code>, <code>Header</code>, <code>Footer</code>); the "art" — the track
+  map, the game panels — is Rich <code>Text</code> rendered into a <code>Static</code>. Layout lives in
+  per-class CSS string literals. Fewer moving parts, fewer lifecycles to reason
+  about.</li>
+</ul>
+<p>All I/O runs in Textual workers, grouped by purpose, and the live and strategy
+screens cancel their worker group when you navigate away <em>and</em> on unmount — so
+switching screens reliably tears down any background polling or replay loop.</p>
+<p><code>v0.1.0</code> shipped four data screens over that cache-first layer, tested
+offline-deterministically against real recorded payloads. Live data, the track
+map, and the game were explicitly out of scope — and saying so out loud kept the
+release small.</p>
+<!-- TODO(new-art): a small diagram of the data flow — Jolpica → SeasonStore (SQLite read-through) → reactive snapshot → screens — would help here. -->
+
+<h2 id="v020-live-timing-and-the-track-map">v0.2.0 — live timing and the track map</h2>
+<p>This is the pillar people remember, and the track map is the heart of it.</p>
+<h3 id="drawing-a-circuit-from-telemetry-in-braille">Drawing a circuit from telemetry, in braille</h3>
+<p><code>v0.2.0</code> had no circuit map. None. The outline you see is the union of every car
+position sample, drawn as dots. Where cars have driven <em>is</em> the track. This
+changed for live mode after v0.4.0: the package now ships the outline of one
+circuit, Yas Marina, which is the recorded path of one lap.</p>
+<p>The trick that makes it readable at terminal resolution is the braille block.
+Each monospace cell holds a 2×4 grid of dots (the Unicode braille patterns,
+<code>U+2800</code>–<code>U+28FF</code>), so a 56×32 grid of characters becomes a 112×128 dot raster —
+eight times the effective resolution of plain block characters in the same
+footprint.</p>
+<p>First, fit the telemetry to that dot grid. The only subtlety is preserving the
+aspect ratio so the circuit is not stretched:</p>
+<div class="highlight"><pre><span></span><code><span class="n">span_x</span> <span class="o">=</span> <span class="n">x_max</span> <span class="o">-</span> <span class="n">x_min</span>
+<span class="n">span_y</span> <span class="o">=</span> <span class="n">y_max</span> <span class="o">-</span> <span class="n">y_min</span>
+
+<span class="c1"># Guard: prevent division by zero for degenerate single-point lists.</span>
+<span class="n">scale</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="mf">111.0</span> <span class="o">/</span> <span class="nb">max</span><span class="p">(</span><span class="n">span_x</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">),</span> <span class="mf">127.0</span> <span class="o">/</span> <span class="nb">max</span><span class="p">(</span><span class="n">span_y</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">))</span>
+<span class="n">offset_x</span> <span class="o">=</span> <span class="p">(</span><span class="mf">111.0</span> <span class="o">-</span> <span class="n">span_x</span> <span class="o">*</span> <span class="n">scale</span><span class="p">)</span> <span class="o">/</span> <span class="mf">2.0</span>
+<span class="n">offset_y</span> <span class="o">=</span> <span class="p">(</span><span class="mf">127.0</span> <span class="o">-</span> <span class="n">span_y</span> <span class="o">*</span> <span class="n">scale</span><span class="p">)</span> <span class="o">/</span> <span class="mf">2.0</span>
+</code></pre></div>
+<p><code>111</code> and <code>127</code> are the last valid dot indices of the 112×128 grid. Taking the
+<em>minimum</em> of the two axis ratios is the whole "fit any circuit, never distort"
+behaviour: the larger axis fills the grid, the smaller one is centred with the
+offsets. <code>max(span, 1.0)</code> keeps a degenerate single-point input from dividing by
+zero.</p>
+<p>Then rasterise: for each point, find its dot, split that into a character cell
+plus a sub-cell position, and OR the corresponding braille bit into that cell.</p>
+<div class="highlight"><pre><span></span><code><span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">points</span><span class="p">:</span>
+    <span class="n">dot_col</span><span class="p">,</span> <span class="n">dot_row</span> <span class="o">=</span> <span class="n">proj</span><span class="o">.</span><span class="n">dot_for</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">x</span><span class="p">,</span> <span class="n">p</span><span class="o">.</span><span class="n">y</span><span class="p">)</span>
+    <span class="n">col</span> <span class="o">=</span> <span class="n">dot_col</span> <span class="o">//</span> <span class="mi">2</span>
+    <span class="n">row</span> <span class="o">=</span> <span class="n">dot_row</span> <span class="o">//</span> <span class="mi">4</span>
+    <span class="n">dx</span> <span class="o">=</span> <span class="n">dot_col</span> <span class="o">%</span> <span class="mi">2</span>
+    <span class="n">dy</span> <span class="o">=</span> <span class="n">dot_row</span> <span class="o">%</span> <span class="mi">4</span>
+    <span class="k">if</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">col</span> <span class="o">&lt;</span> <span class="n">MAP_GRID_WIDTH</span> <span class="ow">and</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">row</span> <span class="o">&lt;</span> <span class="n">MAP_GRID_HEIGHT</span><span class="p">:</span>
+        <span class="n">grid</span><span class="p">[</span><span class="n">row</span><span class="p">][</span><span class="n">col</span><span class="p">]</span> <span class="o">|=</span> <span class="n">BIT_MAP</span><span class="p">[(</span><span class="n">dx</span><span class="p">,</span> <span class="n">dy</span><span class="p">)]</span>
+
+<span class="n">lines</span> <span class="o">=</span> <span class="p">[]</span>
+<span class="c1"># Loop Bound: 32 rows.</span>
+<span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">MAP_GRID_HEIGHT</span><span class="p">):</span>
+    <span class="n">row_chars</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="c1"># Loop Bound: 56 columns.</span>
+    <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">MAP_GRID_WIDTH</span><span class="p">):</span>
+        <span class="n">row_chars</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">chr</span><span class="p">(</span><span class="mh">0x2800</span> <span class="o">+</span> <span class="n">grid</span><span class="p">[</span><span class="n">r</span><span class="p">][</span><span class="n">c</span><span class="p">]))</span>
+    <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="s2">&quot;&quot;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">row_chars</span><span class="p">))</span>
+</code></pre></div>
+<p>A few details that only show up once you try it on real data:</p>
+<ul>
+<li><strong>The Y axis is flipped</strong> (<code>y_max - y</code>), because terminal rows grow downward
+  while track Y grows upward. Skip this and your circuit is upside down.</li>
+<li><strong>The outline is built once and frozen.</strong> Cars then ride <em>on top</em> as <code>●</code>
+  markers, each tinted with its team colour. The static outline is never mutated;
+  markers are overlaid onto a copy each tick.</li>
+<li><strong>Collisions are deterministic.</strong> When two cars map to the same braille cell,
+  the higher car number wins — a small, test-pinned tie-break so the render never
+  depends on dict ordering.</li>
+<li><strong>Off-grid is silently dropped, not crashed.</strong> A car beyond the projected
+  bounds adds no dot and raises nothing.</li>
+</ul>
+<p>The map lives in a bordered panel captioned like <code>Montreal · 14:03:21 UTC</code>. That
+timestamp is pulled out of the same status string the timing tower shows, by
+regex, rather than read from an independent clock — so the caption can never
+drift out of sync with the data it labels.</p>
+<figure class="pitwall-shot">
+<p><img alt="The live screen: a timing tower beside a braille track map with a car marker" src="../assets/live.svg" /></p>
+<figcaption>Tower and map share one tick stream, whether it is live or a replay.</figcaption>
+</figure>
+<!-- TODO(new-art): an annotated zoom of a single braille cell showing the 2×4 dot bit layout (U+2800 + mask) would make the rasterisation section land. -->
+
+<h3 id="team-colours-and-a-small-security-gotcha">Team colours, and a small security gotcha</h3>
+<p>A driver's three-letter code in the tower and their dot on the map share one
+colour, derived from one source: OpenF1's <code>team_colour</code> field. That field is an
+external string, so it is validated before it is ever trusted as a style:</p>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">style_for_team_colour</span><span class="p">(</span><span class="n">colour</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Resolve CSS color style string for team_colour.&quot;&quot;&quot;</span>
+    <span class="k">if</span> <span class="n">colour</span> <span class="ow">and</span> <span class="n">re</span><span class="o">.</span><span class="n">fullmatch</span><span class="p">(</span><span class="sa">r</span><span class="s2">&quot;[0-9a-fA-F]</span><span class="si">{6}</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">colour</span><span class="p">):</span>
+        <span class="k">return</span> <span class="sa">f</span><span class="s2">&quot;#</span><span class="si">{</span><span class="n">colour</span><span class="si">}</span><span class="s2">&quot;</span>
+    <span class="k">return</span> <span class="s2">&quot;&quot;</span>
+</code></pre></div>
+<p>This is part of a wider rule: <em>every</em> API or replay string is wrapped in Rich
+<code>Text</code> before it reaches the screen, so a field like a session name or an
+interval can never be interpreted as terminal markup. A driver with no published
+colour falls back to the default style instead of breaking the row.</p>
+<h3 id="replay-first-live-second">Replay first, live second</h3>
+<p>The same screen renders a live session and a recorded one through a single
+<code>TickSource</code> protocol. That was deliberate: the replay engine is a pure,
+clock-free, deterministic merge of recorded streams into one ordered timeline,
+played back at a configurable speed (default ×60). Because it is deterministic
+and offline, the <em>entire</em> live experience is testable against committed
+fixtures — no network, no wall clock.</p>
+<p>The package ships one such recording: a short excerpt of the 2026 Canadian Grand
+Prix at Circuit Gilles Villeneuve. It is the fastest way to see the app do its
+thing:</p>
+<div class="highlight"><pre><span></span><code><span class="gp">$ </span>pitwall<span class="w"> </span>--demo<span class="w"> </span>--replay-speed<span class="w"> </span><span class="m">10</span>
+</code></pre></div>
+<p>Genuinely-live mode (<code>--live</code>) first polled OpenF1 inside its rate limits with
+per-stream cursors and dedupe, and contained failures <em>per stream</em>. Because live
+behaviour cannot be exercised deterministically in CI, it ships with an
+operator-run validation checklist instead. This changed after v0.4.0: <code>--live</code>
+now reads the free F1 live-timing feed and needs no login.</p>
+<p><code>v0.2.0</code> was fixed-width at first (an 80×24 split). Responsive widths were
+deferred on purpose — a note for later, not a blocker for shipping.</p>
+<h2 id="v030-the-strategy-mini-game">v0.3.0 — the strategy mini-game</h2>
+<p>The last pillar turns watching into playing. Press <code>g</code> during a replay, and
+before lights-out you commit a strategy: which tyres, in which order, and which
+laps you will pit on. Then you react to pit-window prompts as the race runs, and
+at the end you are scored against what the driver <em>actually</em> did.</p>
+<h3 id="a-pure-core-a-thin-screen">A pure core, a thin screen</h3>
+<p>The game logic is a set of pure functions over frozen dataclasses, with the
+Textual screen as a thin orchestrator on top. The plan wizard is a key-driven
+state machine: every keystroke returns a new immutable draft. The plan model
+re-validates everything on construction — compound names, stint count, that pit
+laps are strictly increasing and number one fewer than the stints — so even
+though the wizard validates as you type, the model is the last gate before
+scoring sees it.</p>
+<p>Mid-race, a fold over each tick detects when you are entering a pit window. The
+window opens on the lap before your planned stop <em>and</em> the planned lap itself:</p>
+<div class="highlight"><pre><span></span><code><span class="k">elif</span> <span class="n">event</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="s2">&quot;lap_started&quot;</span><span class="p">:</span>
+    <span class="n">lap</span> <span class="o">=</span> <span class="n">payload</span><span class="o">.</span><span class="n">lap_number</span>
+    <span class="c1"># Lowest unprompted planned lap whose window {L-1, L} contains this</span>
+    <span class="c1"># lap: L-1 gives one lap of warning; L covers lap-data gaps.</span>
+    <span class="k">for</span> <span class="n">planned</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">plan</span><span class="o">.</span><span class="n">pit_laps</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">planned</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">prompted</span> <span class="ow">and</span> <span class="n">lap</span> <span class="ow">in</span> <span class="p">(</span><span class="n">planned</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">planned</span><span class="p">):</span>
+            <span class="n">prompted</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">planned</span><span class="p">)</span>
+            <span class="n">prompts</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">GamePrompt</span><span class="p">(</span><span class="s2">&quot;window&quot;</span><span class="p">,</span> <span class="n">lap</span><span class="p">,</span> <span class="n">planned</span><span class="p">))</span>
+            <span class="k">break</span>
+</code></pre></div>
+<p>The lap-before gives you a lap of warning; the planned lap itself covers the
+case where lap data is missing. Prompts queue FIFO, and the prompt you <em>see</em> is
+always the head of the queue, so pressing <code>1</code> (pit now) or <code>2</code> (stay out) always
+answers exactly what is on screen.</p>
+<h3 id="scored-against-reality-not-a-simulator">Scored against reality, not a simulator</h3>
+<p>This is the design decision worth being precise about: <strong>there is no tyre
+simulator.</strong> Scoring does not model degradation or predict an outcome. It is a
+deterministic diff between your committed plan and the driver's <em>observed</em>
+behaviour, reconstructed straight from the replay's stint, pit, and position
+records:</p>
+<div class="highlight"><pre><span></span><code><span class="n">driver_stints</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">((</span><span class="n">s</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">stints</span> <span class="k">if</span> <span class="n">s</span><span class="o">.</span><span class="n">driver_number</span> <span class="o">==</span> <span class="n">driver_number</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">s</span><span class="p">:</span> <span class="n">s</span><span class="o">.</span><span class="n">stint_number</span><span class="p">)</span>
+<span class="k">if</span> <span class="ow">not</span> <span class="n">driver_stints</span><span class="p">:</span>
+    <span class="k">return</span> <span class="n">ActualOutcome</span><span class="p">((),</span> <span class="p">(),</span> <span class="p">(),</span> <span class="kc">None</span><span class="p">)</span>
+<span class="n">compounds</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">compound</span> <span class="k">if</span> <span class="n">s</span><span class="o">.</span><span class="n">compound</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">&quot;?&quot;</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">driver_stints</span><span class="p">)</span>
+<span class="n">pit_laps</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">s</span><span class="o">.</span><span class="n">lap_end</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">driver_stints</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+<span class="k">return</span> <span class="n">ActualOutcome</span><span class="p">(</span><span class="n">compounds</span><span class="p">,</span> <span class="n">pit_laps</span><span class="p">,</span> <span class="n">state</span><span class="o">.</span><span class="n">pit_event_laps</span><span class="p">,</span> <span class="n">state</span><span class="o">.</span><span class="n">last_position</span><span class="p">)</span>
+</code></pre></div>
+<p>From there, one pinned formula awards points: a match on each stint's compound,
+accuracy on each pit lap (exact or within a lap), whether your in-race decisions
+lined up with the real stops, and how close your predicted finish was. The total
+is always the sum of its parts, and it can go negative. The one "prediction" in
+the whole game is <em>your</em> guessed finishing position — scored for accuracy, not
+produced by any model. (A degradation model is a deferred idea, dependent on a
+data source that does not exist yet.)</p>
+<figure class="pitwall-shot">
+<p><img alt="The strategy game pre-race plan wizard" src="../assets/game-wizard.svg" /></p>
+<figcaption>Commit a plan before lights-out; the wizard gates the race until you do.</figcaption>
+</figure>
+<p>The adversarial review pass earned its keep on this pillar: it found a real
+defect where two pit windows opening on the same tick could corrupt the
+prompt/decision pairing. It was reproduced with a dedicated test, fixed by the
+head-of-queue invariant above, and re-verified. The game is replay-only — playing
+live conflicts with how live sessions back-fill their data, so it was deferred
+rather than bodged.</p>
+<h2 id="hardening-battle-views-an-audit-and-a-bigger-map">Hardening: battle views, an audit, and a bigger map</h2>
+<p>With all three pillars shipped, the next stretch was about making the live
+experience hold up.</p>
+<p><strong>Battle views.</strong> Press <code>v</code> to cycle focus — all cars, the lead fight (P1–P5),
+the podium fight (P1–P4), or the points fight (P8–P12). The same filter applies
+to the tower <em>and</em> the map markers, so the two surfaces always agree on who is
+shown, while the full circuit outline stays drawn.</p>
+<figure class="pitwall-shot">
+<p><img alt="The lead-fight battle view: the top five drivers in the tower beside the map filtered to their five markers" src="../assets/views-lead.svg" /></p>
+<figcaption>One fight at a time. The tower and map filter together.</figcaption>
+</figure>
+<p><strong>The audit.</strong> A deliberate completion audit caught two genuinely
+high-severity issues that tests had been quietly missing:</p>
+<ul>
+<li>The type-checker had been configured to exclude all of <code>src/</code>. Every prior
+  "type-clean" claim was therefore vacuous for the production code. Re-including
+  the source surfaced — and then closed — dozens of latent diagnostics.</li>
+<li>A malformed live record could slip past <em>both</em> error-containment layers and
+  crash the app mid-session. Fixed with a bridging error type and by wrapping the
+  JSON decode.</li>
+</ul>
+<p>The lesson there is an old one, learned again: a green test suite only proves
+what it is actually allowed to check.</p>
+<p><strong>A bigger track map.</strong> The original map was cramped — the trace under-filled
+its grid. The fix enlarged it to the current 56×32 braille panel, centred it in
+a round border with a caption, and made the layout responsive: the map appears
+once the terminal is at least 100 columns wide, and below that the timing tower
+expands to fill the width on its own. The projection maths did not change at all
+— the dots were already aspect-correct, so only two grid-extent constants moved.
+One glitch slipped through anyway: a one-column border-wrap that was only visible
+in a real terminal, not in tests. The terminal is the final test.</p>
+<h2 id="shipping-it">Shipping it</h2>
+<p><code>v0.3.0</code> is the public release: install straight from GitHub with <code>uv</code>, no PyPI
+step yet.</p>
+<div class="highlight"><pre><span></span><code><span class="gp">$ </span>uvx<span class="w"> </span>--from<span class="w"> </span>git+https://github.com/Elessar617/Pitwall<span class="w"> </span>pitwall
+</code></pre></div>
+<p>Alongside the app, this documentation site went up on GitHub Pages. The launch
+was not entirely clean: the header logo rendered at 0×0. The cause was a favicon
+SVG that declared only a wide <code>viewBox</code> with no intrinsic width or height, so the
+browser had no dimensions to lay it out with. Rewriting it as a square SVG with
+explicit <code>width</code>/<code>height</code> (and an accessible label) brought the logo back. A
+small bug, but a fitting last-mile reminder that "works in the renderer I tested"
+is not the same as "works."</p>
+<h2 id="what-i-would-tell-you-if-you-were-starting-your-own">What I would tell you if you were starting your own</h2>
+<ul>
+<li><strong>De-risk the data first.</strong> The spikes that produced throwaway code saved the
+  most time, because they turned "I hope this works" into "I know this works, and
+  here is the constraint list."</li>
+<li><strong>Let the degraded path be the normal path.</strong> Cache-first with stale-serve
+  meant offline support was free, not a feature to bolt on.</li>
+<li><strong>Make the hard parts pure.</strong> The projection maths, the event folds, the
+  scoring — all pure functions over immutable data. They are the parts most worth
+  testing and the parts most painful to debug if they hide state.</li>
+<li><strong>The terminal is the final test.</strong> More than one bug only ever appeared in a
+  real render at a real width.</li>
+</ul>
+<p>All three pillars are shipped. What is next, deferred, and explicitly out of
+scope lives in <a href="https://github.com/Elessar617/Pitwall/blob/main/ROADMAP.md">the roadmap</a>.
+The source is on <a href="https://github.com/Elessar617/Pitwall">GitHub</a> — clone it, run
+the replay demo, and watch a racetrack draw itself out of nothing but the cars.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "content.code.copy", "toc.follow"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
