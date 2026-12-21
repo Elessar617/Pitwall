@@ -44,6 +44,11 @@ PARSE_ROWS = [
         id="replay-dot",
     ),
     pytest.param(
+        ["--replay", ""],
+        ("namespace", {"refresh_interval": 30, "replay": "", "replay_speed": 60.0, "live": False}),
+        id="replay-empty",
+    ),
+    pytest.param(
         ["--replay", "no-such-folder-for-pitwall"],
         ("exit", 2, "pitwall: error: replay directory does not exist: no-such-folder-for-pitwall"),
         id="replay-missing",

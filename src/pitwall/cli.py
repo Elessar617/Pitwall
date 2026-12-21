@@ -135,7 +135,9 @@ def _check_mode_conflicts(parser: argparse.ArgumentParser, args: argparse.Namesp
 
 
 def _check_replay_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if args.replay is not None and not Path(args.replay).is_dir():
+    # Not `Path.is_dir`: in Python 3.13 it raises OSError for a folder that the user cannot reach.
+    # The `Path` turns an empty text into the current folder.
+    if args.replay is not None and not os.path.isdir(Path(args.replay)):
         parser.error(f"replay directory does not exist: {args.replay}")
 
     if args.replay_speed is not None and args.replay is None:
