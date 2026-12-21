@@ -523,7 +523,8 @@ def _install_all(env: Env, jobs: Sequence[Job], dry_run: bool, out: Output) -> i
     A RunLimitError names the jobs that it did not install. Bound: one pass over the jobs, at most MAX_JOBS.
     """
     payloads = [render_plist(env, job) for job in jobs]
-    if not dry_run and not env.host.python.exists():
+    # Not `Path.exists`: in Python 3.13 it raises PermissionError for a path that the user cannot reach.
+    if not dry_run and not os.path.exists(env.host.python):
         _say(f"no project Python at {env.host.python}, run `uv sync` in the checkout")
         return EXIT_USAGE
     for index, (job, payload) in enumerate(zip(jobs, payloads, strict=True)):
