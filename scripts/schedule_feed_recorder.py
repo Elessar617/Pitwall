@@ -464,7 +464,9 @@ def install_job(env: Env, label: str, payload: bytes) -> str:
     state = launchd_state(env, label)
     if state == "running":
         return "kept-running"
-    if state == "idle" and env.host.log_dir.is_dir() and _holds(env.host.plist_path(label), payload):
+    # `os.path.isdir` gives False for a folder that the user cannot reach, and `_store_job` then names that folder in a
+    # PlistError. `Path.is_dir` of Python 3.13 raises PermissionError there, and the run would end as a crash.
+    if state == "idle" and os.path.isdir(env.host.log_dir) and _holds(env.host.plist_path(label), payload):
         return "unchanged"
     watch = _BootoutWatch(env.launchctl)
     watched = replace(env, launchctl=watch)
