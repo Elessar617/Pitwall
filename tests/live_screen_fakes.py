@@ -44,6 +44,17 @@ def right_border(app, pane) -> str:
     return "".join(strips[row].crop(region.right - 1, region.right).text for row in range(region.y, region.bottom))
 
 
+def pane_rows(app, pane) -> list[str]:
+    """Return each row of a pane as the terminal shows it, with the borders.
+
+    A pane that goes below the last row of the terminal gives fewer rows, and the last one then holds the footer.
+    `caption_row` tells why this reads the compositor.
+    """
+    region = pane.region
+    strips = app.screen._compositor.render_strips()[region.y : region.bottom]
+    return [strip.crop(region.x, region.right).text for strip in strips]
+
+
 async def wait_until(pilot, predicate, what: str) -> None:
     for _ in range(300):
         if predicate():

@@ -1,17 +1,18 @@
 # ruff: noqa: RUF001, RUF002 - the multiplication sign is the speed label in the UI
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
 import rich.text
 from textual import events, work
-from textual.app import ComposeResult
+from textual.app import ComposeResult, RenderResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
 from textual.message import Message
+from textual.visual import VisualType
 from textual.widgets import DataTable, Static
 from textual.worker import Worker
 
@@ -48,13 +49,7 @@ from pitwall.screens.live_views import (
 from pitwall.screens.live_views import (
     tyre_for as tyre_for,
 )
-from pitwall.screens.track_map import (
-    LocationPoint,
-    MapProjection,
-    build_outline,
-    build_projection,
-    render_map,
-)
+from pitwall.screens.track_map import MAP_GRID_HEIGHT, LocationPoint, TrackMap
 
 # Invariant: the limit is the width of the tower plus the width of the map pane in DEFAULT_CSS (48 + 58 cells). A
 # narrower row cuts the right end of the pane, so the tower stands alone there.
@@ -124,6 +119,41 @@ class LiveBody(Horizontal):
         self.post_message(self.Resized(event.size.width))
 
 
+class MapPane(Static):
+    """The pane beside the tower. It shows a text, or a map that it draws for its own height.
+
+    Textual gives a widget its new size before it draws the widget. So the first frame after a resize holds the right
+    map. A screen that draws the map after a message about the new size shows one frame with a wrong map.
+    """
+
+    # The map, its cars and their colors. None while the pane shows a text.
+    _shown_map: tuple[TrackMap, Mapping[int, LocationPoint], Mapping[int, str]] | None = None
+
+    def show_map(self, track_map: TrackMap, markers: Mapping[int, LocationPoint], styles: Mapping[int, str]) -> None:
+        """Show this map with these cars from now on."""
+        self._shown_map = (track_map, markers, styles)
+        self.refresh()
+
+    def update(self, content: VisualType = "", *, layout: bool = True) -> None:
+        """Show this text from now on."""
+        self._shown_map = None
+        super().update(content, layout=layout)
+
+    @property
+    def content(self) -> VisualType:
+        """Return what the pane shows now. `show_map` and `update` change it, so this property has no setter.
+
+        A pane with no layout yet has no height, and it gives the map in full size.
+        """
+        if self._shown_map is None:
+            return super().content
+        track_map, markers, styles = self._shown_map
+        return track_map.draw(self.size.height or MAP_GRID_HEIGHT, markers, styles)
+
+    def render(self) -> RenderResult:
+        return super().render() if self._shown_map is None else self.content
+
+
 class LiveTimingScreen(PitwallScreen):
     """Timing tower screen driven by OpenF1 session replay."""
 
@@ -144,7 +174,9 @@ class LiveTimingScreen(PitwallScreen):
     }
     LiveTimingScreen #live-map {
         width: 58;
-        height: 34;
+        height: 1fr;
+        /* 32 rows for the map in full size, and two borders. A low terminal gives a lower pane with a lower map. */
+        max-height: 34;
         align: center middle;
         border: round;
         border-title-align: center;
@@ -153,6 +185,8 @@ class LiveTimingScreen(PitwallScreen):
 
     # Circuit name for the map caption, from the recording or from the live feed. None gives a caption with the time only.
     _circuit_label: str | None = None
+    # The map of the circuit, from the recording or from the track model. None while there is no map to show.
+    _track_map: TrackMap | None = None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -178,7 +212,7 @@ class LiveTimingScreen(PitwallScreen):
             table.add_class("tower-only")
             yield table
 
-            map_widget = Static(id="live-map")
+            map_widget = MapPane(id="live-map")
             map_widget.border_title = ""
             map_widget.border_subtitle = ""
             map_widget.display = False
@@ -231,7 +265,7 @@ class LiveTimingScreen(PitwallScreen):
             return
         try:
             table = self.query_one("#live-table", DataTable)
-            map_widget = self.query_one("#live-map", Static)
+            map_widget = self.query_one("#live-map", MapPane)
         except NoMatches:
             # A widget has left the DOM, because the screen is closing.
             return
@@ -251,20 +285,15 @@ class LiveTimingScreen(PitwallScreen):
         # when the LiveTimingScreen is unmounted/removed from the screen stack.
         self.workers.cancel_group(self, "live-replay")
 
-    def _init_map(
-        self, location_points: Sequence[LocationPoint]
-    ) -> tuple[bool, MapProjection | None, tuple[str, ...] | None, LocationFeed | None]:
-        """Initialize projection, outline, and feed if points exist."""
+    def _init_map(self, location_points: Sequence[LocationPoint]) -> tuple[TrackMap | None, LocationFeed | None]:
+        """Return the map and the feed of the car positions if points exist."""
         # NASA style comment:
-        # Invariant: Empty points list returns False indicator with None values to safely
-        # bypass map rendering, preventing division-by-zero during bounding box calculation.
+        # Invariant: an empty list of points gives no map, because it has no bounding box.
         if not location_points:
-            return False, None, None, None
+            return None, None
 
-        projection = build_projection(location_points)
-        outline = build_outline(location_points, projection)
         feed = LocationFeed(list(location_points))  # ty: ignore[invalid-argument-type] - Protocol/model unification below
-        return True, projection, outline, feed
+        return TrackMap(location_points), feed
 
     def _init_table(self, table: DataTable) -> None:
         """Clear and initialize timing table columns."""
@@ -327,13 +356,13 @@ class LiveTimingScreen(PitwallScreen):
         """Draw the screen. Draw nothing when a widget has left the DOM, because the screen is closing."""
         try:
             table = self.query_one("#live-table", DataTable)
-            map_widget = self.query_one("#live-map", Static)
+            map_widget = self.query_one("#live-map", MapPane)
             status = self.query_one("#live-status", Static)
         except NoMatches:
             return
         self._draw_display(table, map_widget, status)
 
-    def _draw_display(self, table: DataTable, map_widget: Static, status: Static) -> None:
+    def _draw_display(self, table: DataTable, map_widget: MapPane, status: Static) -> None:
         """Shared render logic for LiveTimingScreen using instance context."""
         if hasattr(self, "_status_base"):
             status.update(self._get_status_text(self._status_base))
@@ -365,22 +394,12 @@ class LiveTimingScreen(PitwallScreen):
         # 2. Update map markers
         self._draw_map(map_widget)
 
-    def _draw_map(self, map_widget: Static) -> None:
+    def _draw_map(self, map_widget: MapPane) -> None:
         """Draw the map with its title and its caption. A hidden pane gets no title and no caption."""
-        if not (hasattr(self, "_has_map") and self._has_map and hasattr(self, "_markers")):
-            return
-        outline, projection = self._outline, self._projection
-        if outline is None or projection is None:
-            # Invariant: _has_map is set only after a successful map build.
+        if self._track_map is None:
             return
         filtered = filter_markers(self._markers, self._state[0], VIEWS[self.view_index])
-        map_content = render_map(
-            outline,
-            filtered,
-            projection,
-            self._styles,
-        )
-        map_widget.update(map_content)
+        map_widget.show_map(self._track_map, filtered, self._styles)
         title, subtitle = "", ""
         if map_widget.display:
             title = "Track"
@@ -401,13 +420,7 @@ class LiveTimingScreen(PitwallScreen):
         location_points = await asyncio.to_thread(load_location_all, Path(replay_dir))
         return session, events, location_points
 
-    def _bind_replay_session(
-        self,
-        session: ReplaySession,
-        has_map: bool,
-        projection: MapProjection | None,
-        outline: tuple[str, ...] | None,
-    ) -> None:
+    def _bind_replay_session(self, session: ReplaySession, track_map: TrackMap | None) -> None:
         # NASA style comment:
         # Ownership: Binds current replay session metadata and styling contexts to the
         # screen instance so that manual view cycling can re-render the exact same frame.
@@ -416,9 +429,7 @@ class LiveTimingScreen(PitwallScreen):
         self._stints = session.stints
         self._styles = driver_styles(session.drivers)
         self._circuit_label = session.circuit_name
-        self._has_map = has_map
-        self._projection = projection
-        self._outline = outline
+        self._track_map = track_map
         self._markers = {}
 
     @work(exclusive=True, group="live-replay")
@@ -453,8 +464,8 @@ class LiveTimingScreen(PitwallScreen):
         )
         self._init_table(table)
         last_playhead = session.replay_start
-        has_map, projection, outline, feed = self._init_map(location_points)
-        self._bind_replay_session(session, has_map, projection, outline)
+        track_map, feed = self._init_map(location_points)
+        self._bind_replay_session(session, track_map)
         state = self._state
 
         async for tick in engine.ticks():
@@ -464,12 +475,12 @@ class LiveTimingScreen(PitwallScreen):
             # NASA style comment:
             # Loop Bound: Loop advances monotonically through the ReplayEngine ticks.
             # Invariant: feed cursor advances based on tick playhead without regression.
-            if has_map and feed is not None:
+            if feed is not None:
                 self._markers = feed.advance(tick.playhead)
 
             if not table.display:
                 table.display = True
-                if has_map:
+                if track_map is not None:
                     self._apply_map_layout(table, map_widget)
 
             speed_str = format_speed(self.app.config.replay_speed)
