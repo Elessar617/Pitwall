@@ -1,4 +1,4 @@
-"""Shared fakes for the live-screen tests: a gated sleep and a wait loop."""
+"""Shared fakes for the live-screen tests: a gated sleep, a reader of the caption row and a wait loop."""
 
 import asyncio
 
@@ -22,6 +22,16 @@ class SleepGate:
     def release(self, count: int = 1) -> None:
         for _ in range(count):
             self.queue.put_nowait(True)
+
+
+def caption_row(app, pane) -> str:
+    """Return the bottom border of a pane as the terminal shows it. The caption stands there.
+
+    Textual cuts a caption that is too long only when it draws the border, so `border_subtitle` does not show the cut.
+    The compositor is the only place that holds the final cells, and Textual has no public reader for it.
+    """
+    region = pane.region
+    return app.screen._compositor.render_strips()[region.bottom - 1].crop(region.x, region.right).text
 
 
 async def wait_until(pilot, predicate, what: str) -> None:

@@ -10,6 +10,7 @@ from pitwall.feedsource.livemap import (
     MAX_READ_DRIVERS,
     MAX_SECTORS,
     circuit_key_of,
+    circuit_of,
     crossings_of,
     layout_of,
 )
@@ -110,6 +111,29 @@ def test_circuit_key_of_reads_an_int_only():
         assert circuit_key_of(info(Key=bad)) is None
     for bad_info in (None, [], "x", {}, {"Meeting": None}, {"Meeting": {}}, {"Meeting": {"Circuit": []}}):
         assert circuit_key_of(state_of(SessionInfo=bad_info)) is None
+
+
+def test_circuit_of_reads_the_merged_topic_and_a_change():
+    assert circuit_of(fixture_snapshot_state().topics["SessionInfo"]) == {"Key": 70, "ShortName": "Yas Marina Circuit"}
+    assert circuit_of({"Meeting": {"Circuit": {"ShortName": "Monza"}}}) == {"ShortName": "Monza"}
+
+
+NO_CIRCUIT = {
+    "none": None,
+    "list": [],
+    "text": "Meeting",
+    "no-meeting": {},
+    "meeting-none": {"Meeting": None},
+    "meeting-list": {"Meeting": [{"Circuit": {"Key": 70}}]},
+    "no-circuit": {"Meeting": {}},
+    "circuit-none": {"Meeting": {"Circuit": None}},
+    "circuit-text": {"Meeting": {"Circuit": "Monza"}},
+}
+
+
+@pytest.mark.parametrize("info", NO_CIRCUIT.values(), ids=NO_CIRCUIT.keys())
+def test_circuit_of_gives_an_empty_dict_for_missing_or_hostile_input(info):
+    assert circuit_of(info) == {}
 
 
 def test_driver_number_is_public_and_keeps_its_rule():
