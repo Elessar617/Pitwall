@@ -8,17 +8,21 @@ Exit codes:
   0  complete capture
   2  usage error
   3  incomplete capture: the manifest lists every gap and the captured files stay on disk
+  4  a file or its folder cannot be written: the capture stops, and the old file stays
 
 The script sends at most one request every 2.1 seconds. That stays below the OpenF1 limit of
 30 requests per minute and 3 per second for clients without a subscription.
 """
 
 import argparse
+import contextlib
 import datetime
+import errno
 import http.client
 import json
 import os
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -28,6 +32,11 @@ from pathlib import Path
 EXIT_OK = 0
 EXIT_USAGE = 2
 EXIT_INCOMPLETE = 3
+EXIT_WRITE = 4
+
+# Each user can read a captured file, also when the old file was private: the data is public.
+# mkstemp makes a file that only its owner can read.
+FILE_MODE = 0o644
 
 MAX_DRIVERS_CAP = 40
 MAX_WINDOWS_CAP = 200
@@ -64,7 +73,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "Exit codes:\n"
             "  0  complete capture\n"
             "  2  usage error\n"
-            "  3  incomplete capture (the manifest lists each gap)"
+            "  3  incomplete capture (the manifest lists each gap)\n"
+            "  4  a file or its folder cannot be written (the old file stays)"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -255,10 +265,55 @@ def fetch_rows(client: RateLimitedClient, url: str) -> tuple[list[dict] | None, 
     return data, None
 
 
+class WriteError(Exception):
+    """A file or its folder cannot be written. The text names the path and the cause."""
+
+
+@contextlib.contextmanager
+def writing_to(path: Path) -> Iterator[None]:
+    """Turn an OSError of the block into a WriteError for the path."""
+    try:
+        yield
+    except OSError as exc:
+        raise WriteError(f"cannot write {path}: {exc.strerror}") from exc  # noqa: TRY003 - the message goes to the user
+
+
+def fill_json_file(descriptor: int, data: object) -> None:
+    """Fill the open file with data as indented JSON. The file is closed at the end, also after an error."""
+    handle = os.fdopen(descriptor, "w", encoding="utf-8")
+    try:
+        json.dump(data, handle, indent=2)
+        os.fchmod(descriptor, FILE_MODE)
+    except BaseException:
+        # The close writes the rest of the text, so it can fail too. The caller gets the first error.
+        with contextlib.suppress(OSError):
+            handle.close()
+        raise
+    handle.close()
+
+
 def write_json(path: Path, data: object) -> None:
-    """Write data as indented JSON."""
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
+    """Put data at the path as indented JSON in one step: write a scratch file, then rename it. A failure keeps the old file.
+
+    replace_file in src/pitwall/jobfile.py writes in the same way, but it does not look at the write bit of the old file.
+    This script cannot import it, because plain python3 has no pitwall. After an exception, also a KeyboardInterrupt, the
+    function removes the scratch file. The scratch file can stay after a signal that ends the process (a kill or a closed
+    terminal), after a KeyboardInterrupt in mkstemp or in the cleanup, or when the removal fails.
+    """
+    with writing_to(path):
+        # A rename does not look at the mode of the old file. Git ignores these files, so a write-protected one must stay.
+        if path.exists() and not os.access(path, os.W_OK):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.stem}.", suffix=".scratch")
+        scratch = Path(name)
+        try:
+            fill_json_file(descriptor, data)
+            scratch.replace(path)
+        except BaseException:
+            # The caller gets the first error, not a second one of the cleanup.
+            with contextlib.suppress(OSError):
+                scratch.unlink()
+            raise
 
 
 def capture_streams(client: RateLimitedClient, session_key: int, fixtures_dir: Path, gaps: list[Gap]) -> list[dict]:
@@ -363,21 +418,17 @@ def default_fixtures_root() -> Path:
     return Path(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "fixtures")))
 
 
-def run_network_capture(
+def capture_session(
+    client: RateLimitedClient,
     meeting_key: int,
     session_key: int,
     date_start: str | None,
     date_end: str | None,
-    *,
-    fetch: Fetch = real_fetch,
-    sleep: Sleep = time.sleep,
-    clock: Clock = time.monotonic,
-    fixtures_root: Path | None = None,
-) -> int:
-    """Run the capture and return the exit code. Captured files stay on disk after a gap."""
-    fixtures_dir = (fixtures_root or default_fixtures_root()) / f"{meeting_key}_{session_key}"
-    fixtures_dir.mkdir(parents=True, exist_ok=True)
-    client = RateLimitedClient(fetch, sleep, clock)
+    fixtures_dir: Path,
+) -> list[Gap]:
+    """Capture the session into the folder and return the gaps. The first failed write raises WriteError."""
+    with writing_to(fixtures_dir):
+        fixtures_dir.mkdir(parents=True, exist_ok=True)
     gaps: list[Gap] = []
 
     drv_nums = driver_numbers(capture_streams(client, session_key, fixtures_dir, gaps))
@@ -407,6 +458,28 @@ def run_network_capture(
         "gaps": gaps,
     }
     write_json(fixtures_dir / "manifest.json", manifest)
+    return gaps
+
+
+def run_network_capture(
+    meeting_key: int,
+    session_key: int,
+    date_start: str | None,
+    date_end: str | None,
+    *,
+    fetch: Fetch = real_fetch,
+    sleep: Sleep = time.sleep,
+    clock: Clock = time.monotonic,
+    fixtures_root: Path | None = None,
+) -> int:
+    """Run the capture and return the exit code. Captured files stay on disk after a gap or a failed write."""
+    fixtures_dir = (fixtures_root or default_fixtures_root()) / f"{meeting_key}_{session_key}"
+    client = RateLimitedClient(fetch, sleep, clock)
+    try:
+        gaps = capture_session(client, meeting_key, session_key, date_start, date_end, fixtures_dir)
+    except WriteError as exc:
+        sys.stderr.write(f"Capture STOPPED: {exc}\n")
+        return EXIT_WRITE
     if gaps:
         sys.stderr.write(f"Capture INCOMPLETE: {len(gaps)} gap(s) listed in {fixtures_dir / 'manifest.json'}\n")
         return EXIT_INCOMPLETE
