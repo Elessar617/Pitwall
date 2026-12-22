@@ -11,6 +11,8 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
+import tomllib
 import zipfile
 from pathlib import Path
 from typing import NamedTuple
@@ -115,7 +117,11 @@ class FakeRunner:
 
 def _run(capsys, argv=(), **options):
     runner = FakeRunner(**options)
-    code = main(list(argv), runner=runner)
+    # The project file holds the version of the fake archives. A new version of this project thus changes no result here.
+    with tempfile.TemporaryDirectory() as folder:
+        project = Path(folder) / "pyproject.toml"
+        project.write_text(f'[project]\nversion = "{VERSION}"\n', encoding="utf-8")
+        code = main(list(argv), runner=runner, pyproject=project)
     captured = capsys.readouterr()
     return code, captured.out, captured.err, runner
 
@@ -220,6 +226,14 @@ def test_a_version_that_cannot_be_read_exits_3_and_runs_nothing(capsys, tmp_path
     assert (code, captured.out) == (3, "")
     assert captured.err == "check_wheel: tool step failed: build: cannot read the version from pyproject.toml\n"
     assert runner.calls == []
+
+
+def test_the_default_version_is_the_version_of_this_project(capsys):
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+
+    main([], runner=FakeRunner(version_outputs={"pitwall": "pitwall 0.0.0\n"}))
+
+    assert f"FAIL version-pitwall: expected 'pitwall {version}' as the only line" in capsys.readouterr().err
 
 
 def test_a_failed_check_with_verbose_still_names_each_passing_check(capsys):
