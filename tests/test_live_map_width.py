@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+from pathlib import Path
 
 import pytest
 from f1feed_fakes import Conn, Drop, WaitFor
@@ -21,6 +22,7 @@ from pitwall.config import AppConfig
 from pitwall.feedsource import notices
 from pitwall.screens.live_timing import MAP_MIN_SPLIT_WIDTH
 
+LIVE_PAGE = Path(__file__).resolve().parents[1] / "www" / "features" / "live.md"
 # The complete right border of the pane: two corners and the 32 rows of the map.
 BORDER = "╮" + "│" * 32 + "╯"
 CAPTIONS = {"live": "Yas Marina Circuit · 13:45:38 UTC", "replay": "Montreal · 20:30:00 UTC"}
@@ -155,6 +157,14 @@ async def test_the_limit_is_the_sum_of_the_two_widths_in_the_style_sheet(show_ma
         widths = [pane.styles.width.cells for pane in panes(app)]
 
     assert sum(widths) == MAP_MIN_SPLIT_WIDTH
+
+
+def test_the_live_page_names_the_smallest_width_that_shows_the_map():
+    page = " ".join(LIVE_PAGE.read_text(encoding="utf-8").split())
+
+    assert f"it needs a terminal of at least {MAP_MIN_SPLIT_WIDTH} columns" in page
+    assert "In a narrower terminal, the timing tower stands alone." in page
+    assert "grows to fill" not in page
 
 
 @pytest.mark.parametrize("state", QUIET_STATES)
