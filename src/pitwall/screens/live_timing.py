@@ -1,12 +1,11 @@
 # ruff: noqa: RUF001, RUF002 - the multiplication sign is the speed label in the UI
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
 import rich.text
-from textual import events, work
+from textual import work
 from textual.app import ComposeResult, RenderResult
 from textual.binding import Binding
 from textual.containers import Horizontal
@@ -107,16 +106,13 @@ def fold_events(
 
 
 class LiveBody(Horizontal):
-    """The row that holds the tower and the map pane. It tells the screen its width at each new size."""
+    """The row that holds the tower and the map pane. It tells the screen when it has a new size."""
 
-    @dataclass
     class Resized(Message):
         """The row has a new size. The terminal has one, or the Keys panel of Textual takes columns from the row."""
 
-        width: int
-
-    def on_resize(self, event: events.Resize) -> None:
-        self.post_message(self.Resized(event.size.width))
+    def on_resize(self) -> None:
+        self.post_message(self.Resized())
 
 
 class MapPane(Static):
@@ -193,8 +189,9 @@ class LiveTimingScreen(PitwallScreen):
         self.view_index = 0
         # True from the start of a worker until the user leaves the screen.
         self._worker_started = False
-        # The width of the row that holds the tower and the map pane. 0 until its first layout.
-        self._body_width = 0
+        # The row that holds the tower and the map pane. When the screen closes, the row leaves the DOM before the worker
+        # ends, and a query for it stops the worker with an error. So the screen keeps the row here.
+        self._live_body = LiveBody(id="live-body")
         # True from the first layout of the map pane until a new start. A resize changes nothing while it is False.
         self._has_pane = False
 
@@ -206,7 +203,7 @@ class LiveTimingScreen(PitwallScreen):
         else:
             msg = "No live session — start pitwall with --live or --replay <fixtures-dir>."
         yield Static(msg, id="live-status")
-        with LiveBody(id="live-body"):
+        with self._live_body:
             table = DataTable(id="live-table")
             table.display = False
             table.add_class("tower-only")
@@ -249,18 +246,17 @@ class LiveTimingScreen(PitwallScreen):
         self._has_pane = False
 
     def on_resize(self) -> None:
-        """Hide the map pane before Textual draws a terminal that is too narrow for it. The row tells its width later."""
-        self._follow_width(min(self._body_width, self.size.width))
+        """Hide the map pane before Textual draws a terminal that is too narrow for it. The row gets its new size later."""
+        self._follow_width()
 
-    def on_live_body_resized(self, event: LiveBody.Resized) -> None:
-        self._follow_width(event.width)
+    def on_live_body_resized(self) -> None:
+        self._follow_width()
 
-    def _follow_width(self, width: int) -> None:
+    def _follow_width(self) -> None:
         """Follow a new width at once, because the next tick can be late and a replay that ended gives none.
 
         This draws the map pane only, so the tower keeps its cursor and its scroll position.
         """
-        self._body_width = width
         if not self._has_pane:
             return
         try:
@@ -300,10 +296,18 @@ class LiveTimingScreen(PitwallScreen):
         table.clear(columns=True)
         table.add_columns("Pos", "Drv", "Int", "Gap", "Last", "Tyre")
 
+    def _room_for_panes(self) -> int:
+        """Return the width that the tower and the map pane can share.
+
+        Concurrency: a tick can come before the first layout, and then the row has no width. The terminal can get
+        narrower before the next layout, and then the row is too wide. The width of the terminal is the limit both times.
+        """
+        return min(self._live_body.size.width or self.size.width, self.size.width)
+
     def _apply_map_layout(self, table: DataTable, map_widget: Static) -> None:
         """Show the map beside the tower only when the row is wide enough for both."""
         self._has_pane = True
-        if self._body_width >= MAP_MIN_SPLIT_WIDTH:
+        if self._room_for_panes() >= MAP_MIN_SPLIT_WIDTH:
             map_widget.display = True
             table.remove_class("tower-only")
         else:

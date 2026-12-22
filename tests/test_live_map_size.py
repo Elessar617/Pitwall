@@ -5,6 +5,7 @@ A narrow terminal shows the tower alone. A low terminal shows a lower map.
 
 import asyncio
 import contextlib
+import itertools
 from pathlib import Path
 
 import pytest
@@ -219,6 +220,60 @@ def test_the_live_page_names_the_smallest_width_that_shows_the_map():
     assert f"it needs a terminal of at least {MAP_MIN_SPLIT_WIDTH} columns" in page
     assert "In a narrower terminal, the timing tower stands alone." in page
     assert "grows to fill" not in page
+
+
+@pytest.fixture
+def early_ticks(injected_store, excerpt_dir, monkeypatch):
+    """Return a replay app, and a list that gets one entry at the first tick of each visit to the Live screen.
+
+    An entry holds the width of the row, and the caption of the map or None. A busy computer can give the first tick
+    before the row tells the screen that it has a new size. Here, this order is certain: the screen reads the recording
+    at once, and the wait before the first tick takes no time.
+    """
+
+    async def at_once(function, *args):
+        return function(*args)
+
+    ticks = []
+    waits = itertools.count(1)
+
+    async def sleep(_seconds):
+        # A visit has two waits: one before its first tick, and one after it, which lasts until the worker ends.
+        if next(waits) % 2:
+            return
+        _, pane = panes(app)
+        row = app.screen.query_one("#live-body")
+        ticks.append((row.size.width, str(pane.border_subtitle) if pane.display else None))
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(asyncio, "to_thread", at_once)
+    _conn, _client, store, _requests = injected_store
+    app = PitwallApp(config=AppConfig(season=2026, replay_dir=str(excerpt_dir)), store=store, replay_sleep=sleep)
+    return app, ticks
+
+
+@pytest.mark.parametrize(("width", "caption"), [(105, None), (106, CAPTIONS["replay"])])
+async def test_the_first_tick_before_the_first_layout_knows_the_room_for_the_map(early_ticks, width, caption):
+    app, ticks = early_ticks
+    async with app.run_test(size=(width, 40)) as pilot:
+        await pilot.press("l")
+        await wait_until(pilot, lambda: len(ticks) == 1, "the first tick")
+
+    assert ticks == [(0, caption)]
+
+
+@pytest.mark.parametrize(("before", "after", "caption"), [(106, 105, None), (105, 106, CAPTIONS["replay"])])
+async def test_the_first_tick_after_a_return_knows_the_new_room_for_the_map(early_ticks, before, after, caption):
+    app, ticks = early_ticks
+    async with app.run_test(size=(before, 40)) as pilot:
+        await pilot.press("l")
+        await wait_until(pilot, lambda: len(ticks) == 1, "the first tick")
+        await pilot.press("s")
+        await pilot.resize_terminal(after, 40)
+        await pilot.press("l")
+        await wait_until(pilot, lambda: len(ticks) == 2, "the first tick after the return")
+
+    assert ticks[1] == (after, caption)
 
 
 @pytest.mark.parametrize("state", QUIET_STATES)
