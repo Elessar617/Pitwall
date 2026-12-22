@@ -1,15 +1,17 @@
 # ruff: noqa: RUF001, RUF002 - the multiplication sign is the speed label in the UI
 import asyncio
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
 import rich.text
-from textual import work
+from textual import events, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.css.query import NoMatches
+from textual.message import Message
 from textual.widgets import DataTable, Static
 from textual.worker import Worker
 
@@ -54,8 +56,8 @@ from pitwall.screens.track_map import (
     render_map,
 )
 
-# Invariant: the limit is the width of the tower plus the width of the map pane in DEFAULT_CSS (48 + 58 cells). The
-# terminal cuts the right end of the pane at a smaller width, so the tower stands alone there.
+# Invariant: the limit is the width of the tower plus the width of the map pane in DEFAULT_CSS (48 + 58 cells). A
+# narrower row cuts the right end of the pane, so the tower stands alone there.
 MAP_MIN_SPLIT_WIDTH = 106
 
 
@@ -109,6 +111,19 @@ def fold_events(
     return positions, intervals, last_laps, current_laps
 
 
+class LiveBody(Horizontal):
+    """The row that holds the tower and the map pane. It tells the screen its width at each new size."""
+
+    @dataclass
+    class Resized(Message):
+        """The row has a new size. The terminal has one, or the Keys panel of Textual takes columns from the row."""
+
+        width: int
+
+    def on_resize(self, event: events.Resize) -> None:
+        self.post_message(self.Resized(event.size.width))
+
+
 class LiveTimingScreen(PitwallScreen):
     """Timing tower screen driven by OpenF1 session replay."""
 
@@ -144,6 +159,10 @@ class LiveTimingScreen(PitwallScreen):
         self.view_index = 0
         # True from the start of a worker until the user leaves the screen.
         self._worker_started = False
+        # The width of the row that holds the tower and the map pane. 0 until its first layout.
+        self._body_width = 0
+        # True from the first layout of the map pane until a new start. A resize changes nothing while it is False.
+        self._has_pane = False
 
     def compose_body(self) -> ComposeResult:
         if self.app.config.live:
@@ -153,7 +172,7 @@ class LiveTimingScreen(PitwallScreen):
         else:
             msg = "No live session — start pitwall with --live or --replay <fixtures-dir>."
         yield Static(msg, id="live-status")
-        with Horizontal(id="live-body"):
+        with LiveBody(id="live-body"):
             table = DataTable(id="live-table")
             table.display = False
             table.add_class("tower-only")
@@ -193,6 +212,31 @@ class LiveTimingScreen(PitwallScreen):
         map_widget.display = False
         map_widget.border_title = ""
         map_widget.border_subtitle = ""
+        self._has_pane = False
+
+    def on_resize(self) -> None:
+        """Hide the map pane before Textual draws a terminal that is too narrow for it. The row tells its width later."""
+        self._follow_width(min(self._body_width, self.size.width))
+
+    def on_live_body_resized(self, event: LiveBody.Resized) -> None:
+        self._follow_width(event.width)
+
+    def _follow_width(self, width: int) -> None:
+        """Follow a new width at once, because the next tick can be late and a replay that ended gives none.
+
+        This draws the map pane only, so the tower keeps its cursor and its scroll position.
+        """
+        self._body_width = width
+        if not self._has_pane:
+            return
+        try:
+            table = self.query_one("#live-table", DataTable)
+            map_widget = self.query_one("#live-map", Static)
+        except NoMatches:
+            # A widget has left the DOM, because the screen is closing.
+            return
+        self._apply_map_layout(table, map_widget)
+        self._draw_map(map_widget)
 
     def on_screen_suspend(self) -> None:
         # NASA style comment:
@@ -228,8 +272,9 @@ class LiveTimingScreen(PitwallScreen):
         table.add_columns("Pos", "Drv", "Int", "Gap", "Last", "Tyre")
 
     def _apply_map_layout(self, table: DataTable, map_widget: Static) -> None:
-        """Show the map beside the tower only when the terminal is wide enough."""
-        if self.size.width >= MAP_MIN_SPLIT_WIDTH:
+        """Show the map beside the tower only when the row is wide enough for both."""
+        self._has_pane = True
+        if self._body_width >= MAP_MIN_SPLIT_WIDTH:
             map_widget.display = True
             table.remove_class("tower-only")
         else:
@@ -318,27 +363,32 @@ class LiveTimingScreen(PitwallScreen):
             table.add_rows(rows)
 
         # 2. Update map markers
-        if hasattr(self, "_has_map") and self._has_map and hasattr(self, "_markers"):
-            outline, projection = self._outline, self._projection
-            if outline is None or projection is None:
-                # Invariant: _has_map is set only after a successful map build.
-                return
-            filtered = filter_markers(self._markers, self._state[0], view)
-            map_content = render_map(
-                outline,
-                filtered,
-                projection,
-                self._styles,
-            )
-            map_widget.update(map_content)
-            title, subtitle = "", ""
-            if map_widget.display:
-                title = "Track"
-                # Invariant: the time comes from the data-bearing status, so status and map never drift apart.
-                # Text keeps a label from the network from being read as markup.
-                subtitle = plain_text(live_status.map_caption(getattr(self, "_status_base", ""), self._circuit_label))
-            map_widget.border_title = title
-            map_widget.border_subtitle = subtitle
+        self._draw_map(map_widget)
+
+    def _draw_map(self, map_widget: Static) -> None:
+        """Draw the map with its title and its caption. A hidden pane gets no title and no caption."""
+        if not (hasattr(self, "_has_map") and self._has_map and hasattr(self, "_markers")):
+            return
+        outline, projection = self._outline, self._projection
+        if outline is None or projection is None:
+            # Invariant: _has_map is set only after a successful map build.
+            return
+        filtered = filter_markers(self._markers, self._state[0], VIEWS[self.view_index])
+        map_content = render_map(
+            outline,
+            filtered,
+            projection,
+            self._styles,
+        )
+        map_widget.update(map_content)
+        title, subtitle = "", ""
+        if map_widget.display:
+            title = "Track"
+            # Invariant: the time comes from the data-bearing status, so status and map never drift apart.
+            # Text keeps a label from the network from being read as markup.
+            subtitle = plain_text(live_status.map_caption(getattr(self, "_status_base", ""), self._circuit_label))
+        map_widget.border_title = title
+        map_widget.border_subtitle = subtitle
 
     async def _load_replay(self, replay_dir: str) -> tuple[ReplaySession, list[ReplayEvent], list[Any]]:
         """Load the session, merge its events and read the location points.
