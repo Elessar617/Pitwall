@@ -88,6 +88,8 @@ CHANGES = [
     "The map pane needs a terminal of at least 106 columns, and the tower stands alone in a narrower one",
     "An open Keys panel takes columns too, so the pane can hide until you close that panel",
     "The screen follows a resize at once",
+    "For its full size, the map needs a terminal of at least 37 rows",
+    "a terminal of 24 rows still shows the complete circuit with its caption",
     "`scripts/capture_openf1_session.py` writes each file in one step",
     "the script stops with one error line and the new exit code 4",
     "`scripts/derive_circuit_lines.py`, `scripts/make_f1feed_fixture.py` and `scripts/make_session_switch_fixture.py`",
