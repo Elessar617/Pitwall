@@ -507,6 +507,14 @@ async def test_a_terminal_of_each_lower_height_shows_a_complete_map_or_no_map_ro
     assert counts == {height: height - 5 for height in range(23, 5, -1)}
 
 
+def test_the_live_page_names_the_smallest_height_that_shows_the_map_in_full_size():
+    page = " ".join(LIVE_PAGE.read_text(encoding="utf-8").split())
+    full_size = min(height for height, rows in MAP_ROWS.items() if rows == 32)
+
+    assert f"For its full size, the map needs a terminal of at least {full_size} rows." in page
+    assert f"a terminal of {min(MAP_ROWS)} rows still shows the complete circuit" in page
+
+
 @pytest.mark.parametrize("pane", ["#live-table", "#live-map", "#live-status"])
 async def test_a_resize_after_a_pane_left_the_screen_raises_nothing(show_map, pane):
     # Textual removes the panes before the screen when the app exits, so a late resize can find a pane gone. An error
