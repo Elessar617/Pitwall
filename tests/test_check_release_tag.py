@@ -93,6 +93,8 @@ def test_help_lists_the_four_codes(capsys):
         "  3  the version cannot be read",
     ):
         assert line in out
+    # A number of this project gets old at each release.
+    assert "for example v1.2.3." in out
 
 
 def test_the_repository_tag_for_the_package_version_matches():

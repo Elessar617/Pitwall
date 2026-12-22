@@ -22,7 +22,7 @@ Use this list for a release of the package `pitwall-f1`. The owner does each ste
 ## Each release
 
 1. Merge the release into `main`, and push `main` to GitHub. CI must pass on that commit. The release stops when the commit is not on `main`.
-2. Make sure that `pyproject.toml`, `src/pitwall/__init__.py` and `ship/changelog/v0.4.0.md` give the same version.
+2. Make sure that `pyproject.toml`, `src/pitwall/__init__.py` and `ship/changelog/v0.5.0.md` give the same version.
 3. In a clean checkout of `main`, run the package check. It must end with exit code 0.
 
    ```bash
@@ -38,30 +38,30 @@ Use this list for a release of the package `pitwall-f1`. The owner does each ste
 5. Make the tag.
 
    ```bash
-   git tag -a v0.4.0 -m "v0.4.0"
+   git tag -a v0.5.0 -m "v0.5.0"
    ```
 
 6. Push the tag.
 
    ```bash
-   git push origin v0.4.0
+   git push origin v0.5.0
    ```
 
 7. Open the run of `release.yml` on GitHub. It runs the job `gates`, then the job `build`, then the job `publish`. When GitHub asks for a review, approve the job `publish`.
-8. Start the published package. It must print `pitwall 0.4.0`.
+8. Start the published package. It must print `pitwall 0.5.0`.
 
    ```bash
-   uvx pitwall-f1@0.4.0 --version
+   uvx pitwall-f1@0.5.0 --version
    ```
 
 9. Open <https://pypi.org/project/pitwall-f1/>. The text and the images of the README must show.
-10. On GitHub, make a release from the tag. Use the text of `ship/changelog/v0.4.0.md`.
+10. On GitHub, make a release from the tag. Use the text of `ship/changelog/v0.5.0.md`.
 
 ## If a job of the release fails
 
 1. Read the log of the job.
 2. If the job `publish` reports a wrong trusted publisher, correct the values on PyPI. Then run the failed job again.
-3. If the cause is in the code, correct the code on `main` and raise the version. `tests/test_release_checklist.py` fails until this list and the changelog use the new version. Then start again at "Each release".
+3. If the cause is in the code, correct the code on `main` and raise the version. Then run `uv run pytest`. It fails until each place that needs the new version has it. Then start again at "Each release".
 4. Do not move a tag that is on GitHub. PyPI does not accept the same file name two times.
 
 ## If you change the release workflow

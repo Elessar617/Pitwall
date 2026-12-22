@@ -221,7 +221,7 @@ def test_the_dev_log_says_live_mode_is_free_now():
     (paragraph,) = [block for block in text.split("\n\n") if block.startswith("Genuinely-live mode")]
     paragraph = " ".join(paragraph.split())
 
-    assert "`--live` now reads the free F1 live-timing feed and needs no login" in paragraph
+    assert "This changed in v0.5.0: `--live` now reads the free F1 live-timing feed and needs no login" in paragraph
     assert "logs in to OpenF1" not in paragraph
     assert "OpenF1's location stream is dense enough to draw a track on its own" in text
 
@@ -231,7 +231,8 @@ def test_the_dev_log_names_the_circuit_outline_that_ships():
     (paragraph,) = [block for block in blocks if "Where cars have driven *is* the track." in block]
 
     assert "There is no circuit map in this repo" not in paragraph
-    assert "the package now ships the outline of one circuit, Yas Marina" in paragraph
+    changed = "This changed for live mode in v0.5.0: the package now ships the outline of one circuit, Yas Marina"
+    assert changed in paragraph
 
 
 def _checklist_rows() -> list[str]:

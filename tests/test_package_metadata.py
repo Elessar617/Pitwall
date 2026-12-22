@@ -1,4 +1,4 @@
-"""The distribution is pitwall-f1 0.4.0 with two commands and complete metadata."""
+"""The distribution is pitwall-f1 0.5.0 with two commands and complete metadata."""
 
 import subprocess
 import tomllib
@@ -12,7 +12,7 @@ from pitwall.cli import main
 ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 PROJECT = PYPROJECT["project"]
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 CLASSIFIERS = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -41,12 +41,16 @@ def test_two_commands_run_the_same_function():
     assert PROJECT["scripts"] == {"pitwall": "pitwall.cli:main", "pitwall-f1": "pitwall.cli:main"}
 
 
-def test_version_is_0_4_0_in_both_places():
+def test_the_version_is_the_same_in_the_three_places():
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+
     assert PROJECT["version"] == VERSION
     assert pitwall.__version__ == VERSION
+    # `uv sync` in CI writes an old lock file again and gives no error, so only this line finds one.
+    assert [package["version"] for package in lock["package"] if package["name"] == PROJECT["name"]] == [VERSION]
 
 
-def test_version_command_prints_pitwall_0_4_0(capsys):
+def test_the_version_command_prints_the_version(capsys):
     with pytest.raises(SystemExit) as exc_info:
         main(["--version"])
 

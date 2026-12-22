@@ -5,8 +5,6 @@ from pathlib import Path
 
 import pytest
 
-import pitwall
-
 CHANGELOG = Path(__file__).resolve().parents[1] / "ship" / "changelog" / "v0.4.0.md"
 TEXT = CHANGELOG.read_text(encoding="utf-8")
 HEADINGS = ["## What's new", "## Upgrade notes", "## Known limitations"]
@@ -50,13 +48,6 @@ def test_changelog_exists_with_the_heading_and_the_sections():
 @pytest.mark.parametrize("change", CHANGES)
 def test_changelog_names_each_user_visible_change(change):
     assert change in TEXT
-
-
-def test_changelog_names_the_version_of_the_package():
-    match = re.match(r"# Pitwall v(\S+) ", TEXT)
-
-    assert match is not None
-    assert match.group(1) == pitwall.__version__
 
 
 # The forms are patterns, so that this file holds no literal path or address of its own.
