@@ -250,11 +250,13 @@ def test_help_documents_the_exit_codes(capsys):
     assert "0  " in out
     assert "2  " in out
     assert "3  " in out
+    assert "4  a file or its folder cannot be written" in out
 
 
 def test_module_docstring_documents_the_exit_codes():
     assert cap.__doc__ is not None
     assert "Exit codes" in cap.__doc__
+    assert "4  a file or its folder cannot be written" in cap.__doc__
 
 
 def test_usage_error_returns_two_in_process(capsys):

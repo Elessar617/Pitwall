@@ -68,8 +68,31 @@ def test_the_named_jobs_are_the_jobs_of_the_release_workflow() -> None:
 def test_each_named_file_exists() -> None:
     named = set(FILE_NAME.findall(checklist())) - {"release.yml"}
 
-    assert {"pyproject.toml", AUDIT, f"ship/changelog/v{project()['version']}.md"} <= named
+    assert {"pyproject.toml", AUDIT} <= named
+    # The notes of an old version exist too, so a check for the file alone does not find an old name.
+    assert {name for name in named if "/changelog/" in name} == {f"ship/changelog/v{project()['version']}.md"}
     assert [name for name in sorted(named) if not (ROOT / name).is_file()] == []
+
+
+def test_the_version_of_the_package_has_notes_that_name_it() -> None:
+    notes = ROOT / "ship" / "changelog" / f"v{project()['version']}.md"
+
+    assert notes.is_file(), f"no release notes: {notes.name}"
+    assert notes.read_text(encoding="utf-8").startswith(f"# Pitwall v{project()['version']} ")
+
+
+def test_the_step_that_raises_the_version_asks_for_all_tests() -> None:
+    (step,) = [line for line in checklist().splitlines() if "raise the version" in line]
+
+    assert "Then run `uv run pytest`." in step
+
+
+def test_the_roadmap_row_of_the_release_names_the_version_of_the_package() -> None:
+    roadmap = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
+    (row,) = [line for line in roadmap.splitlines() if line.startswith("| PyPI release |")]
+
+    # Three numbers, and a suffix such as .post1, rc1, -rc1 or +1. So "Python 3.13" is no version of the package.
+    assert set(re.findall(r"\d+\.\d+\.\d+(?:[-.+]?[a-z]*\d+)*", row)) == {project()["version"]}
 
 
 def test_the_named_section_of_the_audit_exists() -> None:

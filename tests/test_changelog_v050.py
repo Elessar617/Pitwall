@@ -1,4 +1,4 @@
-"""The draft changelog of the next release names each user-visible change and holds no local path, email, count or sha."""
+"""The changelog of v0.5.0 names each user-visible change and holds no local path, email, count or sha."""
 
 import re
 from pathlib import Path
@@ -7,7 +7,8 @@ import pytest
 import schedule_feed_recorder
 import schedule_feed_refresh
 
-CHANGELOG = Path(__file__).resolve().parents[1] / "ship" / "changelog" / "unreleased.md"
+ROOT = Path(__file__).resolve().parents[1]
+CHANGELOG = ROOT / "ship" / "changelog" / "v0.5.0.md"
 TEXT = CHANGELOG.read_text(encoding="utf-8")
 HEADINGS = ["## What's new", "## Upgrade notes", "## Known limitations"]
 CHANGES = [
@@ -77,6 +78,33 @@ CHANGES = [
     "or it is a new file in a folder that the user cannot write or search",
     "when the path of the Python or of the program ends with `/` or `/.`",
     "for an err log that ends with `/` or `/.`, for an err log that is a FIFO, and for an err log that is a link with no target",
+    "Version 0.4.0 has no tag and no package on PyPI, so this release also holds its changes",
+    "The live access to OpenF1 is gone, and the free feed replaces it",
+    'the section "Free live timing" below replaces the section "Live access" of those notes',
+    "A return to the Live screen starts live timing or the replay again",
+    "The limit of 16,000,000 bytes for an OpenF1 answer is gone too",
+    "The caption of the live map shows the data time only",
+    "`scripts/capture_openf1_session.py` writes each file in one step",
+    "the script stops with one error line and the new exit code 4",
+    "`scripts/derive_circuit_lines.py`, `scripts/make_f1feed_fixture.py` and `scripts/make_session_switch_fixture.py`",
+    "write the `--out` file in one step",
+    "Each script refuses a folder, a pipe or a device at `--out`",
+    "`scripts/make_f1feed_fixture.py` and `scripts/make_session_switch_fixture.py` need the project environment now",
+    "`scripts/derive_circuit_lines.py` gives one error line and exit code 3 for an input that it cannot reach",
+    "Pitwall does not read the old file `data/pitwall.db`",
+    "The new cache is in the user cache folder",
+    "uvx --from git+https://github.com/Elessar617/Pitwall pitwall",
+    "After that, use `uvx pitwall-f1`",
+]
+# The limitations of v0.4.0 that are still true, the caption of a replay, and the check that no person did yet.
+LIMITATIONS = [
+    "The strategy game plays on a replay.",
+    "A second game after a game that ended needs a restart of the app.",
+    "A bad row of the cache shows `load failed`. This state stays until the user deletes the cache file.",
+    "Do not install `pitwall-f1` and the other PyPI project `pitwall` in one environment.",
+    "Pitwall needs a terminal. Without a terminal it does not stop on its own.",
+    "The map caption of a replay shows `Montreal` for each recording",
+    "No person did the live checklist at a real session yet.",
 ]
 
 
@@ -84,13 +112,37 @@ def test_changelog_exists_with_the_heading_and_the_sections_in_order():
     lines = TEXT.splitlines()
     positions = [lines.index(heading) for heading in HEADINGS]
 
-    assert lines[0] == "# Pitwall — next release (draft)"
+    assert lines[0] == "# Pitwall v0.5.0 — Free live timing"
     assert positions == sorted(positions)
+
+
+def test_the_two_sections_that_the_first_paragraph_names_exist():
+    old = (ROOT / "ship" / "changelog" / "v0.4.0.md").read_text(encoding="utf-8")
+
+    assert "### Free live timing" in TEXT.splitlines()
+    assert "### Live access" in old.splitlines()
 
 
 @pytest.mark.parametrize("change", CHANGES)
 def test_changelog_names_each_user_visible_change(change):
     assert change in TEXT
+
+
+@pytest.mark.parametrize("limitation", LIMITATIONS)
+def test_the_known_limitations_name_each_open_limit(limitation):
+    assert limitation in TEXT.split("## Known limitations")[1]
+
+
+def test_the_changelog_names_no_subscription():
+    # The limitation "Live data needs an OpenF1 subscription." of v0.4.0 is false since live data is free.
+    assert "subscription" not in TEXT
+
+
+def test_each_link_into_the_repository_names_a_file_that_exists():
+    links = re.findall(r"\(https://github\.com/Elessar617/Pitwall/blob/main/([^)\s]+)\)", TEXT)
+
+    assert links == ["ship/changelog/v0.4.0.md", "ship/live-validation-checklist.md"]
+    assert [link for link in links if not (ROOT / link).is_file()] == []
 
 
 def test_changelog_does_not_say_that_the_status_line_can_take_two_rows():

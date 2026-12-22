@@ -183,7 +183,7 @@ This is the pillar people remember, and the track map is the heart of it.
 
 `v0.2.0` had no circuit map. None. The outline you see is the union of every car
 position sample, drawn as dots. Where cars have driven *is* the track. This
-changed for live mode after v0.4.0: the package now ships the outline of one
+changed for live mode in v0.5.0: the package now ships the outline of one
 circuit, Yas Marina, which is the recorded path of one lap.
 
 The trick that makes it readable at terminal resolution is the braille block.
@@ -298,7 +298,7 @@ $ pitwall --demo --replay-speed 10
 Genuinely-live mode (`--live`) first polled OpenF1 inside its rate limits with
 per-stream cursors and dedupe, and contained failures *per stream*. Because live
 behaviour cannot be exercised deterministically in CI, it ships with an
-operator-run validation checklist instead. This changed after v0.4.0: `--live`
+operator-run validation checklist instead. This changed in v0.5.0: `--live`
 now reads the free F1 live-timing feed and needs no login.
 
 `v0.2.0` was fixed-width at first (an 80×24 split). Responsive widths were

@@ -43,7 +43,7 @@ def main(argv: Sequence[str] | None = None, *, pyproject: Path = PYPROJECT) -> i
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("tag", help="The tag name, for example v0.4.0.")
+    parser.add_argument("tag", help="The tag name, for example v1.2.3.")
     args = parser.parse_args(argv)
     version = read_version(pyproject)
     if version is None:

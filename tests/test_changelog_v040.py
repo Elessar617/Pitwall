@@ -5,8 +5,6 @@ from pathlib import Path
 
 import pytest
 
-import pitwall
-
 CHANGELOG = Path(__file__).resolve().parents[1] / "ship" / "changelog" / "v0.4.0.md"
 TEXT = CHANGELOG.read_text(encoding="utf-8")
 HEADINGS = ["## What's new", "## Upgrade notes", "## Known limitations"]
@@ -52,11 +50,20 @@ def test_changelog_names_each_user_visible_change(change):
     assert change in TEXT
 
 
-def test_changelog_names_the_version_of_the_package():
-    match = re.match(r"# Pitwall v(\S+) ", TEXT)
+def test_the_note_at_the_top_says_that_version_0_5_0_replaces_this_version():
+    note = TEXT.split("> This release makes")[0]
 
-    assert match is not None
-    assert match.group(1) == pitwall.__version__
+    assert "Version 0.4.0 has no tag and no package on PyPI. Version 0.5.0 replaces it." in note
+    assert "Since version 0.5.0, live data is free, and Pitwall has no login." in note
+    link = "https://github.com/Elessar617/Pitwall/blob/main/ship/changelog/v0.5.0.md"
+    assert f"Read the [notes of version 0.5.0]({link})." in note
+    assert (CHANGELOG.parent / "v0.5.0.md").is_file()
+
+
+def test_the_subscription_limit_says_that_live_data_is_free_now():
+    limits = TEXT.split("## Known limitations")[1].splitlines()
+
+    assert "- Live data needs an OpenF1 subscription. Since version 0.5.0, live data is free." in limits
 
 
 # The forms are patterns, so that this file holds no literal path or address of its own.
