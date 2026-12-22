@@ -52,6 +52,14 @@ def test_the_excerpt_script_writes_the_packaged_recording():
     assert (ROOT / module.DEFAULT_DEST).resolve() == demo_dir()
 
 
+def test_the_packaged_manifest_is_the_one_that_the_excerpt_script_writes(tmp_path):
+    module = importlib.import_module("make_openf1_excerpt")
+
+    module.write_serialized(tmp_path / "manifest.json", module.build_manifest(module.TARGET_COUNTS))
+
+    assert (demo_dir() / "manifest.json").read_bytes() == (tmp_path / "manifest.json").read_bytes()
+
+
 def test_the_excerpt_fixture_is_the_packaged_recording(excerpt_dir):
     assert excerpt_dir.resolve() == demo_dir()
 

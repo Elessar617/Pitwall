@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import json
+import shutil
 from pathlib import Path
 
 import httpx
@@ -64,6 +65,22 @@ EXCERPT_DIR = demo_dir()
 def excerpt_dir():
     """Fixture returning the path to the OpenF1 excerpt directory."""
     return EXCERPT_DIR
+
+
+@pytest.fixture
+def recording_with(excerpt_dir, tmp_path):
+    """Return a function that copies the demo recording and sets fields of its manifest. The value `...` removes a field."""
+
+    def _make(**fields) -> Path:
+        target = tmp_path / "recording"
+        shutil.copytree(excerpt_dir, target)
+        path = target / "manifest.json"
+        manifest = json.loads(path.read_text(encoding="utf-8")) | fields
+        kept = {name: value for name, value in manifest.items() if value is not ...}
+        path.write_text(json.dumps(kept), encoding="utf-8")
+        return target
+
+    return _make
 
 
 def _season_payloads(loader, overrides=None):

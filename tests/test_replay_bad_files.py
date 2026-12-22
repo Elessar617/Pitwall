@@ -56,10 +56,13 @@ def test_the_location_loaders_name_the_bad_file(excerpt_dir, tmp_path, name, loa
 
 
 @pytest.mark.parametrize("body_id", BODIES)
-def test_a_bad_manifest_gives_no_start_time(excerpt_dir, tmp_path, body_id):
+def test_a_bad_manifest_gives_no_start_time_and_no_circuit_name(excerpt_dir, tmp_path, body_id):
     target = damaged_copy(excerpt_dir, tmp_path, "manifest.json", body_id)
 
-    assert load_session(target).replay_start is None
+    session = load_session(target)
+
+    assert session.replay_start is None
+    assert session.circuit_name is None
 
 
 def point(date: str, driver: int) -> dict[str, Any]:

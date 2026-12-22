@@ -26,8 +26,11 @@ from pitwall.openf1.models import (
     parse_stints,
     parse_timestamp,
 )
+from pitwall.textsafe import clean_text
 
 TICK_INTERVAL_S = 0.5
+# The circuit name of a recording is cut to this many characters, like the circuit name of the live feed.
+MAX_CIRCUIT_NAME_CHARS = 64
 KIND_PRIORITY = {
     "position": 0,
     "interval": 1,
@@ -48,6 +51,8 @@ class ReplaySession:
     pit: list[PitStop]
     race_control: list[RaceControlMessage]
     replay_start: datetime | None
+    # The circuit name that the recording gives, or None. No name of another circuit stands in for it.
+    circuit_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -79,28 +84,32 @@ def _read_json(file_path: Path) -> Any:
         raise ReplayDataError(f"Invalid JSON in {file_path.name}: {e}") from e  # noqa: TRY003 - the message names the file and the parse error
 
 
-def _read_replay_start(path: Path) -> datetime | None:
-    """Read and parse replay start timestamp from manifest.json."""
-    # Safety containment wrapper for reading replay_start from manifest.json.
-    # Invariant: If manifest.json is missing, malformed, or has invalid types,
-    # we return None as the fallback start time, isolating failures from halting timing replay.
+def _read_manifest(path: Path) -> dict[str, Any]:
+    """Read manifest.json of a recording. A missing or malformed file gives an empty dict."""
+    # Safety containment wrapper for manifest.json.
+    # Invariant: the manifest holds extras only (the start time and the circuit name), so a missing or malformed
+    # manifest gives no extras and never halts the timing replay.
     # Concurrency/Ownership: Synchronous file access, read-only.
     manifest_path = path / "manifest.json"
     if not manifest_path.exists():
-        return None
+        return {}
     try:
         with open(manifest_path, encoding="utf-8") as f:
-            manifest_data = json.load(f)
+            manifest = json.load(f)
     except (OSError, ValueError, RecursionError):
+        return {}
+    return manifest if isinstance(manifest, dict) else {}
+
+
+def _replay_start_of(manifest: dict[str, Any]) -> datetime | None:
+    """Return the start of the replay window, or None when the manifest gives no valid time."""
+    window = manifest.get("replay_window")
+    if not isinstance(window, dict) or "start" not in window:
         return None
-    if isinstance(manifest_data, dict):
-        window = manifest_data.get("replay_window", {})
-        if isinstance(window, dict) and "start" in window:
-            try:
-                return parse_timestamp(window["start"], "replay_window.start")
-            except DataParseError:
-                return None
-    return None
+    try:
+        return parse_timestamp(window["start"], "replay_window.start")
+    except DataParseError:
+        return None
 
 
 def load_session(path: Path) -> ReplaySession:
@@ -121,7 +130,7 @@ def load_session(path: Path) -> ReplaySession:
             raise ReplayDataError(f"Missing required file: {name}.json")  # noqa: TRY003 - the message names the missing file
         loaded[name] = parser(_read_json(file_path))
 
-    replay_start = _read_replay_start(path)
+    manifest = _read_manifest(path)
 
     return ReplaySession(
         drivers=loaded["drivers"],
@@ -131,7 +140,8 @@ def load_session(path: Path) -> ReplaySession:
         intervals=loaded["intervals"],
         pit=loaded["pit"],
         race_control=loaded["race_control"],
-        replay_start=replay_start,
+        replay_start=_replay_start_of(manifest),
+        circuit_name=clean_text(manifest.get("circuit_short_name"), MAX_CIRCUIT_NAME_CHARS, fold=True),
     )
 
 
