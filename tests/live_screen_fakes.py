@@ -1,4 +1,4 @@
-"""Shared fakes for the live-screen tests: a gated sleep, a reader of the caption row and a wait loop."""
+"""Shared fakes for the live-screen tests: a gated sleep, two readers of a pane border and a wait loop."""
 
 import asyncio
 
@@ -32,6 +32,16 @@ def caption_row(app, pane) -> str:
     """
     region = pane.region
     return app.screen._compositor.render_strips()[region.bottom - 1].crop(region.x, region.right).text
+
+
+def right_border(app, pane) -> str:
+    """Return the right border of a pane as the terminal shows it, from the top row to the bottom row.
+
+    A pane that is too far right for the terminal gives an empty text. `caption_row` tells why this reads the compositor.
+    """
+    region = pane.region
+    strips = app.screen._compositor.render_strips()
+    return "".join(strips[row].crop(region.right - 1, region.right).text for row in range(region.y, region.bottom))
 
 
 async def wait_until(pilot, predicate, what: str) -> None:

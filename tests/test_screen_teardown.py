@@ -174,17 +174,20 @@ async def replay_run(gap: Gap, replay_dir: Path, db_dir: Path) -> None:
 
     db_dir.mkdir()
     app = replay_app(replay_dir, db_dir, replay_wait)
-    async with app.run_test(size=(100, 30)) as pilot:
+    async with app.run_test(size=(120, 30)) as pilot:
         await pilot.press("l")
         await wait_until(pilot, lambda: calls >= 3, "the third replay wait")
+        # The map pane must show, so the late tick draws it too.
+        assert app.screen.query_one("#live-map", Static).display is True
 
 
 async def feed_run(gap: Gap) -> None:
     """Show the feed screen, hold the feed until the table is gone, and exit the app. A heartbeat then gives a tick."""
     script = head_script(WaitFor(gap.gone), heartbeat_after(1), WaitFor(asyncio.Event()))
     rig = make_screen_rig(Conn(script=script))
-    async with rig.app.run_test(size=(100, 30)) as pilot:
+    async with rig.app.run_test(size=(120, 30)) as pilot:
         await show_tower(rig, pilot, 22)
+        assert rig.app.screen.query_one("#live-map", Static).display is True
 
 
 @pytest.mark.parametrize("screen", ["replay", "feed"])

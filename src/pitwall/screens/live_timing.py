@@ -54,7 +54,9 @@ from pitwall.screens.track_map import (
     render_map,
 )
 
-MAP_MIN_SPLIT_WIDTH = 100
+# Invariant: the limit is the width of the tower plus the width of the map pane in DEFAULT_CSS (48 + 58 cells). The
+# terminal cuts the right end of the pane at a smaller width, so the tower stands alone there.
+MAP_MIN_SPLIT_WIDTH = 106
 
 
 def format_speed(speed: float) -> str:
