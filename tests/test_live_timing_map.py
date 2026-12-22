@@ -324,7 +324,7 @@ async def _check_the_tower_only_mode(gate, store, excerpt_dir):
 
             assert str(status_widget.content) == "Replay ×60 · 20:30:00 UTC"
             assert table_widget.display is True
-            assert map_widget.display is False  # hidden because width 80 < 100
+            assert map_widget.display is False  # hidden because width 80 < 106
             assert table_widget.has_class("tower-only") is True
             assert table_widget.region.width == 80
             assert map_widget.border_subtitle == ""  # absent when map hidden
@@ -345,7 +345,7 @@ async def test_map_render_stepped(injected, excerpt_dir):
     )
 
     try:
-        # Run at size=(120, 40) for split rendering (terminal width >= 100)
+        # Run at size=(120, 40) for split rendering (terminal width >= 106)
         async with app.run_test(size=(120, 40)) as pilot:
             await app.workers.wait_for_complete()
             await pilot.pause()

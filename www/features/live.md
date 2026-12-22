@@ -21,7 +21,9 @@ samples projected onto a braille grid, so one full lap traces the track at
 team colour, updated each tick.
 
 The track map sits in its own bordered panel, captioned with the circuit
-and the current session time, and grows to fill a wide terminal.
+and the current session time. The panel keeps one size, and it needs a
+terminal of at least 106 columns. In a narrower terminal, the timing tower
+stands alone.
 
 ## Team colours
 

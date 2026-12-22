@@ -28,8 +28,8 @@ class FeedLiveScreen(LiveTimingScreen):
     """Timing tower on the free feed.
 
     The screen uses the names _state, _drivers, _stints, _styles, _has_map, _circuit_label, _status_base,
-    _refresh_display, _apply_map_layout and _init_table of LiveTimingScreen. A change of those names in the base class
-    breaks it.
+    _refresh_display, _draw_map, _apply_map_layout and _init_table of LiveTimingScreen. A change of those names in the
+    base class breaks it.
     """
 
     def __init__(self, options: FeedOptions | None = None, *args: Any, **kwargs: Any) -> None:
@@ -179,18 +179,13 @@ class FeedLiveScreen(LiveTimingScreen):
         self._markers = source.markers() if self._has_map else {}
         if not self._has_map:
             map_widget.update(plain_text(text or ""))
-            map_widget.border_title = MAP_TITLE if map_widget.display else ""
             map_widget.border_subtitle = ""
 
-    def _refresh_display(self) -> None:
-        """Draw the base view, then keep the estimated title. The base method sets the plain title on each call."""
-        super()._refresh_display()
-        try:
-            map_widget = self.query_one("#live-map", Static)
-        except NoMatches:
-            return
-        if self._has_map and map_widget.display:
-            map_widget.border_title = notices.MAP_TITLE_ESTIMATED
+    def _draw_map(self, map_widget: Static) -> None:
+        """Draw the map, then set the title of the pane. The base method knows the title of a recorded map only."""
+        super()._draw_map(map_widget)
+        title = notices.MAP_TITLE_ESTIMATED if self._has_map else MAP_TITLE
+        map_widget.border_title = title if map_widget.display else ""
 
     def _show_stop(self, text: str) -> None:
         """Show the stop text in the status line and in one error toast."""
