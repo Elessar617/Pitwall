@@ -10,6 +10,9 @@ Exit codes:
   3  incomplete capture: the manifest lists every gap and the captured files stay on disk
   4  a file or its folder cannot be written: the capture stops, and the old file stays
 
+The manifest holds the circuit name of the session as circuit_short_name. The name comes with the session times,
+so it is null when the command line gives both times: then the script does not ask for the session.
+
 The script sends at most one request every 2.1 seconds. That stays below the OpenF1 limit of
 30 requests per minute and 3 per second for clients without a subscription.
 """
@@ -82,7 +85,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("session_key", type=int, help="Session key")
     parser.add_argument("--plan-only", action="store_true", help="Print plan URLs and exit")
     parser.add_argument("--date-start", type=str, default=None, help="Start time override")
-    parser.add_argument("--date-end", type=str, default=None, help="End time override")
+    parser.add_argument(
+        "--date-end",
+        type=str,
+        default=None,
+        help="End time override. With both overrides, the recording has no circuit name",
+    )
     parser.add_argument("--drivers", type=str, default=None, help="Comma-separated driver numbers")
     return parser.parse_args(argv)
 
@@ -342,16 +350,16 @@ def usable_bounds(start: datetime.datetime, end: datetime.datetime) -> bool:
     return end > start
 
 
+def fetch_session(client: RateLimitedClient, session_key: int) -> tuple[dict, str]:
+    """Return the row of the session, or an empty row, and the cause to record when the row gives no times."""
+    rows, cause = fetch_rows(client, f"https://api.openf1.org/v1/sessions?session_key={session_key}")
+    return rows[0] if rows else {}, cause or "session not found"
+
+
 def resolve_bounds(
-    client: RateLimitedClient, session_key: int, date_start: str | None, date_end: str | None, gaps: list[Gap]
+    date_start: object, date_end: object, cause: str, gaps: list[Gap]
 ) -> tuple[datetime.datetime, datetime.datetime] | None:
-    """Return the session time bounds, or None after recording a gap."""
-    cause = "no start or end time"
-    if not date_start or not date_end:
-        rows, fetch_cause = fetch_rows(client, f"https://api.openf1.org/v1/sessions?session_key={session_key}")
-        cause = fetch_cause or "session not found"
-        if rows:
-            date_start, date_end = rows[0].get("date_start"), rows[0].get("date_end")
+    """Return the session time bounds, or None after recording a gap. The gap holds `cause` when a time is missing."""
     if date_start and date_end:
         cause = "invalid start or end time"
         try:
@@ -439,7 +447,13 @@ def capture_session(
         gaps.append({"kind": "stream", "name": "drivers", "cause": "no drivers"})
 
     locations: list[dict] = []
-    bounds = resolve_bounds(client, session_key, date_start, date_end, gaps)
+    session: dict = {}
+    cause = "no start or end time"
+    if not date_start or not date_end:
+        session, cause = fetch_session(client, session_key)
+        date_start, date_end = session.get("date_start"), session.get("date_end")
+    circuit_name = session.get("circuit_short_name")
+    bounds = resolve_bounds(date_start, date_end, cause, gaps)
     if bounds is not None:
         for drv in drv_nums:
             locations.extend(fetch_locations(client, session_key, drv, bounds, gaps))
@@ -451,6 +465,8 @@ def capture_session(
     manifest = {
         "meeting_key": meeting_key,
         "session_key": session_key,
+        # The replay shows this name in the caption of the track map. No name is no gap: the caption shows the time only.
+        "circuit_short_name": circuit_name if isinstance(circuit_name, str) else None,
         "captured_at": datetime.datetime.now(datetime.UTC).isoformat(),
         "driver_count": len(drv_nums),
         "location_records": len(locations),

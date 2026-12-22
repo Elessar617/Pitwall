@@ -55,8 +55,6 @@ from pitwall.screens.track_map import (
 )
 
 MAP_MIN_SPLIT_WIDTH = 100
-# The recorded replay carries no circuit field, so its caption uses this one name.
-REPLAY_CIRCUIT_LABEL = "Montreal"
 
 
 def format_speed(speed: float) -> str:
@@ -136,8 +134,8 @@ class LiveTimingScreen(PitwallScreen):
     }
     """
 
-    # Circuit name for the map caption. A live run replaces it with the name of its session (or None).
-    _circuit_label: str | None = REPLAY_CIRCUIT_LABEL
+    # Circuit name for the map caption, from the recording or from the live feed. None gives a caption with the time only.
+    _circuit_label: str | None = None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -365,6 +363,7 @@ class LiveTimingScreen(PitwallScreen):
         self._drivers = session.drivers
         self._stints = session.stints
         self._styles = driver_styles(session.drivers)
+        self._circuit_label = session.circuit_name
         self._has_map = has_map
         self._projection = projection
         self._outline = outline

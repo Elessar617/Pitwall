@@ -22,7 +22,7 @@ from pitwall.f1feed import (
     FeedTooLargeError,
 )
 from pitwall.f1feed.errors import BAD_TIMESTAMP
-from pitwall.feedsource.livemap import LiveMap
+from pitwall.feedsource.livemap import LiveMap, circuit_key_of, circuit_of
 from pitwall.feedsource.mapping import (
     MapBook,
     book_from_state,
@@ -52,7 +52,8 @@ MAP_SEED_TOLERANCE_S = 600.0
 # stamps, the next TimingData change ends the hold, and the book is rebuilt from the merged state.
 KEY_FRAME_WAIT_S = 60.0
 
-# A session name or type is cut to this many characters. It reaches the status line.
+# A session name or type and a circuit name are cut to this many characters. They reach the status line and the map
+# caption.
 _MAX_NAME_CHARS = 64
 
 
@@ -133,7 +134,8 @@ def _utc_now() -> datetime:
 
 
 def _name(value: object) -> str | None:
-    """Return a session name or type as plain text on one line, or None for an empty or non-text value.
+    """Return a session name, a session type or a circuit name as plain text on one line, or None for an empty or
+    non-text value.
 
     Each run of white space (the set of `str.split`) folds to one space before the control characters leave, so a
     line break cannot add a row to the status line. White space and controls at the start do not count toward the cap.
@@ -177,6 +179,8 @@ class FeedSource:
         self._names_from_change = False
         # The kind of the session type that the names hold, so the row reader and `session_type` always agree.
         self._kind: Literal["practice", "race"] = "practice"
+        # The circuit key of the last SessionInfo. Another key with no name clears `circuit_name`.
+        self._circuit_key: int | None = None
         # The stamp of the last switch while no key frame of the new TimingData has come, else None.
         self._timing_hold: datetime | None = None
         self._driver_skips = 0
@@ -185,6 +189,7 @@ class FeedSource:
         self.stints: tuple[Stint, ...] = ()
         self.session_name: str | None = None
         self.session_type: str | None = None
+        self.circuit_name: str | None = None
         self.data_head: datetime | None = None
         self.generation = 0
         self.restarts = 0
@@ -214,7 +219,7 @@ class FeedSource:
         return self._map.markers()
 
     def _refresh_people(self, event: FeedEvent, switched: bool = False) -> None:
-        """Rebuild the drivers, the stints and the session names that the event may have changed.
+        """Rebuild the drivers, the stints, the session names and the circuit name that the event may have changed.
 
         A switch takes the names from the change alone, so a change with no name clears the name of the old session.
         """
@@ -227,6 +232,7 @@ class FeedSource:
             self.stints, self._stint_skips = stints.items, stints.skipped
         if event.kind == "snapshot" or topic == "SessionInfo":
             self._refresh_names(event, switched)
+            self._refresh_circuit(event, switched)
         self.skipped = self._driver_skips + self._stint_skips
 
     def _refresh_names(self, event: FeedEvent, switched: bool) -> None:
@@ -251,6 +257,21 @@ class FeedSource:
         if switched or "Type" in change:
             self.session_type = _name(change.get("Type"))
             self._kind = kind_of(self.session_type)
+
+    def _refresh_circuit(self, event: FeedEvent, switched: bool) -> None:
+        """Set the circuit name from the merged SessionInfo of a snapshot, or of a change that holds the name.
+
+        Each other change keeps the name, but a switch, another circuit key and a merged state with no name clear it.
+        The merged state can still hold the name of the old circuit then. So a cleared name stays empty until the feed
+        sends a name again.
+        """
+        key = circuit_key_of(event.state)
+        name = _name(circuit_of(event.state.topics.get("SessionInfo")).get("ShortName"))
+        if event.kind == "snapshot" or "ShortName" in circuit_of(event.change):
+            self.circuit_name = name
+        elif switched or key != self._circuit_key or name is None:
+            self.circuit_name = None
+        self._circuit_key = key
 
     def _note_connection(self, event: FeedEvent) -> None:
         """Count a new generation when the client reconnects. The first snapshot is generation 0.

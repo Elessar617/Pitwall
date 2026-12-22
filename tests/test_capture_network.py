@@ -4,12 +4,15 @@ The tests replace the HTTP call and the sleep with fakes. They never touch the n
 """
 
 import json
+import shutil
 from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
 
 import capture_openf1_session as cap
 import pytest
+
+from pitwall.openf1.replay import load_session
 
 START = "2026-05-24T19:00:00"
 END_TWO_WINDOWS = "2026-05-24T19:20:00"
@@ -171,6 +174,49 @@ def test_session_times_come_from_the_sessions_endpoint_when_not_given(tmp_path):
     assert run(world, tmp_path, date_start=None, date_end=None) == 0
     assert len(world.urls_for("/sessions?")) == 1
     assert len(world.urls_for("/location?")) == 2
+
+
+def session_row(**fields: object) -> Handler:
+    """Answer the sessions request with one row: usable times, and the given fields."""
+    row = {"date_start": START + "Z", "date_end": END_TWO_WINDOWS + "Z", **fields}
+    return lambda url, _i: ok([row]) if "/sessions?" in url else None
+
+
+def test_the_manifest_holds_the_circuit_name_of_the_session_row(tmp_path):
+    world = FakeWorld(session_row(circuit_short_name="Spa-Francorchamps"))
+    assert run(world, tmp_path, date_start=None, date_end=None) == 0
+    assert read_manifest(tmp_path)["circuit_short_name"] == "Spa-Francorchamps"
+    assert len(world.urls_for("/sessions?")) == 1
+
+
+@pytest.mark.parametrize("fields", [{}, *({"circuit_short_name": bad} for bad in (None, 7, ["Monza"]))])
+def test_a_session_row_with_no_circuit_name_is_no_gap(tmp_path, fields):
+    world = FakeWorld(session_row(**fields))
+    assert run(world, tmp_path, date_start=None, date_end=None) == 0
+    manifest = read_manifest(tmp_path)
+    assert manifest["circuit_short_name"] is None
+    assert (manifest["complete"], manifest["gaps"]) == (True, [])
+
+
+def test_a_session_row_with_bad_times_still_gives_the_circuit_name(tmp_path):
+    world = FakeWorld(session_row(date_end=START + "Z", circuit_short_name="Monza"))
+    assert run(world, tmp_path, date_start=None, date_end=None) == cap.EXIT_INCOMPLETE
+    assert read_manifest(tmp_path)["circuit_short_name"] == "Monza"
+
+
+def test_a_capture_with_both_times_given_asks_for_no_session_and_has_no_circuit_name(tmp_path):
+    world = FakeWorld(session_row(circuit_short_name="Monza"))
+    assert run(world, tmp_path) == 0
+    assert world.urls_for("/sessions?") == []
+    assert read_manifest(tmp_path)["circuit_short_name"] is None
+
+
+def test_a_replay_reads_the_circuit_name_that_the_capture_writes(tmp_path, recording_with):
+    world = FakeWorld(session_row(circuit_short_name="Monza"))
+    run(world, tmp_path, date_start=None, date_end=None)
+    recording = recording_with(circuit_short_name=...)
+    shutil.copy(tmp_path / "1285_11291" / "manifest.json", recording / "manifest.json")
+    assert load_session(recording).circuit_name == "Monza"
 
 
 def test_requests_are_spaced_by_the_fake_clock(tmp_path):

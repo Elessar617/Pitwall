@@ -119,12 +119,13 @@ def hostile_replay_folder(excerpt_dir: Path, folder: Path) -> Path:
 
 
 def hostile_feed_snapshot(result: dict) -> None:
-    """Put HOSTILE into a driver acronym, a tyre compound and the session name, and a control text into a gap."""
+    """Put HOSTILE into a driver acronym, a tyre compound, the session and the circuit, and a control text into a gap."""
     result["DriverList"]["1"]["Tla"] = HOSTILE
     result["TimingAppData"]["Lines"]["1"]["Stints"][-1]["Compound"] = HOSTILE
     result["TimingData"]["Lines"]["3"]["TimeDiffToFastest"] = HOSTILE_GAP
     result["TimingData"]["Lines"]["63"]["TimeDiffToFastest"] = HOSTILE
     result["SessionInfo"]["Name"] = HOSTILE
+    result["SessionInfo"]["Meeting"]["Circuit"]["ShortName"] = HOSTILE
 
 
 async def test_the_feed_tower_and_status_show_no_control_character():
@@ -138,7 +139,8 @@ async def test_the_feed_tower_and_status_show_no_control_character():
 
     assert control_characters(lines) == []
     assert any(CLEAN in line and "Live · data to" in line for line in lines)
-    assert any(CLEAN in line and "Live" not in line for line in lines)
+    assert any(f"{CLEAN} · " in line and "Live" not in line for line in lines)
+    assert any(CLEAN in line and " · " not in line for line in lines)
     assert any(CLEAN_GAP in line for line in lines)
 
 

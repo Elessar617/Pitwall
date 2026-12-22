@@ -90,6 +90,7 @@ def test_manifest_records_counts_and_windows(excerpt):
     assert manifest["generated_by"] == "scripts/make_openf1_excerpt.py"
     assert manifest["meeting_key"] == 1285
     assert manifest["session_key"] == 11291
+    assert manifest["circuit_short_name"] == "Montreal"
     assert manifest["seeded_streams"] == ["laps", "location", "position"]
     assert manifest["replay_window"] == {"start": mod.W0_STR, "end": mod.W1_STR}
     assert manifest["location_window"] == {"start": mod.W0_STR, "end": mod.WL1_STR}

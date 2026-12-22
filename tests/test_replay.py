@@ -173,7 +173,7 @@ def test_load_session(excerpt_dir, tmp_path):
             load_session(tmp_path)
         assert f"{name}.json" in str(exc_info.value)
 
-    # List-shaped manifest -> replay_start is None
+    # List-shaped manifest -> replay_start and circuit_name are None
     # Restore ALL streams: the loop's last iteration left race_control.json invalid.
     for p in excerpt_dir.iterdir():
         if p.is_file():
@@ -182,11 +182,13 @@ def test_load_session(excerpt_dir, tmp_path):
         f.write("[]")
     session_list_manifest = load_session(tmp_path)
     assert session_list_manifest.replay_start is None
+    assert session_list_manifest.circuit_name is None
 
-    # Absent manifest -> replay_start is None
+    # Absent manifest -> replay_start and circuit_name are None
     (tmp_path / "manifest.json").unlink()
     session_no_manifest = load_session(tmp_path)
     assert session_no_manifest.replay_start is None
+    assert session_no_manifest.circuit_name is None
 
     # Extra location_driver1.json ignored
     with open(tmp_path / "location_driver1.json", "w", encoding="utf-8") as f:
@@ -518,7 +520,7 @@ def test_spec_constants():
 
 
 def test_manifest_containment(excerpt_dir, tmp_path):
-    # F13 _read_replay_start containment tests
+    # F13 containment tests of the replay start in the manifest
     # Copy excerpt stream files
     for p in excerpt_dir.iterdir():
         if p.is_file() and p.name != "manifest.json":
@@ -541,6 +543,43 @@ def test_manifest_containment(excerpt_dir, tmp_path):
         json.dump({"replay_window": {"start": "not-a-date"}}, f)
     session = load_session(tmp_path)
     assert session.replay_start is None
+
+
+def test_the_demo_recording_gives_the_circuit_name(excerpt_dir):
+    assert load_session(excerpt_dir).circuit_name == "Montreal"
+
+
+# The clean-up and the limit are the ones of the circuit name of the live feed.
+MANIFEST_NAMES = {
+    "another circuit": ("Spa-Francorchamps", "Spa-Francorchamps"),
+    "white space": ("  Las\r\n Vegas\t", "Las Vegas"),
+    "a terminal command": ("Mon\x1b[31mza", "Mon[31mza"),
+    "format characters": ("Mon\u200d\u202eza", "Monza"),
+    "too long": ("N" * 65, "N" * 64),
+    "at the limit": ("N" * 64, "N" * 64),
+    "empty": ("", None),
+    "white space only": (" \n\t ", None),
+    "null": (None, None),
+    "a number": (7, None),
+    "a list": (["Monza"], None),
+    "missing": (..., None),
+}
+
+
+@pytest.mark.parametrize(("raw", "name"), MANIFEST_NAMES.values(), ids=MANIFEST_NAMES.keys())
+def test_the_circuit_name_of_the_manifest_is_one_clean_line_with_a_limit(recording_with, raw, name):
+    session = load_session(recording_with(circuit_short_name=raw))
+
+    assert session.circuit_name == name
+    assert session.replay_start == datetime(2026, 5, 24, 20, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("window", [None, [], {}, {"start": "not-a-date"}, {"start": 12345}])
+def test_a_bad_replay_window_keeps_the_circuit_name(recording_with, window):
+    session = load_session(recording_with(replay_window=window))
+
+    assert session.replay_start is None
+    assert session.circuit_name == "Montreal"
 
 
 def test_tick_source_protocol_isinstance() -> None:

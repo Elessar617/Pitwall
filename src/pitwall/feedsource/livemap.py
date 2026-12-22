@@ -26,12 +26,16 @@ DEDUP_S = 5.0
 MAX_CLOCK_STEP_S = 150.0
 
 
-def circuit_key_of(state: FeedState) -> int | None:
-    """Return `SessionInfo.Meeting.Circuit.Key` when it is an int (a bool is not), and None otherwise."""
-    info = state.topics.get("SessionInfo")
+def circuit_of(info: Any) -> dict[str, Any]:
+    """Return `Meeting.Circuit` of a SessionInfo topic or of a SessionInfo change, or an empty dict when it is no dict."""
     meeting = info.get("Meeting") if isinstance(info, dict) else None
     circuit = meeting.get("Circuit") if isinstance(meeting, dict) else None
-    key = circuit.get("Key") if isinstance(circuit, dict) else None
+    return circuit if isinstance(circuit, dict) else {}
+
+
+def circuit_key_of(state: FeedState) -> int | None:
+    """Return `SessionInfo.Meeting.Circuit.Key` when it is an int (a bool is not), and None otherwise."""
+    key = circuit_of(state.topics.get("SessionInfo")).get("Key")
     return key if type(key) is int else None
 
 

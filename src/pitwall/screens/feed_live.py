@@ -27,12 +27,10 @@ MAP_TITLE = "Track"
 class FeedLiveScreen(LiveTimingScreen):
     """Timing tower on the free feed.
 
-    The screen reads the names _state, _drivers, _stints, _styles, _has_map, _status_base, _refresh_display,
-    _apply_map_layout and _init_table of LiveTimingScreen. A change of those names in the base class breaks it.
+    The screen uses the names _state, _drivers, _stints, _styles, _has_map, _circuit_label, _status_base,
+    _refresh_display, _apply_map_layout and _init_table of LiveTimingScreen. A change of those names in the base class
+    breaks it.
     """
-
-    # The free feed has no circuit name, so the map caption shows the time only.
-    _circuit_label: str | None = None
 
     def __init__(self, options: FeedOptions | None = None, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -133,6 +131,7 @@ class FeedLiveScreen(LiveTimingScreen):
         self._drivers = list(source.drivers)
         self._stints = list(source.stints)
         self._styles = driver_styles(self._drivers)
+        self._circuit_label = source.circuit_name
         if not table.display and self._drivers:
             table.display = True
         self._show_map(source, table, map_widget)

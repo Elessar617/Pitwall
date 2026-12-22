@@ -83,7 +83,8 @@ CHANGES = [
     'the section "Free live timing" below replaces the section "Live access" of those notes',
     "A return to the Live screen starts live timing or the replay again",
     "The limit of 16,000,000 bytes for an OpenF1 answer is gone too",
-    "The caption of the live map shows the data time only",
+    "The map caption names the circuit and shows the data time",
+    "The live name comes from the feed, and the name of a replay comes from the recording",
     "`scripts/capture_openf1_session.py` writes each file in one step",
     "the script stops with one error line and the new exit code 4",
     "`scripts/derive_circuit_lines.py`, `scripts/make_f1feed_fixture.py` and `scripts/make_session_switch_fixture.py`",
@@ -96,14 +97,17 @@ CHANGES = [
     "uvx --from git+https://github.com/Elessar617/Pitwall pitwall",
     "After that, use `uvx pitwall-f1`",
 ]
-# The limitations of v0.4.0 that are still true, the caption of a replay, and the check that no person did yet.
+# The limitations of v0.4.0 that are still true, the old recordings, and the check that no person did yet.
 LIMITATIONS = [
     "The strategy game plays on a replay.",
     "A second game after a game that ended needs a restart of the app.",
     "A bad row of the cache shows `load failed`. This state stays until the user deletes the cache file.",
     "Do not install `pitwall-f1` and the other PyPI project `pitwall` in one environment.",
     "Pitwall needs a terminal. Without a terminal it does not stop on its own.",
-    "The map caption of a replay shows `Montreal` for each recording",
+    "A recording from before this release holds no circuit name",
+    "The same is true for a capture with both `--date-start` and `--date-end`",
+    "set `circuit_short_name` in the `manifest.json` of the recording",
+    "Use Latin letters, because the caption shows no other letters",
     "No person did the live checklist at a real session yet.",
 ]
 
@@ -131,6 +135,12 @@ def test_changelog_names_each_user_visible_change(change):
 @pytest.mark.parametrize("limitation", LIMITATIONS)
 def test_the_known_limitations_name_each_open_limit(limitation):
     assert limitation in TEXT.split("## Known limitations")[1]
+
+
+def test_the_changelog_does_not_say_that_a_map_caption_is_wrong():
+    # Both statements were true before the map caption took its name from the feed or from the recording.
+    assert "Montreal" not in TEXT
+    assert "does not name the circuit" not in TEXT
 
 
 def test_the_changelog_names_no_subscription():

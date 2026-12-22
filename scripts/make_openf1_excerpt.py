@@ -290,6 +290,7 @@ def build_manifest(counts: dict[str, int]) -> dict:
         "source": "Montreal Race 2026-05-24",
         "meeting_key": 1285,
         "session_key": 11291,
+        "circuit_short_name": "Montreal",
         "seeded_streams": ["laps", "location", "position"],
         "record_counts": {
             "drivers": counts["drivers.json"],
