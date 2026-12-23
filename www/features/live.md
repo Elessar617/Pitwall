@@ -18,12 +18,15 @@ show `+1 LAP`; retired cars keep their last known state.
 The circuit outline is **drawn from the cars' own telemetry** — x/y location
 samples projected onto a braille grid, so one full lap traces the track at
 2×4 dots per terminal cell. **Every covered car** appears as a marker in its
-team colour, updated each tick.
+team colour, updated each tick. Cars in the same cell show as one marker.
 
 The track map sits in its own bordered panel, captioned with the circuit
-and the current session time. The panel keeps one size, and it needs a
+and the current session time. The panel keeps one width, and it needs a
 terminal of at least 106 columns. In a narrower terminal, the timing tower
-stands alone.
+stands alone. For its full size, the map needs a terminal of at least 37
+rows. A lower terminal gives a smaller map, and a terminal of 24 rows still
+shows the complete circuit. A smaller map has fewer cells, so more cars can
+share a marker.
 
 ## Team colours
 

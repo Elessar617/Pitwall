@@ -14,9 +14,9 @@ from pitwall.errors import JolpicaError
 from pitwall.feedsource import FeedOptions, FeedSource, SessionChoice, choose_session, notices
 from pitwall.openf1.replay import ReplayTick
 from pitwall.screens.cells import plain_text
-from pitwall.screens.live_timing import LiveTimingScreen, fold_events
+from pitwall.screens.live_timing import LiveTimingScreen, MapPane, fold_events
 from pitwall.screens.live_views import VIEWS, driver_styles
-from pitwall.screens.track_map import build_outline, build_projection
+from pitwall.screens.track_map import TrackMap
 from pitwall.trackmodel import TrackModel, draw_points
 
 # The status line shows the age of the last change. A timer moves it once for each second.
@@ -27,7 +27,7 @@ MAP_TITLE = "Track"
 class FeedLiveScreen(LiveTimingScreen):
     """Timing tower on the free feed.
 
-    The screen uses the names _state, _drivers, _stints, _styles, _has_map, _circuit_label, _status_base,
+    The screen uses the names _state, _drivers, _stints, _styles, _track_map, _circuit_label, _status_base,
     _refresh_display, _draw_map, _apply_map_layout and _init_table of LiveTimingScreen. A change of those names in the
     base class breaks it.
     """
@@ -91,7 +91,7 @@ class FeedLiveScreen(LiveTimingScreen):
         """Follow the feed until it ends, and show the stop text when the source stopped."""
         source = FeedSource(self._options, now=self.app.clock)
         self._init_table(table)
-        self._has_map = False
+        self._track_map = None
         self._markers = {}
         self._drawn_track, self._drawn_text = None, None
         self._drivers, self._stints, self._styles = [], [], {}
@@ -171,20 +171,16 @@ class FeedLiveScreen(LiveTimingScreen):
         track, text = source.map_track, source.map_text
         if track is not self._drawn_track or text != self._drawn_text:
             self._drawn_track, self._drawn_text = track, text
-            self._has_map = track is not None and text is None
-            if self._has_map and track is not None:
-                points = draw_points(track)
-                self._projection = build_projection(points)
-                self._outline = build_outline(points, self._projection)
-        self._markers = source.markers() if self._has_map else {}
-        if not self._has_map:
+            self._track_map = TrackMap(draw_points(track)) if track is not None and text is None else None
+        self._markers = {} if self._track_map is None else source.markers()
+        if self._track_map is None:
             map_widget.update(plain_text(text or ""))
             map_widget.border_subtitle = ""
 
-    def _draw_map(self, map_widget: Static) -> None:
+    def _draw_map(self, map_widget: MapPane) -> None:
         """Draw the map, then set the title of the pane. The base method knows the title of a recorded map only."""
         super()._draw_map(map_widget)
-        title = notices.MAP_TITLE_ESTIMATED if self._has_map else MAP_TITLE
+        title = MAP_TITLE if self._track_map is None else notices.MAP_TITLE_ESTIMATED
         map_widget.border_title = title if map_widget.display else ""
 
     def _show_stop(self, text: str) -> None:

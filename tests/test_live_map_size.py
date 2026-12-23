@@ -1,10 +1,15 @@
-"""The map pane of the Live screen shows only when the terminal has room for all of it (live feed and replay)."""
+"""The map pane of the Live screen is complete in a terminal of each size, or it does not show (live feed and replay).
+
+A narrow terminal shows the tower alone. A low terminal shows a lower map.
+"""
 
 import asyncio
 import contextlib
+import itertools
 from pathlib import Path
 
 import pytest
+from derive_view_literals import EXPECTED_LOW_MAP_T0
 from f1feed_fakes import Conn, Drop, WaitFor
 from feed_live_fakes import (
     circuit_key_edit,
@@ -14,13 +19,17 @@ from feed_live_fakes import (
     show_tower,
     timing_only_script,
 )
-from live_screen_fakes import SleepGate, caption_row, right_border, wait_until
+from live_screen_fakes import SleepGate, caption_row, pane_rows, right_border, wait_until
+from textual.app import App
 from textual.widgets import DataTable, Static
 
 from pitwall.app import PitwallApp
 from pitwall.config import AppConfig
 from pitwall.feedsource import notices
-from pitwall.screens.live_timing import MAP_MIN_SPLIT_WIDTH
+from pitwall.openf1 import load_location_all
+from pitwall.screens.live_timing import MAP_MIN_SPLIT_WIDTH, MapPane
+from pitwall.screens.track_map import MARKER_GLYPH, TrackMap
+from pitwall.trackmodel import MapPoint, TrackModel, draw_points, load_shipped
 
 LIVE_PAGE = Path(__file__).resolve().parents[1] / "www" / "features" / "live.md"
 # The complete right border of the pane: two corners and the 32 rows of the map.
@@ -36,11 +45,15 @@ QUIET_STATES = {
 # The two results of `layout_of`: the tower alone, and the tower with the complete map pane beside it.
 ALONE = (False, 80, "")
 BESIDE = (True, 48, BORDER)
+# The map rows in a terminal of each height. The header, the status line, the two borders of the pane and the footer
+# take 5 rows. A map in full size has 32 rows.
+MAP_ROWS = {24: 19, 36: 31, 37: 32, 50: 32}
+BLANK = "\u2800"
 
 
 @contextlib.asynccontextmanager
-async def live_feed(width, *, stopped=False):
-    """Show the live feed at `width` columns, up to its last timing change. No tick follows.
+async def live_feed(width, *, height=40, stopped=False):
+    """Show the live feed in a terminal of this size, up to its last timing change. No tick follows.
 
     The feed then waits. When `stopped` is true, the feed ends there, and the server refuses the next connection.
     """
@@ -49,23 +62,27 @@ async def live_feed(width, *, stopped=False):
     else:
         rig = make_screen_rig(Conn(script=timing_only_script(WaitFor(asyncio.Event()))))
     last_status = "Live stopped" if stopped else "data to 13:45:38"
-    async with rig.app.run_test(size=(width, 40)) as pilot:
+    async with rig.app.run_test(size=(width, height)) as pilot:
         await show_tower(rig, pilot, 22)
         status, _, _ = parts_of(rig)
         if stopped:
             (await rig.sleep.arrived(2.0)).release()
         await wait_until(pilot, lambda: last_status in str(status.content), last_status)
+        await pilot.pause()
+        # The toast with the stop text covers a corner of the pane in a low terminal.
+        rig.app.clear_notifications()
+        await pilot.pause()
         yield rig.app, pilot
 
 
 @contextlib.asynccontextmanager
-async def replay(width, store, replay_dir, *, finished=False):
-    """Show the first tick of a replay at `width` columns, or its end when `finished` is true. No tick follows."""
+async def replay(width, store, replay_dir, *, height=40, finished=False):
+    """Show the first tick of a replay in a terminal of this size, or its end when `finished` is true. No tick follows."""
     gate = SleepGate()
     config = AppConfig(season=2026, replay_dir=str(replay_dir), replay_speed=60.0)
     app = PitwallApp(config=config, store=store, replay_sleep=gate.sleep)
     try:
-        async with app.run_test(size=(width, 40)) as pilot:
+        async with app.run_test(size=(width, height)) as pilot:
             await app.workers.wait_for_complete()
             await pilot.pause()
             await pilot.press("l")
@@ -86,10 +103,10 @@ def show_map(injected_store, excerpt_dir):
     """Return a function that shows the Live screen with a map in a state of QUIET_STATES. A replay is the demo."""
     _conn, _client, store, _requests = injected_store
 
-    def _show(state, width):
+    def _show(state, width, height=40):
         if state.startswith("live"):
-            return live_feed(width, stopped=state == "live stopped")
-        return replay(width, store, excerpt_dir, finished=state == "replay finished")
+            return live_feed(width, height=height, stopped=state == "live stopped")
+        return replay(width, store, excerpt_dir, height=height, finished=state == "replay finished")
 
     return _show
 
@@ -104,13 +121,39 @@ def layout_of(app) -> tuple[bool, int, str]:
     return pane.display, table.region.width, right_border(app, pane) if pane.display else ""
 
 
+def map_pane_rows(app) -> list[str]:
+    _, pane = panes(app)
+    return pane_rows(app, pane)
+
+
+@pytest.fixture
+def circuits(excerpt_dir):
+    """Return the circuit of the live feed and the circuit of the demo."""
+    yas_marina = load_shipped(70)
+    assert isinstance(yas_marina, TrackModel)
+    return {"live": TrackMap(draw_points(yas_marina)), "replay": TrackMap(load_location_all(excerpt_dir))}
+
+
+def complete_map_rows(rows, circuit: TrackMap) -> int:
+    """Return the number of map rows in the rows of the pane. A pane or a circuit that is cut gives 0.
+
+    Each cell of a complete map holds a car, or it equals the same cell of the circuit in this number of rows.
+    """
+    top, *lines, bottom = rows
+    corners = top[0] + top[-1] + bottom[0] + bottom[-1]
+    shown = "".join(line[1:-1] for line in lines)
+    outline = circuit.draw(len(lines), {}, {}).plain.replace("\n", "")
+    complete = all(cell in (place, MARKER_GLYPH) for cell, place in zip(shown, outline, strict=True))
+    return len(lines) if corners == "╭╮╰╯" and complete else 0
+
+
 async def resize(app, pilot, width, height=40) -> None:
-    """Give the terminal a new size, and wait until the screen has a layout of this width.
+    """Give the terminal a new size, and wait until the screen has a layout of this size.
 
     `region` comes from the last layout. `size` is the size of the terminal, so it is new before the layout.
     """
     await pilot.resize_terminal(width, height)
-    await wait_until(pilot, lambda: app.screen.region.width == width, f"a layout of {width} columns")
+    await wait_until(pilot, lambda: app.screen.region.size == (width, height), f"a layout of {width}x{height} cells")
     await pilot.pause()
 
 
@@ -134,6 +177,18 @@ def record_cuts(app) -> list[bool]:
         app.screen, lambda _: cuts.append(pane.display and pane.region.right > row.region.right), immediate=True
     )
     return cuts
+
+
+def record_map_panes(app) -> list[list[str]]:
+    """Return a list that gets the rows of the map pane for each layout that Textual draws from now on.
+
+    `record_cuts` tells why a wrong map that shows for some milliseconds counts too.
+    """
+    drawn: list[list[str]] = []
+    app.screen.screen_layout_refresh_signal.subscribe(
+        app.screen, lambda _: drawn.append(map_pane_rows(app)), immediate=True
+    )
+    return drawn
 
 
 @pytest.mark.parametrize("mode", CAPTIONS)
@@ -165,6 +220,60 @@ def test_the_live_page_names_the_smallest_width_that_shows_the_map():
     assert f"it needs a terminal of at least {MAP_MIN_SPLIT_WIDTH} columns" in page
     assert "In a narrower terminal, the timing tower stands alone." in page
     assert "grows to fill" not in page
+
+
+@pytest.fixture
+def early_ticks(injected_store, excerpt_dir, monkeypatch):
+    """Return a replay app, and a list that gets one entry at the first tick of each visit to the Live screen.
+
+    An entry holds the width of the row, and the caption of the map or None. A busy computer can give the first tick
+    before the row tells the screen that it has a new size. Here, this order is certain: the screen reads the recording
+    at once, and the wait before the first tick takes no time.
+    """
+
+    async def at_once(function, *args):
+        return function(*args)
+
+    ticks = []
+    waits = itertools.count(1)
+
+    async def sleep(_seconds):
+        # A visit has two waits: one before its first tick, and one after it, which lasts until the worker ends.
+        if next(waits) % 2:
+            return
+        _, pane = panes(app)
+        row = app.screen.query_one("#live-body")
+        ticks.append((row.size.width, str(pane.border_subtitle) if pane.display else None))
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(asyncio, "to_thread", at_once)
+    _conn, _client, store, _requests = injected_store
+    app = PitwallApp(config=AppConfig(season=2026, replay_dir=str(excerpt_dir)), store=store, replay_sleep=sleep)
+    return app, ticks
+
+
+@pytest.mark.parametrize(("width", "caption"), [(105, None), (106, CAPTIONS["replay"])])
+async def test_the_first_tick_before_the_first_layout_knows_the_room_for_the_map(early_ticks, width, caption):
+    app, ticks = early_ticks
+    async with app.run_test(size=(width, 40)) as pilot:
+        await pilot.press("l")
+        await wait_until(pilot, lambda: len(ticks) == 1, "the first tick")
+
+    assert ticks == [(0, caption)]
+
+
+@pytest.mark.parametrize(("before", "after", "caption"), [(106, 105, None), (105, 106, CAPTIONS["replay"])])
+async def test_the_first_tick_after_a_return_knows_the_new_room_for_the_map(early_ticks, before, after, caption):
+    app, ticks = early_ticks
+    async with app.run_test(size=(before, 40)) as pilot:
+        await pilot.press("l")
+        await wait_until(pilot, lambda: len(ticks) == 1, "the first tick")
+        await pilot.press("s")
+        await pilot.resize_terminal(after, 40)
+        await pilot.press("l")
+        await wait_until(pilot, lambda: len(ticks) == 2, "the first tick after the return")
+
+    assert ticks[1] == (after, caption)
 
 
 @pytest.mark.parametrize("state", QUIET_STATES)
@@ -301,6 +410,109 @@ async def test_a_resize_keeps_the_cursor_and_the_scroll_position_of_the_tower(sh
 
         assert places[0][1] > 0
         assert places == [places[0]] * 4
+
+
+@pytest.mark.parametrize("height", MAP_ROWS)
+@pytest.mark.parametrize("mode", CAPTIONS)
+async def test_the_pane_holds_a_complete_map_and_its_caption_at_each_height(show_map, circuits, mode, height):
+    async with show_map(mode, 120, height) as (app, _pilot):
+        rows = map_pane_rows(app)
+
+    assert complete_map_rows(rows, circuits[mode]) == MAP_ROWS[height]
+    assert rows[-1].endswith(f" {CAPTIONS[mode]} ─╯")
+
+
+async def test_a_terminal_of_24_rows_shows_the_whole_circuit_of_the_demo(show_map):
+    async with show_map("replay", 120, 24) as (app, _pilot):
+        rows = map_pane_rows(app)
+
+    assert tuple(row[1:-1] for row in rows[1:-1]) == EXPECTED_LOW_MAP_T0
+
+
+async def test_a_terminal_of_24_rows_shows_the_complete_pane_of_a_text():
+    script = edited_snapshot_script(circuit_key_edit(71), WaitFor(asyncio.Event()))
+    rig = make_screen_rig(Conn(script=script))
+    async with rig.app.run_test(size=(120, 24)) as pilot:
+        await show_tower(rig, pilot, 22)
+        rows = map_pane_rows(rig.app)
+
+    assert "".join(row[-1] for row in rows) == "╮" + "│" * 19 + "╯"
+    assert rows[1][1:-1].rstrip() == notices.MAP_NO_CIRCUIT
+
+
+async def test_the_pane_draws_a_car_that_moved_when_its_title_stays():
+    # The screen sets the title after each map, and Textual draws the pane again for a title too. This pane has no title.
+    circuit = TrackMap([MapPoint(x, y) for x in (0, 100) for y in range(101)])
+    pane = MapPane()
+    pane.styles.height = 1
+    app: App[None] = App()
+    async with app.run_test(size=(56, 1)) as pilot:
+        await app.mount(pane)
+        pane.show_map(circuit, {4: MapPoint(0, 0)}, {})
+        await pilot.pause()
+        first = pane_rows(app, pane)
+
+        pane.show_map(circuit, {4: MapPoint(100, 0)}, {})
+        await pilot.pause()
+
+        assert pane_rows(app, pane) == ["⡇●".center(56, BLANK)]
+    assert first == ["●⢸".center(56, BLANK)]
+
+
+@pytest.mark.parametrize(("before", "after"), [(37, 24), (24, 37)], ids=["lower", "higher"])
+@pytest.mark.parametrize(("state", "mode"), [("live stopped", "live"), ("replay finished", "replay")])
+async def test_a_new_height_gives_the_map_of_a_fresh_start_from_the_first_layout_on(
+    show_map, circuits, state, mode, before, after
+):
+    # No tick comes after these two states, so the resize alone must draw the map.
+    async with show_map(state, 120, after) as (app, _pilot):
+        fresh = map_pane_rows(app)
+    async with show_map(state, 120, before) as (app, pilot):
+        drawn = record_map_panes(app)
+
+        await resize(app, pilot, 120, after)
+
+        assert map_pane_rows(app) == fresh
+    assert complete_map_rows(fresh, circuits[mode]) == MAP_ROWS[after]
+    assert len(drawn) > 0
+    assert [rows for rows in drawn if rows != fresh] == []
+
+
+async def test_a_tall_header_takes_two_rows_from_the_map_and_cuts_nothing(show_map, circuits):
+    # A click on the header of Textual makes it 3 rows high. The terminal keeps its size, so it sends no resize.
+    async with show_map("replay finished", 120, 37) as (app, pilot):
+        header = app.screen.query_one("Header")
+
+        await pilot.click("HeaderTitle")
+        await wait_until(pilot, lambda: header.region.height == 3, "a tall header")
+        await pilot.pause()
+        rows = map_pane_rows(app)
+
+    assert complete_map_rows(rows, circuits["replay"]) == 30
+    assert rows[-1].endswith(QUIET_STATES["replay finished"][1])
+
+
+async def test_a_terminal_of_each_lower_height_shows_a_complete_map_or_no_map_row(show_map, circuits):
+    async with show_map("replay finished", 120, 24) as (app, pilot):
+        first = map_pane_rows(app)
+        counts = {}
+        for height in range(23, 5, -1):
+            await resize(app, pilot, 120, height)
+            counts[height] = complete_map_rows(map_pane_rows(app), circuits["replay"])
+        # A terminal of 5 rows and less has no row for the map. An error while Textual draws comes out of `run_test`.
+        for height in (5, 4, 3, 2, 1, 24):
+            await resize(app, pilot, 120, height)
+
+        assert map_pane_rows(app) == first
+    assert counts == {height: height - 5 for height in range(23, 5, -1)}
+
+
+def test_the_live_page_names_the_smallest_height_that_shows_the_map_in_full_size():
+    page = " ".join(LIVE_PAGE.read_text(encoding="utf-8").split())
+    full_size = min(height for height, rows in MAP_ROWS.items() if rows == 32)
+
+    assert f"For its full size, the map needs a terminal of at least {full_size} rows." in page
+    assert f"a terminal of {min(MAP_ROWS)} rows still shows the complete circuit" in page
 
 
 @pytest.mark.parametrize("pane", ["#live-table", "#live-map", "#live-status"])

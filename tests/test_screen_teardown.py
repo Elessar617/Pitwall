@@ -40,8 +40,8 @@ def live_worker(app) -> Worker:
     return worker
 
 
-# The panes of the live screens. A test removes one of them while a worker waits.
-PANES = {"table": "#live-table", "status": "#live-status", "map": "#live-map"}
+# The panes of the live screens, and the row of the tower and the map. A test removes one of them while a worker waits.
+PANES = {"table": "#live-table", "status": "#live-status", "map": "#live-map", "row": "#live-body"}
 
 
 @pytest.mark.parametrize("pane", PANES)

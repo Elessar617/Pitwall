@@ -41,6 +41,7 @@ class MapProjection:
     scale: float
     offset_x: float
     offset_y: float
+    rows: int = MAP_GRID_HEIGHT
 
     def dot_for(self, x: float, y: float) -> tuple[int, int]:
         """Map track coordinates (x, y) to a dot grid cell (col, row)."""
@@ -56,8 +57,8 @@ def dot_for(proj: MapProjection, x: float, y: float) -> tuple[int, int]:
     return proj.dot_for(x, y)
 
 
-def build_projection(points: Sequence[LocationPoint]) -> MapProjection:
-    """Build MapProjection bounding box and scale over all points."""
+def build_projection(points: Sequence[LocationPoint], rows: int = MAP_GRID_HEIGHT) -> MapProjection:
+    """Build MapProjection bounding box and scale over all points, for a map with this number of rows."""
     # Safety Check: empty list is a ValueError.
     if not points:
         raise ValueError("Cannot build projection from empty points list")  # noqa: TRY003 - the message names the empty input
@@ -70,10 +71,13 @@ def build_projection(points: Sequence[LocationPoint]) -> MapProjection:
     span_x = x_max - x_min
     span_y = y_max - y_min
 
+    # Unit: dots. The dots of the grid count from 0, with 56 * 2 across and 4 for each row down.
+    last_dot_down = rows * 4.0 - 1.0
+    # Invariant: both directions have one scale, so the circuit keeps its shape at each height.
     # Guard: prevent division by zero for degenerate single-point lists.
-    scale = min(111.0 / max(span_x, 1.0), 127.0 / max(span_y, 1.0))
+    scale = min(111.0 / max(span_x, 1.0), last_dot_down / max(span_y, 1.0))
     offset_x = (111.0 - span_x * scale) / 2.0
-    offset_y = (127.0 - span_y * scale) / 2.0
+    offset_y = (last_dot_down - span_y * scale) / 2.0
 
     return MapProjection(
         x_min=float(x_min),
@@ -83,27 +87,28 @@ def build_projection(points: Sequence[LocationPoint]) -> MapProjection:
         scale=scale,
         offset_x=offset_x,
         offset_y=offset_y,
+        rows=rows,
     )
 
 
 def build_outline(points: Sequence[LocationPoint], proj: MapProjection) -> tuple[str, ...]:
     """Generate the static track outline character grid using Braille characters."""
-    # Loop Bound: bounded by MAP_GRID_HEIGHT (32 rows) and MAP_GRID_WIDTH (56 columns).
-    # Space complexity: 32x56 integer cell bit masks.
-    grid = [[0 for _ in range(MAP_GRID_WIDTH)] for _ in range(MAP_GRID_HEIGHT)]
+    # Loop Bound: bounded by proj.rows (at most 32 in the map pane) and MAP_GRID_WIDTH (56 columns).
+    # Space complexity: one integer cell bit mask for each cell of the map.
+    grid = [[0 for _ in range(MAP_GRID_WIDTH)] for _ in range(proj.rows)]
 
-    # Loop Bound: bounded by len(points) (up to 25,000 points).
-    # Invariant: x and y coordinates map to grid cells within [0, 55] and [0, 31].
+    # Loop Bound: bounded by len(points) (a recording of a full race has 502,194 points).
+    # Invariant: x and y coordinates map to grid cells within [0, 55] and [0, proj.rows - 1].
     for p in points:
         dot_col, dot_row = proj.dot_for(p.x, p.y)
         col = dot_col // 2
         row = dot_row // 4
         dx = dot_col % 2
         dy = dot_row % 4
-        if 0 <= col < MAP_GRID_WIDTH and 0 <= row < MAP_GRID_HEIGHT:
+        if 0 <= col < MAP_GRID_WIDTH and 0 <= row < proj.rows:
             grid[row][col] |= BIT_MAP[(dx, dy)]
 
-    # Loop Bound: 32 rows x 56 columns (MAP_GRID_HEIGHT x MAP_GRID_WIDTH).
+    # Loop Bound: the rows of the map x 56 columns (proj.rows x MAP_GRID_WIDTH).
     return tuple("".join(chr(0x2800 + cell) for cell in row) for row in grid)
 
 
@@ -118,7 +123,7 @@ def marker_cells(
         dot_col, dot_row = proj.dot_for(pt.x, pt.y)
         col = dot_col // 2
         row = dot_row // 4
-        if 0 <= col < MAP_GRID_WIDTH and 0 <= row < MAP_GRID_HEIGHT:
+        if 0 <= col < MAP_GRID_WIDTH and 0 <= row < proj.rows:
             cells[(row, col)] = driver_number
     return cells
 
@@ -152,3 +157,23 @@ def render_map(
             offset = row * 57 + col
             text.stylize(style, offset, offset + 1)
     return text
+
+
+class TrackMap:
+    """The map of one circuit. It draws the complete circuit at each height that a pane asks for."""
+
+    def __init__(self, points: Sequence[LocationPoint]) -> None:
+        # Each place one time, because a place sets the same dot each time. The recording of a full race has 502,194
+        # points at 86,490 places. A new height takes about 70 ms with the places and 240 ms with all points.
+        self._places = tuple({(p.x, p.y): p for p in points}.values())
+        # The projection and the outline of each height that the map had, so a tick does not build them again.
+        # Bound: one entry for each height, and the map pane has at most MAP_GRID_HEIGHT rows for the map.
+        self._fits: dict[int, tuple[MapProjection, tuple[str, ...]]] = {}
+
+    def draw(self, rows: int, markers: Mapping[int, LocationPoint], styles: Mapping[int, str]) -> rich.text.Text:
+        """Return the map with this number of rows, and with the markers on the circuit."""
+        if rows not in self._fits:
+            projection = build_projection(self._places, rows)
+            self._fits[rows] = (projection, build_outline(self._places, projection))
+        projection, outline = self._fits[rows]
+        return render_map(outline, markers, projection, styles)

@@ -95,6 +95,28 @@ EXPECTED_OUTLINE = (
     "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠳⢄⡀⠀⠀⠀⠸⣄⡢⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
     "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠒⠤⢄⣀⣀⡟⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
 )
+# A terminal with 24 rows has 19 rows for the map. The header, the status line, two borders and the footer take 5.
+EXPECTED_LOW_MAP_T0 = (
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀●●⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀●⣆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇⠸⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇⠀⠹⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠●⠀⠀●⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀●⠀⠀⠀⠘⡆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣰⠋⠁⠀⠀⠀⠀⢳⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⡇⠀⠀⠀⠀⠀⠀⠘⡆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀●⠁⠀⠀⠀⠀⠀⠀⠀●⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠀⠀⠀⠀⠀⠀⠀⠀⠸⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠀⠀⠀⠀⠀⠀⠀⠀⠀⢧⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⡄⠀⠀⠀⠀⠀⠀⠀⠀⡾⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠳●⣄⠀⠀⠀⠀⠀⠀⢳●⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⠀⠀⠀⠀⠀⠀⠘●⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢸⡀⠀⠀⠀⠀⠀⠀●⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠓⢤⡀⠀⠀⠀⠀⠘⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠱⡄⠀⠀⠀⠀●⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀●⣀⠀⠀⠀⡏⠄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠓●⣄⣙⡇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+)
 EXPECTED_CELLS_T0 = {
     (0, 22): 11,
     (1, 24): 23,
@@ -368,7 +390,7 @@ def _check_location_all_facts(loc_all: list) -> bool:
     return False
 
 
-def _derive_projection(loc_all: list) -> _Projection:
+def _derive_projection(loc_all: list, rows: int = MAP_GRID_HEIGHT) -> _Projection:
     # Compute projection bounds for all multi-driver points
     x_vals = [r["x"] for r in loc_all]
     y_vals = [r["y"] for r in loc_all]
@@ -376,9 +398,11 @@ def _derive_projection(loc_all: list) -> _Projection:
     y_min, y_max = min(y_vals), max(y_vals)
     span_x = x_max - x_min
     span_y = y_max - y_min
-    scale = min(111.0 / max(span_x, 1.0), 127.0 / max(span_y, 1.0))
+    # A map row is 4 dots high, so 32 rows give the dots 0 to 127.
+    last_dot = rows * 4 - 1
+    scale = min(111.0 / max(span_x, 1.0), last_dot / max(span_y, 1.0))
     offset_x = (111.0 - span_x * scale) / 2.0
-    offset_y = (127.0 - span_y * scale) / 2.0
+    offset_y = (last_dot - span_y * scale) / 2.0
     return _Projection(x_min, x_max, y_min, y_max, scale, offset_x, offset_y)
 
 
@@ -389,18 +413,18 @@ def _print_projection(proj: _Projection) -> None:
     print(f"  scale: {proj.scale:.6f}, offset_x: {proj.offset_x:.6f}, offset_y: {proj.offset_y:.6f}")
 
 
-def _build_outline(loc_all: list, proj: _Projection) -> list[str]:
-    grid = [[0 for _ in range(MAP_GRID_WIDTH)] for _ in range(MAP_GRID_HEIGHT)]
+def _build_outline(loc_all: list, proj: _Projection, rows: int = MAP_GRID_HEIGHT) -> list[str]:
+    grid = [[0 for _ in range(MAP_GRID_WIDTH)] for _ in range(rows)]
     for r in loc_all:
         dot_col, dot_row = proj.dot_for(r["x"], r["y"])
         col = dot_col // 2
         row = dot_row // 4
         dx = dot_col % 2
         dy = dot_row % 4
-        if 0 <= col < MAP_GRID_WIDTH and 0 <= row < MAP_GRID_HEIGHT:
+        if 0 <= col < MAP_GRID_WIDTH and 0 <= row < rows:
             grid[row][col] |= BIT_MAP[(dx, dy)]
     outline = []
-    for r_idx in range(MAP_GRID_HEIGHT):
+    for r_idx in range(rows):
         row_chars = []
         for c_idx in range(MAP_GRID_WIDTH):
             row_chars.append(chr(0x2800 + grid[r_idx][c_idx]))
@@ -417,16 +441,33 @@ def _get_markers(loc_all: list, playhead: datetime) -> dict:
     return latest
 
 
-def _get_marker_cells(markers: dict, proj: _Projection) -> dict:
+def _get_marker_cells(markers: dict, proj: _Projection, rows: int = MAP_GRID_HEIGHT) -> dict:
     cells = {}
     for d_num in sorted(markers.keys()):
         r = markers[d_num]
         dot_col, dot_row = proj.dot_for(r["x"], r["y"])
         col = dot_col // 2
         row = dot_row // 4
-        if 0 <= col < MAP_GRID_WIDTH and 0 <= row < MAP_GRID_HEIGHT:
+        if 0 <= col < MAP_GRID_WIDTH and 0 <= row < rows:
             cells[(row, col)] = d_num
     return cells
+
+
+def _check_low_map(loc_all: list, markers_t0: dict) -> bool:
+    """Compare the map of a terminal with 24 rows, with the cars at tick 0, with EXPECTED_LOW_MAP_T0."""
+    rows = len(EXPECTED_LOW_MAP_T0)
+    proj = _derive_projection(loc_all, rows)
+    grid = [list(line) for line in _build_outline(loc_all, proj, rows)]
+    for row, col in _get_marker_cells(markers_t0, proj, rows):
+        grid[row][col] = "●"
+    low_map = tuple("".join(line) for line in grid)
+    print("--- Map Of A Terminal With 24 Rows, Tick-0 ---")
+    for line in low_map:
+        print(f"  {line}")
+    if low_map == EXPECTED_LOW_MAP_T0:
+        return True
+    print("  [FAIL] EXPECTED_LOW_MAP_T0 mismatch!")
+    return False
 
 
 def _print_marker_cells(title: str, cells: dict, styles: dict) -> None:
@@ -517,12 +558,13 @@ def main() -> None:
     state_t0 = fold_events([e for e in events if e[0] <= t0])
     view_cells, view_offsets = _derive_view_cells(markers_t0, state_t0[0], drivers, proj)
     tables_ok = _check_expected(outline, cells_t0, cells_end, view_cells, view_offsets)
+    low_map_ok = _check_low_map(loc_all, markers_t0)
 
     state_end = fold_events(events)
     _print_timing_views([("Tick-0", state_t0), ("End-State", state_end)], drivers, _load("stints"), styles)
     _print_status_strings()
     # Each check ran, so one failure hides no other. The exit code carries the verdict.
-    ok = colours_ok and facts_ok and tables_ok
+    ok = colours_ok and facts_ok and tables_ok and low_map_ok
     print("MATCH VERDICT: SUCCESS" if ok else "MATCH VERDICT: FAILED")
     raise SystemExit(0 if ok else 1)
 
