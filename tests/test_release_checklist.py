@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLISHER_ROW = re.compile(r"^ *\| ([A-Z][^|]*?) \| `([^`]+)` \|$", re.MULTILINE)
 BASH_BLOCK = re.compile(r"^ *```bash\n(.*?)^ *```$", re.DOTALL | re.MULTILINE)
 FILE_NAME = re.compile(r"`((?:[\w.-]+/)*[\w.-]+\.(?:md|py|toml|yml))`")
-AUDIT = "ship/docs/2026-12-20-dependency-audit.md"
+AUDIT = "ship/docs/2026-12-23-dependency-audit.md"
 
 
 def checklist() -> str:
@@ -69,8 +69,9 @@ def test_each_named_file_exists() -> None:
     named = set(FILE_NAME.findall(checklist())) - {"release.yml"}
 
     assert {"pyproject.toml", AUDIT} <= named
-    # The notes of an old version exist too, so a check for the file alone does not find an old name.
+    # Old release notes and old audit records exist too, so a check for the file alone does not find an old name.
     assert {name for name in named if "/changelog/" in name} == {f"ship/changelog/v{project()['version']}.md"}
+    assert {name for name in named if "dependency-audit" in name} == {AUDIT}
     assert [name for name in sorted(named) if not (ROOT / name).is_file()] == []
 
 
