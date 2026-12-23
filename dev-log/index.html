@@ -1276,7 +1276,7 @@ release small.</p>
 <h3 id="drawing-a-circuit-from-telemetry-in-braille">Drawing a circuit from telemetry, in braille</h3>
 <p><code>v0.2.0</code> had no circuit map. None. The outline you see is the union of every car
 position sample, drawn as dots. Where cars have driven <em>is</em> the track. This
-changed for live mode after v0.4.0: the package now ships the outline of one
+changed for live mode in v0.5.0: the package now ships the outline of one
 circuit, Yas Marina, which is the recorded path of one lap.</p>
 <p>The trick that makes it readable at terminal resolution is the braille block.
 Each monospace cell holds a 2×4 grid of dots (the Unicode braille patterns,
@@ -1370,7 +1370,7 @@ thing:</p>
 <p>Genuinely-live mode (<code>--live</code>) first polled OpenF1 inside its rate limits with
 per-stream cursors and dedupe, and contained failures <em>per stream</em>. Because live
 behaviour cannot be exercised deterministically in CI, it ships with an
-operator-run validation checklist instead. This changed after v0.4.0: <code>--live</code>
+operator-run validation checklist instead. This changed in v0.5.0: <code>--live</code>
 now reads the free F1 live-timing feed and needs no login.</p>
 <p><code>v0.2.0</code> was fixed-width at first (an 80×24 split). Responsive widths were
 deferred on purpose — a note for later, not a blocker for shipping.</p>
