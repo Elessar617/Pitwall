@@ -4,6 +4,8 @@ The fake runner is the second implementation of the runner seam. It writes the a
 and prints what an installed package would print. No test starts a process or builds a wheel.
 """
 
+import base64
+import hashlib
 import io
 import json
 import os
@@ -60,11 +62,24 @@ def good_probe(venv: Path, home: Path) -> dict:
     }
 
 
+def record_of(files: list[tuple[str, bytes]]) -> bytes:
+    """Return the text of the file RECORD: one line for each file of the wheel, and no values for RECORD itself."""
+    sums = [base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=") for _, data in files]
+    lines = [
+        f"{name},,\n" if name.endswith("/RECORD") else f"{name},sha256={checksum},{len(data)}\n"
+        for (name, data), checksum in zip(files, sums, strict=True)
+    ]
+    return "".join(lines).encode()
+
+
 class FakeRunner:
     """Answer each command like a good build and a good install, with one change that a test asks for."""
 
     def __init__(self, *, wheel_names=WHEEL_NAMES, sdist_names=SDIST_NAMES, metadata=METADATA_TEXT, **options):
         self.wheel_names, self.sdist_names, self.metadata = wheel_names, sdist_names, metadata
+        self.version, self.compression = options.get("version", VERSION), options.get("compression", zipfile.ZIP_STORED)
+        # The content of single files by their names, and the type of each entry of the source archive that is no file.
+        self.contents, self.odd_entries = options.get("contents", {}), options.get("odd_entries", {})
         self.version_outputs = options.get("version_outputs", {})
         self.probe = options.get("probe", good_probe)
         self.litter = options.get("litter", False)
@@ -81,16 +96,27 @@ class FakeRunner:
             return CommandResult(1, "", "boom\n")
         return CommandResult(0, getattr(self, "_" + step.replace("-", "_"))(list(args), cwd, env), "")
 
+    def _content(self, name):
+        text = self.metadata if name.endswith(("/METADATA", "/PKG-INFO")) else ""
+        return self.contents.get(name, text.encode())
+
     def _build(self, args, cwd, env):
         out = Path(args[args.index("--out-dir") + 1])
         out.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(out / f"pitwall_f1-{VERSION}-py3-none-any.whl", "w") as wheel:
-            for name in self.wheel_names:
-                wheel.writestr(name, self.metadata if name.endswith("/METADATA") else "")
-        with tarfile.open(out / f"pitwall_f1-{VERSION}.tar.gz", "w:gz") as sdist:
+        files = [(name, self._content(name)) for name in self.wheel_names]
+        with zipfile.ZipFile(out / f"pitwall_f1-{self.version}-py3-none-any.whl", "w", self.compression) as wheel:
+            for name, data in files:
+                wheel.writestr(name, record_of(files) if name.endswith("/RECORD") else data)
+        with tarfile.open(out / f"pitwall_f1-{self.version}.tar.gz", "w:gz") as sdist:
             for name in self.sdist_names:
+                data = self._content(name)
                 member = tarfile.TarInfo(name)
-                sdist.addfile(member, io.BytesIO(b""))
+                member.size = len(data)
+                sdist.addfile(member, io.BytesIO(data))
+            for name, kind in self.odd_entries.items():
+                member = tarfile.TarInfo(name)
+                member.type, member.linkname = kind, "elsewhere"
+                sdist.addfile(member)
         return ""
 
     def _venv(self, args, cwd, env):
@@ -144,8 +170,9 @@ def test_help_lists_the_four_exit_codes_and_the_option(capsys, monkeypatch):
         "  0  all checks passed\n"
         "  1  a check failed\n"
         "  2  usage error\n"
-        "  3  a tool step failed (build, venv, install, a run, or a timeout)\n"
+        "  3  a tool step failed (build, read, venv, install, a run, or a timeout)\n"
     ) in out
+    assert "--dist DIR Check only the two archives in DIR. Build, install and start nothing." in " ".join(out.split())
 
 
 def test_success_prints_nothing(capsys):
@@ -224,14 +251,14 @@ def test_a_version_that_cannot_be_read_exits_3_and_runs_nothing(capsys, tmp_path
 
     captured = capsys.readouterr()
     assert (code, captured.out) == (3, "")
-    assert captured.err == "check_wheel: tool step failed: build: cannot read the version from pyproject.toml\n"
+    assert captured.err == "check_wheel: tool step failed: read: cannot read the version from pyproject.toml\n"
     assert runner.calls == []
 
 
 def test_the_default_version_is_the_version_of_this_project(capsys):
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
-    main([], runner=FakeRunner(version_outputs={"pitwall": "pitwall 0.0.0\n"}))
+    main([], runner=FakeRunner(version=version, version_outputs={"pitwall": "pitwall 0.0.0\n"}))
 
     assert f"FAIL version-pitwall: expected 'pitwall {version}' as the only line" in capsys.readouterr().err
 

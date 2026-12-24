@@ -102,6 +102,13 @@ CHANGES = [
     "`scripts/capture_openf1_session.py` refuses `--date-start` without `--date-end`, and `--date-end` without `--date-start`",
     "It also refuses an empty time. It gives a usage error and exit code 2. "
     "Before, the script took both times from the session and gave no message.",
+    "`scripts/check_wheel.py --dist DIR` checks the two archives in `DIR`: the two file names, the name and the content "
+    "of each file in the wheel, the names in the source archive, and the metadata of both. "
+    "It installs nothing. The release workflow runs it on the archives that go to PyPI. "
+    "Before, no check read these two archives.",
+    "The build backend `hatchling` and the packages that it needs have fixed versions in `pyproject.toml`. "
+    "The new dependency group `build` puts them into the lock file, so `uv audit` reads them too. "
+    "`ship/release-checklist.md` says how to change a version.",
     "The script now changes a time with an offset to UTC. Before, it ignored the offset.",
     "`scripts/derive_circuit_lines.py`, `scripts/make_f1feed_fixture.py` and `scripts/make_session_switch_fixture.py`",
     "write the `--out` file in one step",

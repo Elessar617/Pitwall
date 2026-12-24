@@ -21,6 +21,8 @@ CI = (FOLDER / "ci.yml").read_text(encoding="utf-8")
 JOBS = split_jobs(RELEASE)
 TAG_CHECK = 'uv run python scripts/check_release_tag.py "$GITHUB_REF_NAME"'
 PUBLISH = "uv publish --trusted-publishing always"
+# The script needs only the standard library, so the job that makes the archives installs no package for the check.
+ARCHIVE_CHECK = "uv run --no-project python scripts/check_wheel.py --dist dist --verbose"
 SHARED_COMMANDS = ["uv run ruff check .", "uv run ruff format --check .", "uv run ty check"]
 PINNED_USES = re.compile(r"^\s*(?:- )?uses: [\w./-]+@[0-9a-f]{40} # v\d+$")
 
@@ -84,9 +86,16 @@ def test_build_needs_gates_and_publish_needs_build():
 
 
 def test_the_build_job_builds_and_the_publish_job_only_uploads():
-    assert run_lines(JOBS["build"]) == ["uv build"]
+    assert run_lines(JOBS["build"]) == ["uv build", ARCHIVE_CHECK]
     assert run_lines(JOBS["publish"]) == [PUBLISH]
     assert not any(line.startswith(("uv build", "uv publish")) for line in run_lines(JOBS["gates"]))
+
+
+def test_the_archives_of_the_upload_are_checked_before_they_move():
+    # The job gates builds other archives. Only this step reads the files that go to PyPI, and its failure stops the job.
+    build = JOBS["build"]
+
+    assert build.index("run: uv build\n") < build.index(f"run: {ARCHIVE_CHECK}\n") < build.index(f"uses: {UPLOAD[0]}@")
 
 
 def test_the_publish_job_has_no_checkout():
@@ -283,7 +292,7 @@ def test_each_job_runs_on_a_hosted_runner():
 
 
 # The SHA-256 of the bytes of release.yml at its last review. Each change of the file needs a new review.
-REVIEWED_SHA256 = "a367a977542144bed7454e995d5e754039b575fa0ab166254a5ea2516f8bed6b"
+REVIEWED_SHA256 = "6756d2aeb220a52decebbf9bd4d3245ec3fd657728897489723d90c4bb3064ef"
 
 
 def test_the_text_of_the_workflow_is_the_reviewed_text():

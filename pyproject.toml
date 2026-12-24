@@ -47,10 +47,25 @@ dev = [
 docs = [
     "mkdocs-material>=9.7.6",
 ]
+# Nothing installs this group. It puts the build backend into the lock file, so `uv audit` reads it.
+build = [
+    "hatchling==1.33.0",
+]
 
 [build-system]
-requires = ["hatchling"]
+# A build does not read the lock file. The release checklist says how to change this version.
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+# The packages that hatchling needs. Only uv reads this list, and only when it runs in a folder with this file.
+build-constraint-dependencies = [
+    "packaging==26.2",
+    "pathspec==1.1.1",
+    "pluggy==1.6.0",
+    "tomlkit==0.15.3",
+    "trove-classifiers==2026.9.21.13",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pitwall"]

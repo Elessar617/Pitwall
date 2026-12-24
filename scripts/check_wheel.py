@@ -1,20 +1,31 @@
 """Build the wheel and the source archive, install the wheel in a clean environment, and check it.
 
     uv run python scripts/check_wheel.py [--verbose]
+    uv run --no-project python scripts/check_wheel.py --dist DIR [--verbose]
 
-The command builds both archives, checks the layout of each and the metadata, installs the wheel in a new
-environment, and runs `pitwall --version`, `pitwall-f1 --version` and a demo probe from an empty folder with
+The first command builds both archives, checks the names, the files and the metadata of each, installs the wheel in
+a new environment, and runs `pitwall --version`, `pitwall-f1 --version` and a demo probe from an empty folder with
 a scrubbed environment. The probe shows which package ran, that the recording is inside it, and which
 cache file it made. POSIX only: the script reads `<environment>/bin/`.
+
+The second command does only the checks of the archives, and it reads the two archives that are in DIR. It builds,
+installs and starts nothing. The release workflow uses it on the archives that go to PyPI.
 """
 
 import argparse
+import base64
+import gzip
+import hashlib
+import io
 import json
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -49,10 +60,13 @@ TRACK_FILE = f"{PACKAGE}/trackmodel/data/yas-marina-70.json"
 # Both archives hold each license file, and METADATA names each. The first covers the code, the second covers the data.
 LICENSE_FILES = ("LICENSE", "LICENSE-DATA.md")
 SDIST_TOP_FILES = (".gitignore", *LICENSE_FILES, "README.md", "pyproject.toml", "PKG-INFO")
-# The header lines of METADATA that the check pins. Each line must occur once, byte for byte.
+# The header lines of METADATA that the check pins, byte for byte.
 HEADER_AUTHOR = "Author: Pitwall contributors"
 HEADER_LICENSE = "License-Expression: MIT AND CC-BY-NC-SA-4.0"
 REQUIRED_DEPENDENCIES = ("httpx>=0.28.1", "platformdirs>=4.10", "textual>=8.2.7")
+# METADATA holds no line that starts with one of these words, except the pinned ones, and each of those one time.
+# A tool reads the name of a header in any case, so the check compares small letters.
+CLOSED_HEADERS = ("author-email", "license-file:", "requires-dist:")
 CHECKS = (
     "wheel-layout",
     "sdist-layout",
@@ -67,6 +81,23 @@ CHECKS = (
 PROBE_CHECKS = ("import-path", "demo-rows", "cache-file", "working-folder")
 # Timeout of each tool step in seconds. A hung step ends the run with exit code 3.
 STEP_TIMEOUT_S = {"build": 300, "venv": 60, "install": 300, "run-version": 60, "run-probe": 60}
+# The compression methods that each installer reads: 0 (none) and 8 (deflate). hatchling uses the second one. Each other
+# method has its own error for damaged data, and Python 3.13 cannot read Zstandard.
+ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+# What a read of a damaged archive can raise. An encrypted file gives a RuntimeError. Text that is not UTF-8 and a bad
+# number in a header give a ValueError, and a number that is too large can also give an OverflowError. A source archive
+# that ends in the header of a sparse file gives an IndexError.
+UNREADABLE = (
+    zipfile.BadZipFile,
+    tarfile.TarError,
+    zlib.error,
+    OSError,
+    EOFError,
+    RuntimeError,
+    ValueError,
+    OverflowError,
+    IndexError,
+)
 CLEAN_PATH = "/usr/bin:/bin"
 EXIT_OK, EXIT_CHECK_FAILED, EXIT_TOOL_FAILED = 0, 1, 3
 MAX_REASON_CHARS = 200
@@ -74,7 +105,7 @@ EPILOG = """exit codes:
   0  all checks passed
   1  a check failed
   2  usage error
-  3  a tool step failed (build, venv, install, a run, or a timeout)
+  3  a tool step failed (build, read, venv, install, a run, or a timeout)
 """
 
 
@@ -140,10 +171,31 @@ def _missing(required: Sequence[str], files: Sequence[str], place: str) -> list[
     return [f"missing from {place}: {name}" for name in required if name not in files]
 
 
+def _is_plain(path: str) -> bool:
+    """Tell whether each part is a normal file name. A part such as `..`, `..\\x` or `C:x` can lead out of the folder."""
+    return all(re.fullmatch(r"[\w.-]+", part, re.ASCII) and part.strip(".") for part in path.split("/"))
+
+
+def _unsafe(names: Sequence[str], place: str) -> list[str]:
+    """Return a finding for each name that two tools can read in two ways."""
+    # On a disk of macOS or Windows, two names that differ only in upper and lower case are one file.
+    counts = Counter(name.casefold() for name in names)
+    findings = [
+        f"two entries with one name in {place}: {name}" for name in dict.fromkeys(names) if counts[name.casefold()] > 1
+    ]
+    return findings + [
+        f"not a plain path in {place}: {name}" for name in names if not _is_plain(name.removesuffix("/"))
+    ]
+
+
+def _dist_info(version: str) -> str:
+    return f"{DIST_FILE_NAME}-{version}.dist-info"
+
+
 def check_wheel_names(names: Sequence[str], version: str) -> list[str]:
-    """Return a finding for each missing or foreign file of the wheel. Directory entries do not count."""
+    """Return a finding for each missing, foreign or unsafe name of the wheel. Directory entries do not count."""
     files = [name for name in names if not name.endswith("/")]
-    dist_info = f"{DIST_FILE_NAME}-{version}.dist-info"
+    dist_info = _dist_info(version)
     required = (
         f"{PACKAGE}/__init__.py",
         *RECORDING_FILES,
@@ -154,11 +206,25 @@ def check_wheel_names(names: Sequence[str], version: str) -> list[str]:
     findings = _missing(required, files, "the wheel")
     allowed = (f"{PACKAGE}/", f"{dist_info}/")
     findings += [f"outside the package in the wheel: {name}" for name in files if not name.startswith(allowed)]
-    return findings
+    return findings + _unsafe(names, "the wheel")
+
+
+def check_record(files: Mapping[str, bytes], version: str) -> list[str]:
+    """Return a finding for each file of the wheel that does not fit its line in RECORD: name, SHA-256 and size."""
+    record = f"{_dist_info(version)}/RECORD"
+    if record not in files:
+        # check_wheel_names reports the missing file.
+        return []
+    lines = {f"{record},,"}
+    for name in files.keys() - {record}:
+        checksum = base64.urlsafe_b64encode(hashlib.sha256(files[name]).digest()).decode().rstrip("=")
+        lines.add(f"{name},sha256={checksum},{len(files[name])}")
+    wrong = {line.partition(",")[0] for line in lines ^ set(files[record].decode(errors="replace").splitlines())}
+    return [f"a file of the wheel does not fit RECORD: {name}" for name in sorted(wrong)]
 
 
 def check_sdist_names(names: Sequence[str], version: str) -> list[str]:
-    """Return a finding for each missing or foreign file of the source archive."""
+    """Return a finding for each missing, foreign or unsafe name of the source archive."""
     root = f"{DIST_FILE_NAME}-{version}"
     files = [name for name in names if not name.endswith("/")]
     relative = [name.removeprefix(f"{root}/") for name in files if name.startswith(f"{root}/")]
@@ -175,7 +241,7 @@ def check_sdist_names(names: Sequence[str], version: str) -> list[str]:
         for name in relative
         if name not in SDIST_TOP_FILES and not name.startswith(f"src/{PACKAGE}/")
     ]
-    return findings
+    return findings + _unsafe(names, "the source archive")
 
 
 def check_metadata_text(text: str, version: str) -> list[str]:
@@ -190,10 +256,10 @@ def check_metadata_text(text: str, version: str) -> list[str]:
         *(f"Requires-Dist: {requirement}" for requirement in REQUIRED_DEPENDENCIES),
     )
     findings = [f"metadata has no line: {line}" for line in required if line not in header]
-    findings += [
-        f"metadata holds a line that must not be there: {line}" for line in header if line.startswith("Author-email")
-    ]
-    return findings
+    # A line that starts with a space goes on with the line before it, so it can change a pinned line.
+    closed = [line for line in header if line.lower().startswith(CLOSED_HEADERS) or line[:1].isspace()]
+    extra = Counter(closed) - Counter(required)
+    return findings + [f"metadata holds a line that must not be there: {line}" for line in extra.elements()]
 
 
 def check_version_output(text: str, version: str) -> list[str]:
@@ -256,20 +322,58 @@ def _run_step(
     return result
 
 
-def _read_archives(dist: Path) -> tuple[list[str], str, list[str]]:
-    """Return the wheel names, the METADATA text and the source archive names of the one build in `dist`."""
-    wheels, sdists = sorted(dist.glob("*.whl")), sorted(dist.glob("*.tar.gz"))
-    if len(wheels) != 1 or len(sdists) != 1:
-        raise StepFailed("build", f"expected one wheel and one source archive, found {len(wheels)} and {len(sdists)}")
+def _archives_of(dist: Path, version: str) -> tuple[Path, Path]:
+    """Return the wheel and the source archive of `version`, the only entries of `dist`. A hidden file does not count: uv adds one."""
+    wheel, sdist = f"{DIST_FILE_NAME}-{version}-py3-none-any.whl", f"{DIST_FILE_NAME}-{version}.tar.gz"
     try:
-        with zipfile.ZipFile(wheels[0]) as wheel:
-            names = wheel.namelist()
-            metadata = next((wheel.read(name).decode() for name in names if name.endswith(".dist-info/METADATA")), "")
-        with tarfile.open(sdists[0]) as sdist:
-            sdist_names = [member.name for member in sdist.getmembers() if member.isfile()]
-    except (zipfile.BadZipFile, tarfile.TarError, OSError, UnicodeDecodeError) as exc:
-        raise StepFailed("build", f"cannot read an archive: {type(exc).__name__}") from exc
-    return names, metadata, sdist_names
+        found = sorted(path.name for path in dist.iterdir() if not path.name.startswith("."))
+    except OSError as exc:
+        raise StepFailed("read", f"cannot read the folder: {exc.strerror or exc}") from exc
+    if found != sorted((wheel, sdist)):
+        names = _printable(", ".join(found) or "no file")[:MAX_REASON_CHARS]
+        raise StepFailed("read", f"expected only {wheel} and {sdist}, found {names}")
+    return dist / wheel, dist / sdist
+
+
+def _read_wheel(path: Path, version: str) -> tuple[list[str], dict[str, bytes], str]:
+    """Return the names in the wheel, the content of each file, and the text of METADATA, empty when there is none."""
+    with zipfile.ZipFile(path) as wheel:
+        for entry in wheel.infolist():
+            if entry.compress_type not in ZIP_METHODS:
+                reason = f"{entry.filename} has the compression method {entry.compress_type}, not 0 or 8"
+                raise zipfile.BadZipFile(reason)
+        names = wheel.namelist()
+        # A read to the end of a file compares its checksum.
+        files = {name: wheel.read(name) for name in names if not name.endswith("/")}
+    return names, files, files.get(f"{_dist_info(version)}/METADATA", b"").decode()
+
+
+def _is_plain_file(entry: tarfile.TarInfo) -> bool:
+    """Tell if an entry is a file with its complete content. The header of a sparse file can name a size with no limit."""
+    return entry.isfile() and not entry.issparse()
+
+
+def _read_sdist(path: Path, version: str) -> tuple[list[str], list[str], str]:
+    """Return the names of the files, the names of all other entries, and the text of PKG-INFO, empty when there is none."""
+    # tarfile stops after the last file. The checksum of the stream stands after that point, so the stream comes first.
+    stream = io.BytesIO(gzip.decompress(path.read_bytes()))
+    with tarfile.open(fileobj=stream, mode="r:") as sdist:
+        entries = sdist.getmembers()
+        info = next(
+            (e for e in entries if _is_plain_file(e) and e.name == f"{DIST_FILE_NAME}-{version}/PKG-INFO"), None
+        )
+        content = None if info is None else sdist.extractfile(info)
+        text = "" if content is None else content.read().decode()
+    return [e.name for e in entries if _is_plain_file(e)], [e.name for e in entries if not _is_plain_file(e)], text
+
+
+def _read[T](reader: Callable[[Path, str], T], path: Path, version: str) -> T:
+    """Read one archive. A damaged archive ends the run with exit code 3, and the reason names the file."""
+    try:
+        return reader(path, version)
+    except UNREADABLE as exc:
+        reason = _printable(f"{type(exc).__name__}: {exc}")[:MAX_REASON_CHARS]
+        raise StepFailed("read", f"cannot read {path.name}: {reason}") from exc
 
 
 def _install(runner: Runner, work: Path, wheel: Path) -> Path:
@@ -299,28 +403,40 @@ def _clean_runs(runner: Runner, venv: Path, work: Path) -> tuple[dict[str, str],
 def _project_version(pyproject: Path) -> str:
     version = read_version(pyproject)
     if version is None:
-        raise StepFailed("build", "cannot read the version from pyproject.toml")
+        raise StepFailed("read", "cannot read the version from pyproject.toml")
     return version
+
+
+def check_archives(dist: Path, version: str) -> list[tuple[str, list[str]]]:
+    """Read the two archives in `dist`, then return the findings of each check that needs no installed package."""
+    wheel, sdist = _archives_of(dist, version)
+    wheel_names, wheel_files, metadata = _read(_read_wheel, wheel, version)
+    sdist_names, odd_names, pkg_info = _read(_read_sdist, sdist, version)
+    sdist_findings = check_sdist_names(sdist_names, version)
+    sdist_findings += [f"not a plain file in the source archive: {name}" for name in odd_names]
+    metadata_findings = check_metadata_text(metadata, version)
+    if pkg_info != metadata:
+        metadata_findings.append("PKG-INFO of the source archive differs from METADATA of the wheel")
+    return [
+        ("wheel-layout", check_wheel_names(wheel_names, version) + check_record(wheel_files, version)),
+        ("sdist-layout", sdist_findings),
+        ("metadata", metadata_findings),
+    ]
 
 
 def run_checks(runner: Runner, work: Path, version: str) -> list[tuple[str, list[str]]]:
     """Run every tool step, then return the findings of each check in the order of CHECKS."""
     dist = work / "dist"
     _run_step(runner, "build", ["uv", "build", "--out-dir", str(dist)], ROOT, None)
-    wheel_names, metadata, sdist_names = _read_archives(dist)
+    results = dict(check_archives(dist, version))
     venv = _install(runner, work, next(dist.glob("*.whl")))
     versions, probe_text, home, entries = _clean_runs(runner, venv, work)
     probe, parse_findings = parse_probe_line(probe_text)
     if probe is None:
         raise StepFailed("run-probe", parse_findings[0])
     probe_findings = check_probe(probe, venv, home, entries)
-    results = {
-        "wheel-layout": check_wheel_names(wheel_names, version),
-        "sdist-layout": check_sdist_names(sdist_names, version),
-        "metadata": check_metadata_text(metadata, version),
-        "version-pitwall": check_version_output(versions["pitwall"], version),
-        "version-pitwall-f1": check_version_output(versions["pitwall-f1"], version),
-    }
+    results["version-pitwall"] = check_version_output(versions["pitwall"], version)
+    results["version-pitwall-f1"] = check_version_output(versions["pitwall-f1"], version)
     for check in PROBE_CHECKS:
         results[check] = [line.removeprefix(f"{check}: ") for line in probe_findings if line.startswith(f"{check}: ")]
     return [(check, results[check]) for check in CHECKS]
@@ -336,6 +452,9 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    parser.add_argument(
+        "--dist", type=Path, metavar="DIR", help="Check only the two archives in DIR. Build, install and start nothing."
+    )
     parser.add_argument("--verbose", action="store_true", help="Print one line on stderr for each check that passes.")
     return parser
 
@@ -348,7 +467,7 @@ def _report(results: Sequence[tuple[str, list[str]]], verbose: bool) -> int:
                 sys.stderr.write(f"check_wheel: {check} ok\n")
             continue
         failed = True
-        sys.stderr.writelines(f"check_wheel: FAIL {check}: {finding}\n" for finding in findings)
+        sys.stderr.writelines(f"check_wheel: FAIL {check}: {_printable(finding)}\n" for finding in findings)
     return EXIT_CHECK_FAILED if failed else EXIT_OK
 
 
@@ -356,8 +475,11 @@ def main(argv: Sequence[str] | None = None, *, runner: Runner = run_command, pyp
     args = build_parser().parse_args(argv)
     try:
         version = _project_version(pyproject)
-        with tempfile.TemporaryDirectory(prefix="check_wheel_") as work:
-            results = run_checks(runner, Path(work), version)
+        if args.dist is not None:
+            results = check_archives(args.dist, version)
+        else:
+            with tempfile.TemporaryDirectory(prefix="check_wheel_") as work:
+                results = run_checks(runner, Path(work), version)
     except StepFailed as exc:
         sys.stderr.write(f"check_wheel: tool step failed: {exc.step}: {exc.reason}\n")
         return EXIT_TOOL_FAILED

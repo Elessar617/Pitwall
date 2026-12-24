@@ -57,7 +57,7 @@ Use this list for a release of the package `pitwall-f1`. The owner does each ste
    git push origin v0.5.0
    ```
 
-7. Open the run of `release.yml` on GitHub. It runs the job `gates`, then the job `build`, then the job `publish`. When GitHub asks for a review, approve the job `publish`.
+7. Open the run of `release.yml` on GitHub. It runs the job `gates`, then the job `build`, then the job `publish`. The job `build` makes the two archives, and it checks their names and their metadata. When GitHub asks for a review, approve the job `publish`.
 8. Start the published package. It must print `pitwall 0.5.0`.
 
    ```bash
@@ -90,6 +90,38 @@ Use this list for a release of the package `pitwall-f1`. The owner does each ste
 
 3. Change `.github/workflows/release.yml` and the values in `tests/test_release_workflow.py`.
 4. Get a review of the change. Then set `REVIEWED_SHA256` to the value that the failed test prints.
+
+## If you change the version of the build backend
+
+A build does not read `uv.lock`. When uv runs in a checkout, it takes the versions of the backend and of its packages from `pyproject.toml`. In another folder, an install of the source archive uses the version of `hatchling`, and the newest releases of the other packages.
+
+1. Open <https://pypi.org/project/hatchling/#history>, and select a release that is at least 7 days old.
+2. Write its version in the two places with `hatchling==` in `pyproject.toml`, and in `tests/test_package_metadata.py`.
+3. Update the lock file. Then print the packages that the new release needs.
+
+   ```bash
+   uv lock
+   uv export --frozen --only-group build --no-hashes --no-annotate --no-header
+   ```
+
+4. Make the list `build-constraint-dependencies` of `pyproject.toml` and the list `BUILD_PACKAGES` of `tests/test_package_metadata.py` equal to the printed lines, without the line of `hatchling`. Then update the lock file again.
+
+   ```bash
+   uv lock
+   ```
+
+5. Run the dependency audit and the package check. Each must end with exit code 0.
+
+   ```bash
+   uv audit --frozen --no-group docs --preview-features audit
+   uv run python scripts/check_wheel.py
+   ```
+
+`uv lock` keeps the version of each other package that still fits. To change only one of these packages, skip steps 1 and 2. In step 3, use this command in the place of `uv lock`. Write the package and its new version in the place of `NAME` and `VERSION`.
+
+```bash
+uv lock --upgrade-package 'NAME==VERSION'
+```
 
 ## After the first release
 

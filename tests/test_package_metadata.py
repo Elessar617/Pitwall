@@ -11,6 +11,7 @@ from pitwall.cli import main
 
 ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+LOCK = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
 PROJECT = PYPROJECT["project"]
 VERSION = "0.5.0"
 CLASSIFIERS = [
@@ -42,12 +43,10 @@ def test_two_commands_run_the_same_function():
 
 
 def test_the_version_is_the_same_in_the_three_places():
-    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
-
     assert PROJECT["version"] == VERSION
     assert pitwall.__version__ == VERSION
     # `uv sync` in CI writes an old lock file again and gives no error, so only this line finds one.
-    assert [package["version"] for package in lock["package"] if package["name"] == PROJECT["name"]] == [VERSION]
+    assert [package["version"] for package in LOCK["package"] if package["name"] == PROJECT["name"]] == [VERSION]
 
 
 def test_the_version_command_prints_the_version(capsys):
@@ -70,6 +69,52 @@ def test_metadata_has_readme_license_keywords_classifiers_and_urls():
 
 def test_authors_hold_the_name_and_no_email():
     assert PROJECT["authors"] == [{"name": "Pitwall contributors"}]
+
+
+def test_the_build_backend_has_a_fixed_version():
+    # A build does not read the lock file, so without `==` each build takes the newest release.
+    assert PYPROJECT["build-system"] == {"requires": ["hatchling==1.33.0"], "build-backend": "hatchling.build"}
+
+
+# Each package that hatchling needs. Their code runs in each build.
+BUILD_PACKAGES = [
+    "packaging==26.2",
+    "pathspec==1.1.1",
+    "pluggy==1.6.0",
+    "tomlkit==0.15.3",
+    "trove-classifiers==2026.9.21.13",
+]
+
+
+def test_the_packages_of_the_build_backend_have_fixed_versions():
+    # The whole table is pinned, because another key, such as an index address, also changes what a build takes.
+    assert PYPROJECT["tool"]["uv"] == {"build-constraint-dependencies": BUILD_PACKAGES}
+
+
+def test_the_lock_file_holds_the_list_of_the_build_packages():
+    assert [entry["name"] + entry["specifier"] for entry in LOCK["manifest"]["build-constraints"]] == BUILD_PACKAGES
+
+
+def test_the_audit_reads_the_build_backend_and_the_list_holds_each_package_that_it_needs():
+    # `uv audit` reads the lock file, and only this group puts the backend into it.
+    assert PYPROJECT["dependency-groups"]["build"] == PYPROJECT["build-system"]["requires"]
+
+    packages = {package["name"]: package for package in LOCK["package"]}
+    assert PYPROJECT["dependency-groups"]["build"] == [f"hatchling=={packages['hatchling']['version']}"]
+    # The list grows in the loop. The loop ends, because each name comes into the list one time.
+    needed = ["hatchling"]
+    for name in needed:
+        needed += [entry["name"] for entry in packages[name].get("dependencies", []) if entry["name"] not in needed]
+
+    assert sorted(f"{name}=={packages[name]['version']}" for name in needed[1:]) == BUILD_PACKAGES
+
+
+def test_the_build_settings_name_only_the_package_and_the_files_of_the_source_archive():
+    # A new key, such as `force-include`, can put another file into an archive.
+    targets = PYPROJECT["tool"]["hatch"]["build"]["targets"]
+
+    assert PYPROJECT["tool"]["hatch"] == {"build": {"targets": targets}}
+    assert targets == {"wheel": {"packages": ["src/pitwall"]}, "sdist": {"include": targets["sdist"]["include"]}}
 
 
 def test_platformdirs_is_a_dependency():
