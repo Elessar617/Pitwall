@@ -13,6 +13,9 @@ import pytest
 from pitwall.f1feed import FeedPolicy, FeedRefusedError
 from pitwall.f1feed.client import BASE_URL
 from pitwall.feedsource import notices
+from pitwall.feedsource.sessions import LEAD_S
+from pitwall.screens.live_timing import MAP_MIN_SPLIT_WIDTH
+from pitwall.trackmodel.estimate import STALE_S
 
 ROOT = Path(__file__).resolve().parent.parent
 FREE = "Live timing and the estimated track map are free. Pitwall needs no account and no login."
@@ -284,6 +287,67 @@ def test_the_data_status_item_names_the_time_between_two_heartbeats_of_the_feed(
     assert round(median((late - early).total_seconds() for early, late in pairwise(times))) == int(named_s)
 
 
+def test_the_session_item_says_when_a_session_opens():
+    item = _item("Session choice")
+
+    assert "Make sure that the status line names the open session." in item
+    assert f"A session opens {LEAD_S // 60} minutes before its start time." in item
+    assert "When no session is open, the status line must show the start time of the next session." in item
+    assert (
+        f"The text `{notices.CONNECTING}` can be too short to see, "
+        "because it shows only while Pitwall reads the schedule."
+    ) in item
+
+
+def test_the_live_page_says_when_a_session_opens():
+    page = _page("www/features/live.md")
+
+    opens = f"A session opens {LEAD_S // 60} minutes before its start time."
+    assert f"{opens} Until then, the screen shows the next session and its start time." in page
+
+
+def test_the_map_item_says_which_cars_have_a_marker_and_how_wide_the_terminal_must_be():
+    item = _item("Estimated map")
+
+    assert (
+        f"Use a terminal of at least {MAP_MIN_SPLIT_WIDTH} columns, because a narrower one shows no map pane." in item
+    )
+    assert "Wait for 1 minute, then make sure that each car that runs on the track has a marker." in item
+    assert "Cars in the same cell show as one marker. A car gets its first marker when it passes a timing line." in item
+    assert f"A car that passes no timing line for {STALE_S / 60:g} minutes" in item
+    assert "At any other circuit the pane must show a text and no outline, and the tower must still work." in item
+
+
+def test_the_status_item_says_that_the_table_holds_examples():
+    item = _item("Status texts")
+
+    assert "has the form of one text in the table below" in item
+    assert "The times, the names and the numbers in the table are examples." in item
+    assert "| Expected Status Text (Example) |" in _read(CHECKLIST_NAME)
+
+
+def test_the_status_item_says_what_a_tower_view_and_a_long_name_change_in_the_data_status():
+    item, start = _item("Status texts"), "Live · data to"
+    late, view = notices.STALE_AFTER_S, "lead fight"
+
+    for age_s in (5.0, late, 60.0 * late):
+        text = notices.data_status(DATA_HEAD, age_s, "Practice 2", view)
+        assert (text.startswith(f"{start} "), text.endswith(view), "Practice 2" in text) == (True, True, False)
+    assert "Sprint Quali… · stale" in notices.data_status(DATA_HEAD, late, "Sprint Qualifying")
+    assert (
+        f"With another tower view (key `v`), a text that starts with `{start}` ends with the name of the view." in item
+    )
+    assert "A session name that does not fit in the line ends with `…` or is absent." in item
+
+
+def test_the_return_item_gives_more_time_than_the_client_gives_to_one_answer():
+    item = _item("Return to the Live screen")
+
+    assert 60 * _minutes(item) > FeedPolicy().answer_deadline_s
+    assert "Pitwall connects to the feed again, and the feed sends its complete state at once." in item
+    assert "can be too short to see" in item
+
+
 def test_the_checklist_names_the_feed_host_and_no_old_login():
     checklist = _read(CHECKLIST_NAME)
     host = urlparse(BASE_URL).hostname
@@ -309,7 +373,7 @@ def _drill() -> dict[str, str]:
 
 def _minutes(step: str) -> int:
     """Return the one time limit of a step."""
-    (minutes,) = re.findall(r"within (\d+) minutes", step)
+    (minutes,) = re.findall(r"within (\d+) minutes?\b", step)
     return int(minutes)
 
 

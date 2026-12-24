@@ -172,6 +172,24 @@ async def test_fatal_error_shows_the_stop_text_in_status_and_toast():
         assert toasts_of(rig.app) == [(text, "error", False)]
 
 
+async def test_a_stop_text_has_no_name_of_the_tower_view():
+    """Item "Status texts" of ship/live-validation-checklist.md: only the data status ends with the name of the view."""
+    rig = make_screen_rig(lost_connection(head_script()), Conn(negotiate_status=403))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        await show_tower(rig, pilot, 22)
+        status, _, _ = parts_of(rig)
+        await pilot.press("v")
+        await pilot.pause()
+        assert str(status.content).endswith(" · view: lead fight")
+
+        (await rig.sleep.arrived(2.0)).release()
+        await wait_until(pilot, lambda: bool(notifications(rig.app)), "stop toast")
+        await rig.app.screen.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert str(status.content) == notices.STOP_REFUSED.format(exc=FeedRefusedError(403))
+
+
 async def test_status_shows_the_age_of_the_last_change():
     rig = make_screen_rig(Conn(script=head_script(WaitFor(asyncio.Event()))))
     async with rig.app.run_test(size=(120, 40)) as pilot:
