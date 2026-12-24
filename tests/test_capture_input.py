@@ -48,6 +48,30 @@ def test_override_times_that_mix_naive_and_aware_are_a_gap(tmp_path):
     assert world.urls_for("/location?") == []
 
 
+def test_a_time_with_an_offset_is_asked_for_in_utc(tmp_path):
+    world = FakeWorld()
+
+    code = run(world, tmp_path, date_start="2026-05-24T21:00:00+02:00", date_end="2026-05-24T14:10:00-05:00")
+
+    assert code == cap.EXIT_OK
+    assert world.urls_for("/location?") == [cap.location_url(11291, 1, "2026-05-24T19:00:00", "2026-05-24T19:10:00")]
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [("0001-01-01T00:00:00+05:00", "2026-05-24T19:20:00Z"), ("2026-05-24T19:00:00Z", "9999-12-31T23:59:59-05:00")],
+    ids=["before_year_1", "after_year_9999"],
+)
+def test_a_time_that_has_no_utc_date_is_a_gap(tmp_path, start, end):
+    world = FakeWorld()
+
+    code = run(world, tmp_path, date_start=start, date_end=end)
+
+    assert code == cap.EXIT_INCOMPLETE
+    assert read_manifest(tmp_path)["gaps"] == TIME_GAP
+    assert world.urls_for("/location?") == []
+
+
 def test_a_session_over_the_window_cap_is_a_gap(tmp_path):
     world = FakeWorld()
 

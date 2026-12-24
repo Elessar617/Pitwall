@@ -99,6 +99,10 @@ CHANGES = [
     "the script stops with one error line and the new exit code 4",
     "`scripts/capture_openf1_session.py` refuses `--drivers` without `--plan-only`. "
     "It gives a usage error and exit code 2. Before, the script ignored the option and gave no message.",
+    "`scripts/capture_openf1_session.py` refuses `--date-start` without `--date-end`, and `--date-end` without `--date-start`",
+    "It also refuses an empty time. It gives a usage error and exit code 2. "
+    "Before, the script took both times from the session and gave no message.",
+    "The script now changes a time with an offset to UTC. Before, it ignored the offset.",
     "`scripts/derive_circuit_lines.py`, `scripts/make_f1feed_fixture.py` and `scripts/make_session_switch_fixture.py`",
     "write the `--out` file in one step",
     "Each script refuses a folder, a pipe or a device at `--out`",

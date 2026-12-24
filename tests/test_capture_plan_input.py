@@ -8,6 +8,7 @@ USAGE = "Usage error: "
 BAD_PLANS = {
     "not_a_time": ("not a time", "2026-05-24T19:20:00", "1"),
     "naive_and_aware": (START, "2026-05-24T19:20:00Z", "1"),
+    "no_utc_date": ("0001-01-01T00:00:00+05:00", "2026-05-24T19:20:00Z", "1"),
     "year_9999": ("9999-12-31T23:00:00", "9999-12-31T23:59:59", "1"),
     "end_before_start": ("2026-05-24T19:20:00", START, "1"),
     "end_equal_to_start": (START, START, "1"),
@@ -28,6 +29,17 @@ def test_plan_only_with_an_unusable_value_is_a_usage_error(capsys, case):
     assert captured.out == ""
     assert captured.err.startswith(USAGE)
     assert len(captured.err.splitlines()) == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [(START, "2026-05-24T19:20:00Z"), ("2026-05-24T19:00:00Z", "2026-05-24T19:20:00")],
+    ids=["offset_on_the_end_only", "offset_on_the_start_only"],
+)
+def test_plan_only_names_the_cause_when_only_one_time_has_an_offset(capsys, start, end):
+    assert plan(start, end, "1") == cap.EXIT_USAGE
+
+    assert "with an offset on both or on neither" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
