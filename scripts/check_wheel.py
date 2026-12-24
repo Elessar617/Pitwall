@@ -46,9 +46,12 @@ RECORDING_FILES = tuple(
     )
 )
 TRACK_FILE = f"{PACKAGE}/trackmodel/data/yas-marina-70.json"
-SDIST_TOP_FILES = (".gitignore", "LICENSE", "README.md", "pyproject.toml", "PKG-INFO")
+# Both archives hold each license file, and METADATA names each. The first covers the code, the second covers the data.
+LICENSE_FILES = ("LICENSE", "LICENSE-DATA.md")
+SDIST_TOP_FILES = (".gitignore", *LICENSE_FILES, "README.md", "pyproject.toml", "PKG-INFO")
 # The header lines of METADATA that the check pins. Each line must occur once, byte for byte.
 HEADER_AUTHOR = "Author: Pitwall contributors"
+HEADER_LICENSE = "License-Expression: MIT AND CC-BY-NC-SA-4.0"
 REQUIRED_DEPENDENCIES = ("httpx>=0.28.1", "platformdirs>=4.10", "textual>=8.2.7")
 CHECKS = (
     "wheel-layout",
@@ -145,7 +148,8 @@ def check_wheel_names(names: Sequence[str], version: str) -> list[str]:
         f"{PACKAGE}/__init__.py",
         *RECORDING_FILES,
         TRACK_FILE,
-        *(f"{dist_info}/{name}" for name in ("METADATA", "WHEEL", "entry_points.txt", "licenses/LICENSE", "RECORD")),
+        *(f"{dist_info}/{name}" for name in ("METADATA", "WHEEL", "entry_points.txt", "RECORD")),
+        *(f"{dist_info}/licenses/{name}" for name in LICENSE_FILES),
     )
     findings = _missing(required, files, "the wheel")
     allowed = (f"{PACKAGE}/", f"{dist_info}/")
@@ -158,7 +162,7 @@ def check_sdist_names(names: Sequence[str], version: str) -> list[str]:
     root = f"{DIST_FILE_NAME}-{version}"
     files = [name for name in names if not name.endswith("/")]
     relative = [name.removeprefix(f"{root}/") for name in files if name.startswith(f"{root}/")]
-    required = ("PKG-INFO", "pyproject.toml", "README.md", "LICENSE", f"src/{PACKAGE}/__init__.py")
+    required = ("PKG-INFO", "pyproject.toml", "README.md", *LICENSE_FILES, f"src/{PACKAGE}/__init__.py")
     required += tuple(f"src/{name}" for name in (*RECORDING_FILES, TRACK_FILE))
     findings = _missing(required, relative, "the source archive")
     findings += [
@@ -181,7 +185,8 @@ def check_metadata_text(text: str, version: str) -> list[str]:
         f"Name: {DIST_NAME}",
         f"Version: {version}",
         HEADER_AUTHOR,
-        "License-Expression: MIT",
+        HEADER_LICENSE,
+        *(f"License-File: {name}" for name in LICENSE_FILES),
         *(f"Requires-Dist: {requirement}" for requirement in REQUIRED_DEPENDENCIES),
     )
     findings = [f"metadata has no line: {line}" for line in required if line not in header]

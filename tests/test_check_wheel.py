@@ -83,6 +83,7 @@ WHEEL_NAMES = (
     f"{DIST_INFO}/WHEEL",
     f"{DIST_INFO}/entry_points.txt",
     f"{DIST_INFO}/licenses/LICENSE",
+    f"{DIST_INFO}/licenses/LICENSE-DATA.md",
     f"{DIST_INFO}/RECORD",
 )
 SDIST_ROOT = f"pitwall_f1-{VERSION}"
@@ -90,6 +91,7 @@ SDIST_NAMES = (
     *(f"{SDIST_ROOT}/src/{name}" for name in PACKAGE_FILES),
     f"{SDIST_ROOT}/.gitignore",
     f"{SDIST_ROOT}/LICENSE",
+    f"{SDIST_ROOT}/LICENSE-DATA.md",
     f"{SDIST_ROOT}/README.md",
     f"{SDIST_ROOT}/pyproject.toml",
     f"{SDIST_ROOT}/PKG-INFO",
@@ -99,8 +101,9 @@ Name: pitwall-f1
 Version: 0.4.0
 Summary: Terminal-UI companion for Formula 1
 Author: Pitwall contributors
-License-Expression: MIT
+License-Expression: MIT AND CC-BY-NC-SA-4.0
 License-File: LICENSE
+License-File: LICENSE-DATA.md
 Requires-Python: >=3.13
 Requires-Dist: httpx>=0.28.1
 Requires-Dist: platformdirs>=4.10
@@ -116,11 +119,12 @@ GOOD_PROBE = {
     "rows": 22,
     "db": "/h/.cache/pitwall/pitwall.db",
 }
-# A file that the wheel must hold: each file of the recording, the package start and two files of the dist-info folder.
+# A file that the wheel must hold: each file of the recording, the package start and four files of the dist-info folder.
 RECORDING_NAMES = ("drivers", "intervals", "laps", "location", "location_all")
 RECORDING_NAMES += ("manifest", "pit", "position", "race_control", "stints")
 MUST_HOLD = [f"{RECORDING}/{name}.json" for name in RECORDING_NAMES]
 MUST_HOLD += ["pitwall/__init__.py", TRACK_FILE, f"{DIST_INFO}/entry_points.txt", f"{DIST_INFO}/METADATA"]
+MUST_HOLD += [f"{DIST_INFO}/licenses/LICENSE", f"{DIST_INFO}/licenses/LICENSE-DATA.md"]
 
 
 def test_wheel_names_flag_a_missing_track_file():
@@ -212,6 +216,15 @@ def test_sdist_names_flag_a_missing_recording_file():
     assert "pit.json" in findings[0]
 
 
+@pytest.mark.parametrize("missing", ["LICENSE", "LICENSE-DATA.md"])
+def test_sdist_names_flag_a_missing_license_file(missing):
+    names = [name for name in SDIST_NAMES if name != f"{SDIST_ROOT}/{missing}"]
+
+    findings = check_sdist_names(names, VERSION)
+
+    assert findings == [f"missing from the source archive: {missing}"]
+
+
 def test_metadata_check_accepts_the_expected_text():
     assert check_metadata_text(METADATA_TEXT, VERSION) == []
 
@@ -232,7 +245,19 @@ METADATA_BREAKS = {
         ),
         "Author-email",
     ),
-    "no License-Expression": (_with_line("License-Expression: MIT\n", ""), "License-Expression: MIT"),
+    "no License-Expression": (
+        _with_line("License-Expression: MIT AND CC-BY-NC-SA-4.0\n", ""),
+        "License-Expression: MIT AND CC-BY-NC-SA-4.0",
+    ),
+    "only the license of the code": (
+        _with_line("License-Expression: MIT AND CC-BY-NC-SA-4.0", "License-Expression: MIT"),
+        "License-Expression: MIT AND CC-BY-NC-SA-4.0",
+    ),
+    "no License-File for the code": (_with_line("License-File: LICENSE\n", ""), "License-File: LICENSE"),
+    "no License-File for the data": (
+        _with_line("License-File: LICENSE-DATA.md\n", ""),
+        "License-File: LICENSE-DATA.md",
+    ),
     "Author: Someone Else": (
         _with_line("Author: Pitwall contributors", "Author: Someone Else"),
         "Author: Pitwall contributors",

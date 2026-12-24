@@ -119,4 +119,6 @@ publicly available data for informational and educational purposes only.
 
 ## License
 
-MIT — see `LICENSE`.
+The code has the MIT license. [`LICENSE`](https://github.com/Elessar617/Pitwall/blob/main/LICENSE) holds its text.
+
+The recorded demo and the map of Yas Marina hold OpenF1 data. This data has the license [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). You cannot use it for a commercial purpose. [`LICENSE-DATA.md`](https://github.com/Elessar617/Pitwall/blob/main/LICENSE-DATA.md) names the data files and images that hold data of another project.
