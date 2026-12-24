@@ -33,3 +33,11 @@ def test_the_readme_and_the_site_use_pitwall_demo(name):
 
     assert "pitwall --demo" in text
     assert "tests/fixtures" not in text
+
+
+def test_the_dev_log_tells_the_first_release_as_history():
+    # The next release goes to PyPI, so a sentence in the present tense such as "no PyPI step yet" turns false.
+    page = " ".join((ROOT / "www/dev-log.md").read_text(encoding="utf-8").split())
+
+    assert "`v0.3.0` was the first public release" in page
+    assert "PyPI step yet" not in page

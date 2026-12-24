@@ -31,7 +31,9 @@ from pitwall.screens.live_timing import MAP_MIN_SPLIT_WIDTH, MapPane
 from pitwall.screens.track_map import MARKER_GLYPH, TrackMap
 from pitwall.trackmodel import MapPoint, TrackModel, draw_points, load_shipped
 
-LIVE_PAGE = Path(__file__).resolve().parents[1] / "www" / "features" / "live.md"
+SITE = Path(__file__).resolve().parents[1] / "www"
+LIVE_PAGE = SITE / "features" / "live.md"
+DEV_LOG = SITE / "dev-log.md"
 # The complete right border of the pane: two corners and the 32 rows of the map.
 BORDER = "╮" + "│" * 32 + "╯"
 CAPTIONS = {"live": "Yas Marina Circuit · 13:45:38 UTC", "replay": "Montreal · 20:30:00 UTC"}
@@ -220,6 +222,14 @@ def test_the_live_page_names_the_smallest_width_that_shows_the_map():
     assert f"it needs a terminal of at least {MAP_MIN_SPLIT_WIDTH} columns" in page
     assert "In a narrower terminal, the timing tower stands alone." in page
     assert "grows to fill" not in page
+
+
+def test_the_dev_log_names_the_old_width_as_history_and_the_width_of_now():
+    blocks = [" ".join(block.split()) for block in DEV_LOG.read_text(encoding="utf-8").split("\n\n")]
+    (block,) = [block for block in blocks if "columns wide" in block]
+
+    assert "the map appeared once the terminal was at least 100 columns wide" in block
+    assert f"This changed in v0.5.0: the map now needs a terminal of at least {MAP_MIN_SPLIT_WIDTH} columns" in block
 
 
 @pytest.fixture
