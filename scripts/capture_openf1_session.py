@@ -12,8 +12,8 @@ Exit codes:
 
 --drivers works only with --plan-only, because a capture takes the drivers from the session. --date-start and
 --date-end work only together. With neither of them, the script takes both times from the session. A capture with
---drivers, with one time or with an empty time is a usage error, and the script then sends no request. Two times that
-the script cannot use are a gap in the manifest (exit code 3).
+--drivers, with one time, with an empty time or with two times that the script cannot use is a usage error. The script
+then sends no request and writes no file. A bad time in the answer of OpenF1 is a gap in the manifest (exit code 3).
 
 The manifest holds the circuit name of the session as circuit_short_name. The name comes with the session times,
 so it is null when the command line gives both times: then the script does not ask for the session.
@@ -146,15 +146,20 @@ def parse_bound(value: object) -> datetime.datetime:
         raise ValueError("a time must be in the years 1 to 9999 in UTC") from None  # noqa: TRY003 - the message goes to the user as the usage error
 
 
-def plan_lines(session_key: int, date_start: str, date_end: str, drivers_str: str) -> tuple[list[str], bool]:
-    """Return the planned URLs and whether the plan was cut at MAX_WINDOWS_CAP windows. Raise ValueError for a bad value."""
-    start_dt = parse_bound(date_start)
-    end_dt = parse_bound(date_end)
+def given_bounds(date_start: str, date_end: str) -> tuple[datetime.datetime, datetime.datetime]:
+    """Return the two times of the command line. Raise ValueError for a pair that the script cannot use."""
+    start_dt, end_dt = parse_bound(date_start), parse_bound(date_end)
     if not usable_bounds(start_dt, end_dt):
         raise ValueError(  # noqa: TRY003 - the message goes to the user as the usage error
             "--date-start and --date-end must be times with an offset on both or on neither, "
             "and the end must come after the start"
         )
+    return start_dt, end_dt
+
+
+def plan_lines(session_key: int, date_start: str, date_end: str, drivers_str: str) -> tuple[list[str], bool]:
+    """Return the planned URLs and whether the plan was cut at MAX_WINDOWS_CAP windows. Raise ValueError for a bad value."""
+    start_dt, end_dt = given_bounds(date_start, date_end)
     try:
         drivers = [int(d.strip()) for d in drivers_str.split(",") if d.strip()]
     except ValueError:
@@ -557,6 +562,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Usage error: give both --date-start and --date-end, or give neither. An empty value does not count.\n"
         )
         return EXIT_USAGE
+    if all(times):
+        try:
+            # This check comes before the first write, so a wrong pair of times cannot replace an earlier capture.
+            # It drops the result, because the capture reads the two texts itself.
+            given_bounds(*times)
+        except ValueError as exc:
+            sys.stderr.write(f"Usage error: {exc}\n")
+            return EXIT_USAGE
     return run_network_capture(args.meeting_key, args.session_key, args.date_start, args.date_end)
 
 

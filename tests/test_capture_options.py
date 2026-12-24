@@ -1,4 +1,7 @@
-"""A capture with --drivers, with one time or with an empty time is a usage error. The script then sends no request."""
+"""A capture with --drivers, with one time, with an empty time or with two unusable times is a usage error.
+
+The script then sends no request and writes no file.
+"""
 
 import functools
 
@@ -9,6 +12,26 @@ from test_capture_network import START, FakeWorld, read_manifest, run
 
 DRIVERS_ERROR = "Usage error: --drivers works only with --plan-only. A capture takes the drivers from the session.\n"
 TIMES_ERROR = "Usage error: give both --date-start and --date-end, or give neither. An empty value does not count.\n"
+PAIR_ERROR = (
+    "Usage error: --date-start and --date-end must be times with an offset on both or on neither, "
+    "and the end must come after the start\n"
+)
+NO_TIME_ERROR = "Usage error: Invalid isoformat string: 'not a time'\n"
+UNUSABLE_PAIRS = {
+    "end_before_start": (END, START, PAIR_ERROR),
+    "end_equal_to_start": (START, START, PAIR_ERROR),
+    "offset_on_the_start_only": (START + "Z", END, PAIR_ERROR),
+    "offset_on_the_end_only": (START, END + "+00:00", PAIR_ERROR),
+    "end_before_start_in_utc": (START + "+00:00", END + "+02:00", PAIR_ERROR),
+    "no_window_after_the_end": ("9999-12-31T23:00:00", "9999-12-31T23:59:59", PAIR_ERROR),
+    "start_is_no_time": ("not a time", END, NO_TIME_ERROR),
+    "end_is_no_time": (START, "not a time", NO_TIME_ERROR),
+    "no_utc_date": (
+        "0001-01-01T00:00:00+05:00",
+        END + "Z",
+        "Usage error: a time must be in the years 1 to 9999 in UTC\n",
+    ),
+}
 
 
 @pytest.fixture
@@ -64,6 +87,24 @@ def test_the_help_says_that_drivers_belongs_to_plan_only(capsys):
 )
 def test_one_time_or_an_empty_time_is_a_usage_error(world, tmp_path, capsys, options):
     assert_refused(world, tmp_path, capsys, options, TIMES_ERROR)
+
+
+@pytest.mark.parametrize("pair", UNUSABLE_PAIRS.values(), ids=UNUSABLE_PAIRS.keys())
+def test_two_times_that_the_script_cannot_use_are_a_usage_error(world, tmp_path, capsys, pair):
+    start, end, error = pair
+    assert_refused(world, tmp_path, capsys, ["--date-start", start, "--date-end", end], error)
+
+
+def test_a_refused_pair_of_times_keeps_an_earlier_capture(world, tmp_path):
+    assert cap.main(["1285", "11291"]) == cap.EXIT_OK
+    assert read_manifest(tmp_path)["complete"] is True
+    earlier = {path.name: path.read_bytes() for path in (tmp_path / "1285_11291").iterdir()}
+    requests = len(world.calls)
+
+    assert cap.main(["1285", "11291", "--date-start", END, "--date-end", START]) == cap.EXIT_USAGE
+
+    assert {path.name: path.read_bytes() for path in (tmp_path / "1285_11291").iterdir()} == earlier
+    assert len(world.calls) == requests
 
 
 def test_both_times_go_to_the_capture(world):
