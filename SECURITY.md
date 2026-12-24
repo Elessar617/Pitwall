@@ -1,26 +1,33 @@
 # Security
 
-## Supported Scope
+Pitwall is a terminal app that runs on your own computer. The project runs no server.
 
-This repo is a scaffold, not a hosted service. Security reports should focus on committed files, scripts, hooks, setup guidance, and anything that could cause secrets or private local state to be published accidentally.
+## Supported versions
 
-## Reporting
+Only the newest release gets security corrections. Look for the problem in the newest release before you report it.
 
-Use GitHub private vulnerability reporting if it is enabled for the repository. If it is not enabled, open a minimal issue that says a security report is available, but do not include exploit details or secrets in the public issue body.
+## Report a security problem
 
-## Secret Handling
+Do not put the details of a security problem in a public issue.
 
-- Do not commit real tokens, API keys, passwords, local memory files, MCP memory graphs, or personal environment files.
-- Use environment-variable references in `.claude/settings.json`; do not place raw credentials in version-controlled configuration.
-- Keep `.env.local`, `.claude/.mcp-memory.json`, `.remember/`, `.serena/`, `.agents/`, `.codex/`, and maintainer-only notes ignored.
-- Before making the repository public, run `npm run audit:agent-surface` and `npm test`.
+1. Open the [security page](https://github.com/Elessar617/Pitwall/security) of the repository. If it shows the button "Report a vulnerability", use this button and stop here. That report is private.
+2. If the page does not show the button, open an [issue](https://github.com/Elessar617/Pitwall/issues/new). Write only that you have a security report.
+3. The maintainer then opens a draft security advisory on GitHub and adds you to it. The draft is private, so write the details there.
 
-## Agent Surface Audit
+Name the output of `pitwall --version`, your operating system, and the steps that show the problem.
 
-Run:
+## Limits that Pitwall keeps
 
-```bash
-npm run audit:agent-surface
-```
+A way to break one of these limits is a security problem.
 
-This checks the tracked and local agent instruction surface for hidden Unicode or HTML prompt payloads, raw secret-looking values, risky shell permission allowances, missing deny rules for secret-bearing paths, and MCP budget creep. It intentionally excludes the generated registry snapshots and the ECC submodule content; those are upstream/vendor inputs that should be refreshed and reviewed separately.
+- Pitwall has no login. It never asks for a password, an API key or a token.
+- The app connects to two hosts, both over HTTPS. `api.jolpi.ca` gives the season data. `livetiming.formula1.com` gives the live data, and the app connects to it only with `--live`.
+- The app removes control characters, except tab and line feed, from network text before it shows the text. Thus a server cannot send a command to your terminal.
+- The app keeps its data in one database file in your user cache folder. The option `--db-path PATH` sets another file.
+- The app writes one more file only when you ask for it. The command `Screenshot` of the command palette (Ctrl+P) saves a picture of the screen in your downloads folder.
+- The app installs no background job. On macOS, two scripts for contributors install launchd jobs: `scripts/schedule_feed_recorder.py` and `scripts/schedule_feed_refresh.py`. They do this only after you run their command `install` or `selftest`. The package does not hold these scripts.
+
+## For contributors
+
+- Do not commit a password, an API key or a token. Pitwall and its tests need none.
+- The release workflow holds no PyPI password and no PyPI token. `ship/release-checklist.md` tells how the upload works.
