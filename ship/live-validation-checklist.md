@@ -32,7 +32,7 @@ uv run pitwall --live
 ## What to verify
 
 1. **Session choice**: Press `l`. Make sure that the screen shows `Connecting to live session…` and then the name of the open session. Before the session starts, the screen must show the start time of the next session.
-2. **Data status**: Make sure that the status line shows the time of the newest data, the age of the last change and the session name. Make sure that the age grows while the feed is quiet and that the word `stale` follows it after 2 minutes.
+2. **Data status**: Make sure that the status line shows the time of the newest data, the age of the last change and the session name. Make sure that the age goes back to 0 seconds at each change. The feed sends a heartbeat about every 15 seconds, so the word `stale` shows only when the feed pauses for 2 minutes or more. The word then stands after the session name.
 3. **Timing tower**: Make sure that the tower lists each driver with the position, the gaps, the last lap and the tyre. Compare the order with the official timing screen.
 4. **Estimated map**: Make sure that the map pane has the title `Track · positions estimated` and that each car has a marker. Only the Yas Marina circuit has map data. At any other circuit the pane must show a text and no outline, and the tower must still work.
 5. **Status texts**: Make sure that each status the screen shows is exactly one of the texts in the table below.
@@ -44,7 +44,7 @@ uv run pitwall --live
 | Connecting | `Connecting to live session…` | The screen opens in live mode and reads the schedule. |
 | Open session, no data | `Live: Practice 2 — waiting for data…` | The session is open, and the feed has sent no timing data yet. |
 | Healthy feed | `Live · data to 13:45:38 UTC · last change 5 s ago · Practice 2` | The status shows the time of the newest data, the age of the last change and the session name. |
-| Quiet feed | `Live · data to 13:45:38 UTC · last change 2 min 10 s ago · stale` | The last change is 2 minutes old or older. The word `stale` ends the line. |
+| Quiet feed | `Live · data to 13:45:38 UTC · last change 2 min 10 s ago · Practice 2 · stale` | The last change is 2 minutes old or older. The word `stale` stands after the session name. |
 | Upcoming session | `Live: Race (Abu Dhabi Grand Prix) has not started — begins 2026-12-06 13:00 UTC.` | The next session of the schedule has not started. |
 | No upcoming session | `Live unavailable — no upcoming session in the season schedule.` | The schedule has no later session. |
 | No schedule | `Live unavailable — could not load the season schedule.` | The season schedule did not load. |

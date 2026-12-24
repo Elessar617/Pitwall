@@ -1,8 +1,11 @@
 """The docs say that live timing and the estimated map are free, and the live checklist names each feed text."""
 
+import json
 import re
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
+from statistics import median
 from urllib.parse import urlparse
 
 import pytest
@@ -244,7 +247,7 @@ def _checklist_rows() -> list[str]:
 def _expected_texts() -> list[str]:
     texts = [getattr(notices, name) for name in FIXED_NAMES]
     texts += [getattr(notices, name).format(**sample) for name, sample in SAMPLES.items()]
-    texts += [notices.data_status(DATA_HEAD, 5.0, "Practice 2"), notices.data_status(DATA_HEAD, 130.0)]
+    texts += [notices.data_status(DATA_HEAD, age_s, "Practice 2") for age_s in (5.0, 130.0)]
     return texts
 
 
@@ -253,6 +256,32 @@ def test_the_checklist_names_each_feed_text():
 
     assert _constant_names() == {*FIXED_NAMES, *SAMPLES}
     assert [text for text in _expected_texts() if text not in rows] == []
+
+
+def _item(title: str) -> str:
+    """Return the text of the numbered item with this title."""
+    (item,) = re.findall(rf"^\d+\. \*\*{re.escape(title)}\*\*: (.+)$", _read(CHECKLIST_NAME), re.MULTILINE)
+    return item
+
+
+def test_the_data_status_item_says_when_the_word_stale_shows_and_where():
+    item, minutes = _item("Data status"), notices.STALE_AFTER_S // 60
+    (row,) = [line for line in _read(CHECKLIST_NAME).splitlines() if line.startswith("| Quiet feed |")]
+
+    assert notices.data_status(DATA_HEAD, notices.STALE_AFTER_S, "Practice 2").endswith(" · Practice 2 · stale")
+    assert "Make sure that the age goes back to 0 seconds at each change." in item
+    assert f"pauses for {minutes} minutes or more. The word then stands after the session name." in item
+    assert f"The last change is {minutes} minutes old or older. The word `stale` stands after the session name." in row
+
+
+def test_the_data_status_item_names_the_time_between_two_heartbeats_of_the_feed():
+    recording = _read("tests/fixtures/f1feed/practice-2-trimmed.txt").splitlines()
+    changes = [json.loads(line).get("arguments", [""]) for line in recording]
+    times = [datetime.fromisoformat(change[2]) for change in changes if change[0] == "Heartbeat"]
+
+    (named_s,) = re.findall(r"The feed sends a heartbeat about every (\d+) seconds", _item("Data status"))
+
+    assert round(median((late - early).total_seconds() for early, late in pairwise(times))) == int(named_s)
 
 
 def test_the_checklist_names_the_feed_host_and_no_old_login():
