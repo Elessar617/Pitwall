@@ -10,6 +10,9 @@ Exit codes:
   3  incomplete capture: the manifest lists every gap and the captured files stay on disk
   4  a file or its folder cannot be written: the capture stops, and the old file stays
 
+An option that a capture cannot use is a usage error, and the script then sends no request. --drivers works only
+with --plan-only, because a capture takes the drivers from the session.
+
 The manifest holds the circuit name of the session as circuit_short_name. The name comes with the session times,
 so it is null when the command line gives both times: then the script does not ask for the session.
 
@@ -91,7 +94,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="End time override. With both overrides, the recording has no circuit name",
     )
-    parser.add_argument("--drivers", type=str, default=None, help="Comma-separated driver numbers")
+    parser.add_argument(
+        "--drivers", type=str, default=None, help="Comma-separated driver numbers. Only with --plan-only"
+    )
     return parser.parse_args(argv)
 
 
@@ -518,6 +523,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return EXIT_USAGE
         return EXIT_OK
 
+    if args.drivers is not None:
+        sys.stderr.write(
+            "Usage error: --drivers works only with --plan-only. A capture takes the drivers from the session.\n"
+        )
+        return EXIT_USAGE
     return run_network_capture(args.meeting_key, args.session_key, args.date_start, args.date_end)
 
 

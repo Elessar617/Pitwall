@@ -97,6 +97,8 @@ CHANGES = [
     "a terminal of 24 rows still shows the complete circuit with its caption",
     "`scripts/capture_openf1_session.py` writes each file in one step",
     "the script stops with one error line and the new exit code 4",
+    "`scripts/capture_openf1_session.py` refuses `--drivers` without `--plan-only`. "
+    "It gives a usage error and exit code 2. Before, the script ignored the option and gave no message.",
     "`scripts/derive_circuit_lines.py`, `scripts/make_f1feed_fixture.py` and `scripts/make_session_switch_fixture.py`",
     "write the `--out` file in one step",
     "Each script refuses a folder, a pipe or a device at `--out`",
