@@ -163,14 +163,14 @@ def plan_lines(session_key: int, date_start: str, date_end: str, drivers_str: st
     try:
         drivers = [int(d.strip()) for d in drivers_str.split(",") if d.strip()]
     except ValueError:
-        drivers = None
-    if drivers is None:
-        raise ValueError("--drivers must be a comma-separated list of whole numbers")  # noqa: TRY003 - the message goes to the user as the usage error
+        drivers = []
+    if not drivers:
+        raise ValueError("--drivers must be a comma-separated list of one or more whole numbers")  # noqa: TRY003 - the message goes to the user as the usage error
     lines = [f"https://api.openf1.org/v1/{stream}?session_key={session_key}" for stream in STREAMS]
     for drv in drivers:
         lines.extend(location_url(session_key, drv, a, b) for a, b in location_windows(start_dt, end_dt))
     cut = end_dt - start_dt > datetime.timedelta(minutes=10 * MAX_WINDOWS_CAP)
-    return lines, cut and bool(drivers)
+    return lines, cut
 
 
 def print_plan(session_key: int, date_start: str, date_end: str, drivers_str: str) -> None:

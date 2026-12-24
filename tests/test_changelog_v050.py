@@ -107,6 +107,9 @@ CHANGES = [
     "It gives a usage error and exit code 2, and it writes no file. "
     "Before, the script asked OpenF1 for the data, gave exit code 3 "
     "and replaced the `manifest.json` of an earlier capture with an incomplete one.",
+    "`scripts/capture_openf1_session.py --plan-only` refuses a `--drivers` list with no number, for example `,`. "
+    "It gives a usage error and exit code 2. "
+    "Before, the plan had no location address, and the script gave no message.",
     "`scripts/check_wheel.py --dist DIR` checks the two archives in `DIR`: the two file names, the name and the content "
     "of each file in the wheel, the names in the source archive, and the metadata of both. "
     "It installs nothing. The release workflow runs it on the archives that go to PyPI. "

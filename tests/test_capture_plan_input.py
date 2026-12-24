@@ -1,5 +1,7 @@
 """A plan-only run checks its values before it prints, and says when it cuts the windows."""
 
+import re
+
 import capture_openf1_session as cap
 import pytest
 
@@ -29,6 +31,22 @@ def test_plan_only_with_an_unusable_value_is_a_usage_error(capsys, case):
     assert captured.out == ""
     assert captured.err.startswith(USAGE)
     assert len(captured.err.splitlines()) == 1
+
+
+@pytest.mark.parametrize("drivers", [",", " ", " , ,", "one,two", "1,x"])
+def test_plan_only_with_no_usable_driver_list_says_what_the_list_must_hold(capsys, drivers):
+    assert plan(START, "2026-05-24T19:20:00", drivers) == cap.EXIT_USAGE
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "Usage error: --drivers must be a comma-separated list of one or more whole numbers\n"
+
+
+def test_plan_only_skips_an_empty_part_of_the_driver_list(capsys):
+    assert plan(START, "2026-05-24T19:20:00", "1, ,4,") == cap.EXIT_OK
+
+    # The span holds two windows of 10 minutes, so each driver has two location addresses.
+    assert re.findall(r"driver_number=(\d+)", capsys.readouterr().out) == ["1", "1", "4", "4"]
 
 
 @pytest.mark.parametrize(
