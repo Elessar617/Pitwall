@@ -12,10 +12,8 @@ if TYPE_CHECKING:
 from pitwall import __version__
 from pitwall.cache.db import connect, default_db_path, init_schema
 from pitwall.config import (
-    DEFAULT_REFRESH_INTERVAL_S,
     DEFAULT_REPLAY_SPEED,
     MAX_REPLAY_SPEED,
-    MIN_REFRESH_INTERVAL_S,
     MIN_REPLAY_SPEED,
     AppConfig,
     default_season,
@@ -108,13 +106,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="version",
         version=f"pitwall {__version__}",
     )
-    parser.add_argument(
-        "--refresh-interval",
-        metavar="SECONDS",
-        type=int,
-        default=DEFAULT_REFRESH_INTERVAL_S,
-        help=f"Refresh interval in seconds (minimum {MIN_REFRESH_INTERVAL_S}, default {DEFAULT_REFRESH_INTERVAL_S}).",
-    )
     _add_mode_options(parser)
     _add_cache_option(parser)
     return parser
@@ -152,10 +143,6 @@ def _check_replay_options(parser: argparse.ArgumentParser, args: argparse.Namesp
 
 def _validate(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Apply the checks across options in a fixed order. Each failure calls parser.error, which exits with 2."""
-    # Invariant: Refresh interval must be at least 5 seconds.
-    if args.refresh_interval < MIN_REFRESH_INTERVAL_S:
-        parser.error(f"refresh-interval must be at least {MIN_REFRESH_INTERVAL_S}")
-
     if args.db_path == "":
         parser.error("db-path must not be empty")
 
@@ -211,7 +198,6 @@ def build_app(args: argparse.Namespace) -> "PitwallApp":
 
     config = AppConfig(
         season=default_season(),
-        refresh_interval_s=args.refresh_interval,
         db_path=_cache_path(args),
         replay_dir=args.replay,
         replay_speed=args.replay_speed,

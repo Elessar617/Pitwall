@@ -4,8 +4,8 @@ import pytest
 from mode_locker import Locker
 
 import pitwall
-from pitwall.cli import build_app, main, parse_args
-from pitwall.config import DEFAULT_REFRESH_INTERVAL_S, DEFAULT_REPLAY_SPEED
+from pitwall.cli import build_app, build_parser, main, parse_args
+from pitwall.config import DEFAULT_REPLAY_SPEED
 
 
 def test_version_prints_and_exits_zero(capsys):
@@ -27,33 +27,41 @@ def test_version_does_not_build_app(monkeypatch):
         main(["--version"])
 
 
-@pytest.mark.parametrize("value", ["4", "0", "-1"])
-def test_refresh_interval_below_min_rejected(capsys, value):
-    with pytest.raises(SystemExit) as exc_info:
-        parse_args(["--refresh-interval", value])
-
-    captured = capsys.readouterr()
-    assert exc_info.value.code == 2
-    assert "at least 5" in captured.err
-
-
-def test_refresh_interval_default_and_min():
-    args_min = parse_args(["--refresh-interval", "5"])
-    assert args_min.refresh_interval == 5
-
-    args_default = parse_args([])
-    assert args_default.refresh_interval == DEFAULT_REFRESH_INTERVAL_S
-
-
-def test_build_app_plumbs_config(monkeypatch):
+def test_build_app_plumbs_config(monkeypatch, tmp_path):
     # cli binds default_season at import; patch the cli-bound name, not the origin.
     monkeypatch.setattr("pitwall.cli.default_season", lambda now=None: 2026)
-    args = parse_args(["--refresh-interval", "10"])
+    db_path = str(tmp_path / "plumbed.db")
+    args = parse_args(["--db-path", db_path])
 
     app = build_app(args)
 
-    assert app.config.refresh_interval_s == 10
+    assert app.config.db_path == db_path
     assert app.config.season == 2026
+
+
+# Each option by its name in the namespace: a command line without the option, and the words that add it.
+OPTION_CASES = {
+    "replay": ([], ["--replay", "."]),
+    "demo": ([], ["--demo"]),
+    "replay_speed": (["--demo"], ["--replay-speed", "10"]),
+    "live": ([], ["--live"]),
+    "db_path": ([], ["--db-path", "other.db"]),
+}
+
+
+def test_each_option_has_a_case():
+    # A namespace holds each name one time, also when two options share it. So this test counts the options themselves.
+    options = [action.dest for action in build_parser()._actions if action.dest not in ("help", "version")]
+
+    assert options == list(OPTION_CASES)
+
+
+@pytest.mark.parametrize("option", OPTION_CASES)
+def test_each_option_changes_a_setting_of_the_app(option):
+    # An option that changes no setting has no effect. tests/test_config.py checks that the app reads each setting.
+    without, added = OPTION_CASES[option]
+
+    assert build_app(parse_args([*without, *added])).config != build_app(parse_args(without)).config
 
 
 def test_main_runs_app_once(monkeypatch):
@@ -73,25 +81,13 @@ def test_main_runs_app_once(monkeypatch):
     assert run_calls == 1
 
 
-def test_min_refresh_interval_single_source():
-    """AC-1 (SPEC-03): cli must import the constant, not redefine it."""
-    import inspect
-
+@pytest.mark.parametrize("name", ["DEFAULT_REPLAY_SPEED", "MIN_REPLAY_SPEED", "MAX_REPLAY_SPEED"])
+def test_cli_takes_the_replay_speeds_from_the_config_module(name):
     import pitwall.cli as cli_module
     import pitwall.config as config_module
 
-    source = inspect.getsource(cli_module)
-    assert "MIN_REFRESH_INTERVAL_S: int =" not in source
-    assert cli_module.MIN_REFRESH_INTERVAL_S is config_module.MIN_REFRESH_INTERVAL_S
-    assert "MIN_REFRESH_INTERVAL_S" in source.split("from pitwall.config import", 1)[-1].split(")", 1)[0]
-
-
-def test_cli_defaults_are_single_source():
-    import pitwall.cli as cli_module
-    import pitwall.config as config_module
-
-    assert cli_module.DEFAULT_REFRESH_INTERVAL_S is config_module.DEFAULT_REFRESH_INTERVAL_S
-    assert cli_module.DEFAULT_REPLAY_SPEED is config_module.DEFAULT_REPLAY_SPEED
+    # A second definition of the same number is another float object, so `is` finds it.
+    assert getattr(cli_module, name) is getattr(config_module, name)
 
 
 def test_cli_help_highlights_modes_examples_and_defaults(capsys):
@@ -105,7 +101,7 @@ def test_cli_help_highlights_modes_examples_and_defaults(capsys):
     assert "pitwall --demo" in captured.out
     assert "fixtures/openf1" not in captured.out
     assert "pitwall --live" in captured.out
-    assert f"default {DEFAULT_REFRESH_INTERVAL_S}" in captured.out
+    assert "refresh" not in captured.out.lower()
     assert f"default {DEFAULT_REPLAY_SPEED:g}x" in captured.out
 
 
