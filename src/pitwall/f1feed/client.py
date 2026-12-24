@@ -30,7 +30,7 @@ from pitwall.f1feed.limits import MAX_ANSWER_BYTES
 from pitwall.f1feed.merge import FeedState, apply_change, start_state
 from pitwall.f1feed.records import parse_record
 from pitwall.f1feed.stream import iter_records
-from pitwall.http_cap import read_capped
+from pitwall.http_cap import BAD_REDIRECT_ERRORS, read_capped
 
 BASE_URL = "https://livetiming.formula1.com/signalrcore"
 # The 14 topics that send data without a login, and LapCount. CarData.z, Position.z and ChampionshipPrediction send
@@ -300,8 +300,8 @@ class FeedClient:
 
     The caller gives FeedClient an `httpx.AsyncClient` of its own, shared with no other source, and owns it.
     FeedClient sends no login header and no cookie of that client, it follows no redirect, and it keeps the
-    cookies that the feed host sets within one connection in a jar of its own. (httpx still stores them in the
-    jar of the client, and FeedClient never sends that jar.)
+    cookies that the feed host sets within one connection in a jar of its own. (httpx also stores them in the
+    jar of the client, unless that jar keeps no cookie. FeedClient never sends that jar.)
     The caller runs `async with contextlib.aclosing(client.updates()) as events`.
     A caller that does not use aclosing leaves the clean-up to the garbage collector.
     """
@@ -322,19 +322,31 @@ class FeedClient:
         self._clock = clock
 
     def _request(self, method: str, jar: httpx.Cookies, **kwargs: Any) -> httpx.Request:
-        """Build a request of one connection. It carries the cookies of that connection and no login header."""
+        """Build a request of one connection. It carries the cookies of that connection and no login header.
+
+        httpx writes a cookie as ASCII only. So with a cookie outside ASCII the connection cannot go on, and it is lost.
+        """
         headers = {"User-Agent": f"pitwall/{__version__}", **kwargs.pop("headers", {})}
-        request = self._http.build_request(method, **kwargs, headers=headers)
-        # build_request merges the defaults of the caller's client. The Authorization header and the Cookie header
-        # of that client must not reach the feed host, so both go. The jar of the connection then sets the Cookie.
-        request.headers.pop("authorization", None)
-        request.headers.pop("cookie", None)
-        jar.set_cookie_header(request)
+        try:
+            request = self._http.build_request(method, **kwargs, headers=headers)
+            # build_request merges the defaults of the caller's client. The Authorization header and the Cookie header
+            # of that client must not reach the feed host, so both go. The jar of the connection then sets the Cookie.
+            request.headers.pop("authorization", None)
+            request.headers.pop("cookie", None)
+            jar.set_cookie_header(request)
+        except UnicodeEncodeError:
+            raise _ConnectionLost from None
         return request
 
     async def _send(self, request: httpx.Request, jar: httpx.Cookies) -> httpx.Response:
-        """Send a request with no auth and no redirect, and keep the cookies of the answer in the jar of the connection."""
-        response = await self._http.send(request, stream=True, auth=None, follow_redirects=False)
+        """Send a request with no auth and no redirect, and keep the cookies of the answer in the jar of the connection.
+
+        A redirect to a target that httpx cannot use is a lost connection, so the reconnect rules apply.
+        """
+        try:
+            response = await self._http.send(request, stream=True, auth=None, follow_redirects=False)
+        except BAD_REDIRECT_ERRORS:
+            raise _ConnectionLost from None
         jar.extract_cookies(response)
         return response
 

@@ -50,6 +50,11 @@ CHANGES = [
     "starts at the heartbeat time",
     "a very deep JSON value in the season data now shows `load failed`",
     "`--replay` with a folder that you cannot reach now gives the usage error `replay directory does not exist`",
+    "Each redirect to an address that Pitwall cannot use now shows `load failed` on the season screens. "
+    "Before, some of these redirects ended Pitwall with a Python traceback.",
+    "A cookie with a character outside ASCII does no harm on the season screens. "
+    "In live timing, it ends only the connection that got it. "
+    "Before, such a cookie ended Pitwall with a Python traceback.",
     "CI runs the full test suite on Python 3.13, 3.14 and 3.15",
     "scripts/record_feed.py",
     "0 with at least one record, 1 with none, 2 for a bad command line, and 3 when the run or the job removal fails",

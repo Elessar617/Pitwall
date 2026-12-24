@@ -222,6 +222,27 @@ async def test_a_client_reconnect_gives_a_new_snapshot_and_a_new_generation():
     await pump.stop()
 
 
+@pytest.mark.parametrize("where", ["negotiate", "stream", "post"])
+async def test_a_cookie_outside_ascii_costs_one_connection_and_no_more(where):
+    # A request can hold ASCII cookies only, so connection 1 cannot send this cookie back. Connection 2 must not hold it.
+    cookie = [(b"set-cookie", b"AWSALB=\xe9; Path=/")]
+    first = {
+        "negotiate": Conn(negotiate_headers=cookie),
+        "stream": Conn(stream_headers=cookie),
+        "post": Conn(post_headers=cookie),
+    }[where]
+    second = Conn(conn_id="id-2", script=good_script(WaitFor(asyncio.Event())))
+    rig = make_rig(first, second)
+    pump = TickPump(rig.source)
+
+    (await rig.sleep.arrived(2.0)).release()
+    await pump.next()
+
+    assert rig.fake.negotiates == 2
+    assert rig.source.stop is None
+    await pump.stop()
+
+
 async def test_replaying_the_practice_fixture_gives_the_pinned_tower():
     rig = make_rig(Conn(script=fixture_script(WaitFor(asyncio.Event()))))
     changes = sum(1 for r in fixture_records() if r.get("type") == 1)

@@ -66,9 +66,63 @@ async def test_a_redirect_is_an_error_after_one_request(target):
     assert asked == [("https", "api.jolpi.ca")]
 
 
+async def test_a_good_answer_stays_good_when_a_header_holds_a_byte_outside_ascii():
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=PLAIN, headers=[(b"x-note", b"caf\xe9")])
+
+    async with JolpicaClient(transport=wrap_transport(answer)) as client:
+        assert await client.get_races(2026) == []
+
+
+async def test_a_cookie_outside_ascii_does_not_harm_the_next_request():
+    sent = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers.get("cookie"))
+        return httpx.Response(200, content=PLAIN, headers=[(b"set-cookie", b"a=\xe9; Path=/")])
+
+    async with JolpicaClient(transport=wrap_transport(answer)) as client:
+        assert [await client.get_races(2026), await client.get_races(2026)] == [[], []]
+
+    assert sent == [None, None]
+
+
+def redirecting(location: bytes):
+    return wrap_transport(lambda request: httpx.Response(301, headers=[(b"location", location)]))
+
+
+# httpx builds the next request of a redirect, also when it does not follow it. It raises these errors for a target
+# that it cannot use, and none of them is an httpx.RequestError. The second value is the class name of that error.
+UNUSABLE_TARGETS = {
+    "host_with_a_bad_a_label": (b"https://xn--zz--zz.example/", "IDNAError"),
+    "no_host_and_no_slash": (b"mailto:a", "InvalidURL"),
+    "address_with_two_closing_brackets": (b"//[::1%]]", "ValueError"),
+}
+
+
+@pytest.mark.parametrize("case", UNUSABLE_TARGETS)
+async def test_a_redirect_target_that_httpx_cannot_use_is_a_network_error(case):
+    location, first_error = UNUSABLE_TARGETS[case]
+
+    async with JolpicaClient(transport=redirecting(location)) as client:
+        with pytest.raises(JolpicaNetworkError, match="Transport error communicating with Jolpica API") as raised:
+            await client.get_races(2026)
+
+    assert type(raised.value.__cause__).__name__ == first_error
+
+
+async def test_a_redirect_target_outside_ascii_keeps_its_status():
+    async with JolpicaClient(transport=redirecting(b"/caf\xe9")) as client:
+        with pytest.raises(JolpicaHttpError, match="301"):
+            await client.get_races(2026)
+
+
 APP_CASES = {
     "undecodable": serving(PLAIN, **{"content-encoding": "gzip"}),
     "infinite_total": serving(total_body("Infinity")),
+    "redirect_outside_ascii": redirecting(b"/caf\xe9"),
+    "redirect_with_a_bad_a_label": redirecting(b"https://xn--zz--zz.example/"),
+    "redirect_with_no_host": redirecting(b"mailto:a"),
 }
 
 

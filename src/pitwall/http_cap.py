@@ -1,15 +1,29 @@
 import contextlib
 from collections.abc import AsyncGenerator
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import cast
 
 import httpx
 
+# httpx builds the next request of a redirect, also when it does not follow the redirect. For a target that it cannot
+# use, it raises an httpx.RemoteProtocolError or one of these two errors, which are no httpx.HTTPError. The ValueError
+# comes from idna or from urllib.
+BAD_REDIRECT_ERRORS = (httpx.InvalidURL, ValueError)
 # These headers describe the wire form of the body. The rebuilt response holds the decoded body, so they would lie.
-_WIRE_HEADERS = frozenset({"content-encoding", "content-length", "transfer-encoding"})
+_WIRE_HEADERS = frozenset({b"content-encoding", b"content-length", b"transfer-encoding"})
 # The values that httpx can decode. A value outside this set is ignored by httpx, and the body stays as it is.
 _DECODABLE = frozenset({"gzip", "deflate", "br", "zstd"})
 # One zlib layer grows a raw chunk of 65536 bytes by about 1032 times at most. A second layer multiplies that figure.
 _BOUNDED_LAYERS = frozenset({"gzip", "deflate"})
+
+
+def no_cookies() -> CookieJar:
+    """Return a cookie jar that keeps no cookie, for an HTTP client that needs none.
+
+    httpx keeps the cookies of each answer in the jar of the client, and it writes them into each later request as
+    ASCII. So in a jar that keeps cookies, one cookie outside ASCII would end each later request of the client.
+    """
+    return CookieJar(DefaultCookiePolicy(allowed_domains=[]))
 
 
 def require_bounded_coding(response: httpx.Response, request: httpx.Request) -> None:
@@ -53,5 +67,7 @@ async def read_capped(response: httpx.Response, limit: int, request: httpx.Reque
                     break
     finally:
         await response.aclose()
-    headers = [(name, value) for name, value in response.headers.multi_items() if name.lower() not in _WIRE_HEADERS]
+    # The new response gets the bytes of each header. httpx writes a text header as ASCII only, so one byte outside ASCII
+    # in any header would end the read of a good answer with a UnicodeEncodeError.
+    headers = [(name, value) for name, value in response.headers.raw if name.lower() not in _WIRE_HEADERS]
     return httpx.Response(response.status_code, headers=headers, content=b"".join(chunks), request=request), over
