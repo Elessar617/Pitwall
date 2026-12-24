@@ -10,7 +10,9 @@ Writes OUT_DIR/raw-<n>.txt (one record of connection n on each line), OUT_DIR/lo
 and OUT_DIR/summary.json.
 
 raw-N.txt holds each record as the feed sent it, control characters included. A reader must not print the file to a
-terminal as it is. log.txt holds no stream address and no connection token.
+terminal as it is. log.txt holds no stream address and no connection token. It gets one line with the type of the error
+for each ping that fails. The server drops a client that is quiet for 30 s, so such a line can be the cause of a new
+connection.
 
 Exit codes: 0 when the run wrote at least one record, 1 when it wrote none, 2 for a bad command line, and 3 when
 the run stopped on an error or the job removal failed (stderr then holds the traceback or the failed step, and
@@ -149,11 +151,25 @@ async def ping_loop(
     end: datetime,
     env: Env,
     params: dict[str, str] | None = None,
+    *,
+    on_failure: Callable[[Exception], None],
 ) -> None:
-    """Send a ping every PING_S seconds until END: the server drops a client that is quiet for 30 s."""
+    """Send a ping every PING_S seconds until END: the server drops a client that is quiet for 30 s.
+
+    `on_failure` gets the error of each ping that failed. After a bad status the pings go on. Any other error ends
+    them.
+    """
     while env.now() < end:
         await env.sleep(PING_S)
-        await client.post(url, params=params, content=json.dumps({"type": 6}) + RS, headers=headers)
+        try:
+            answer = await client.post(url, params=params, content=json.dumps({"type": 6}) + RS, headers=headers)
+            answer.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            on_failure(exc)
+        except Exception as exc:
+            # No code reads the result of the ping task, so an error that leaves this loop is lost.
+            on_failure(exc)
+            return
 
 
 def _count_topic(text: str, tally: Tally) -> None:
@@ -241,7 +257,11 @@ async def one_connection(n: int, out_dir: Path, end: datetime, tally: Tally, env
             call = {"type": 1, "invocationId": "0", "target": "Subscribe", "arguments": [TOPICS]}
             await client.post(BASE, params=params, content=json.dumps(call) + RS, headers=headers)
             log(out_dir, env, f"connect {n} ok")
-            pinger = asyncio.create_task(ping_loop(client, BASE, headers, end, env, params))
+
+            def log_failed_ping(exc: Exception) -> None:
+                log(out_dir, env, f"connect {n} ping failed: {_failure_text(exc)}")
+
+            pinger = asyncio.create_task(ping_loop(client, BASE, headers, end, env, params, on_failure=log_failed_ping))
             try:
                 with (out_dir / f"raw-{n}.txt").open("a", encoding="utf-8", buffering=1) as raw:
                     await _read_stream(resp, raw, tally, env)
