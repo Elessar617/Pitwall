@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from pitwall.f1feed import FeedRefusedError
+from pitwall.f1feed import FeedPolicy, FeedRefusedError
 from pitwall.f1feed.client import BASE_URL
 from pitwall.feedsource import notices
 
@@ -270,6 +270,70 @@ def test_the_checklist_has_the_return_to_the_live_screen_item():
     assert item is not None
     assert "Press `s`, then `l`." in item.group(1)
     assert "`Connecting to live session…`" in item.group(1)
+
+
+def _drill() -> dict[str, str]:
+    """Return the text of each step of the failure drill, by the title of the step."""
+    section = _section(_read(CHECKLIST_NAME), "## Failure drill")
+    return dict(re.findall(r"^\d+\. \*\*(.+?)\*\*: (.+)$", section, re.MULTILINE))
+
+
+def _minutes(step: str) -> int:
+    """Return the one time limit of a step."""
+    (minutes,) = re.findall(r"within (\d+) minutes", step)
+    return int(minutes)
+
+
+def test_the_drill_says_that_a_long_loss_stops_live_timing():
+    drill = _drill()
+
+    assert list(drill) == ["Short network loss", "Long network loss", "Connect the network again", "Leave and return"]
+    assert (
+        "Press no key. Make sure that the age in the status line goes back to a few seconds"
+        in drill["Short network loss"]
+    )
+    assert "Make sure that the age in the status line grows." in drill["Long network loss"]
+    assert 'the text of the row "Stop, connection lost"' in drill["Long network loss"]
+    assert "a toast shows the same text. The tower and the map stay on the screen." in drill["Long network loss"]
+    assert (
+        "Make sure that the stop text stays. Pitwall does not connect to the feed again on its own after a stop."
+        in drill["Connect the network again"]
+    )
+    assert (
+        "Press `s`, then `l`. Make sure that the tower shows again, with a new data time and an age of a few seconds."
+        in drill["Leave and return"]
+    )
+
+
+def test_the_drill_waits_longer_than_the_limits_of_the_client():
+    policy, drill = FeedPolicy(), _drill()
+    # A silent loss ends at the read timeout. The last attempt starts before the outage limit and can wait for an answer.
+    longest_stop_s = policy.read_timeout_s + policy.outage_timeout_s + policy.answer_deadline_s
+    # After a short loss the network works again, so the first attempt gets its answers.
+    longest_return_s = policy.read_timeout_s + policy.backoff_base_s + policy.answer_deadline_s
+
+    assert longest_stop_s <= 60 * _minutes(drill["Long network loss"])
+    assert longest_return_s <= 60 * _minutes(drill["Short network loss"])
+
+
+def test_the_short_loss_ends_before_a_stop_and_the_wait_after_a_stop_is_longer_than_each_pause():
+    policy, drill = FeedPolicy(), _drill()
+    (loss_s,) = re.findall(r"for (\d+) seconds", drill["Short network loss"])
+    (wait_min,) = re.findall(r"wait for (\d+) minutes?\b", drill["Connect the network again"])
+    # With no network, each attempt can fail at once. Then only the pauses between the attempts delay the stop.
+    pauses = [min(policy.backoff_base_s * 2**n, policy.backoff_cap_s) for n in range(policy.max_attempts - 1)]
+
+    assert int(loss_s) < sum(pauses)
+    # A client that still tries connects after the longest pause and gets its answer before the deadline.
+    assert 60 * int(wait_min) >= policy.backoff_cap_s + policy.answer_deadline_s
+
+
+def test_the_drill_does_not_ask_for_the_word_stale():
+    # The client can stop before the age gets to the limit of the word, so the word can show or not.
+    limit = f"The word `stale` shows before the stop only when the age gets to {notices.STALE_AFTER_S // 60} minutes."
+
+    assert limit in _drill()["Long network loss"]
+    assert FeedPolicy().read_timeout_s < notices.STALE_AFTER_S
 
 
 def _public_pages() -> list[str]:

@@ -68,6 +68,7 @@ uv run pitwall --live
 
 ## Failure drill
 
-1. **Disconnect the network**: Disconnect the network cable or the Wi-Fi. Make sure that the age in the status line grows and that the word `stale` follows it after 2 minutes.
-2. **Connect the network again**: Make sure that the status line shows the new data time and the age goes back to a few seconds.
-3. **Leave and return**: Press `s`, then `l`. Make sure that Pitwall reads the feed again from the start.
+1. **Short network loss**: Disconnect the network cable or the Wi-Fi for 10 seconds, then connect it again. Press no key. Make sure that the age in the status line goes back to a few seconds within 2 minutes.
+2. **Long network loss**: Disconnect the network again and leave it disconnected. Make sure that the age in the status line grows. Make sure that the status line shows the text of the row "Stop, connection lost" within 4 minutes and that a toast shows the same text. The tower and the map stay on the screen. The word `stale` shows before the stop only when the age gets to 2 minutes.
+3. **Connect the network again**: Connect the network, then wait for 1 minute. Make sure that the stop text stays. Pitwall does not connect to the feed again on its own after a stop.
+4. **Leave and return**: Press `s`, then `l`. Make sure that the tower shows again, with a new data time and an age of a few seconds.

@@ -2,9 +2,10 @@
 
 import asyncio
 
+import httpx
 import pytest
 from conftest import notifications
-from f1feed_fakes import Conn, Drop, WaitFor, change_record, snapshot_record, sse
+from f1feed_fakes import Conn, Drop, Raise, WaitFor, change_record, snapshot_record, sse
 from feed_live_fakes import (
     NOW0,
     feed_screen,
@@ -34,6 +35,15 @@ def bad_change():
 
 def race_snapshot_script():
     return [sse({}), sse(snapshot_record(dict(race_state().topics))), WaitFor(asyncio.Event())]
+
+
+def lost_connection(snapshot):
+    """A connection that gives a snapshot, and then the network goes away with no error, so the read timeout ends it."""
+    return Conn(script=[*snapshot, Raise(httpx.ReadTimeout("no data"))])
+
+
+def no_network():
+    raise httpx.ConnectError("down")
 
 
 def toasts_of(app):
@@ -107,6 +117,45 @@ async def test_a_client_reconnect_after_a_restart_shows_no_second_toast():
         assert feed_screen(rig)._source is not None
         assert set(feed_screen(rig)._state[0]) == {1, 3, 63}
         assert toasts_of(rig.app) == [(notices.RESTARTING.format(n=1, m=3), "warning", False)]
+
+
+async def test_a_short_loss_connects_again_with_no_key_and_no_toast():
+    """Step 1 of the failure drill in ship/live-validation-checklist.md."""
+    rig = make_screen_rig(lost_connection(head_script()), Conn(conn_id="id-2", script=race_snapshot_script()))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 22)
+
+        (await rig.sleep.arrived(2.0)).release()
+        await wait_until(pilot, lambda: table.row_count == 3, "tower of the new connection")
+
+        assert str(parts_of(rig)[0].content) == FRESH_RACE
+        assert toasts_of(rig.app) == []
+
+
+async def test_a_long_loss_stops_and_only_the_keys_start_the_feed_again():
+    """Steps 2 to 4 of the failure drill in ship/live-validation-checklist.md."""
+    down = [Conn(on_negotiate=no_network) for _ in range(4)]
+    rig = make_screen_rig(lost_connection(head_script()), *down, Conn(conn_id="id-6", script=race_snapshot_script()))
+    async with rig.app.run_test(size=(120, 40)) as pilot:
+        table = await show_tower(rig, pilot, 22)
+        for delay in (2.0, 4.0, 8.0, 16.0):
+            (await rig.sleep.arrived(delay)).release()
+        await wait_until(pilot, lambda: bool(notifications(rig.app)), "stop toast")
+        await rig.app.screen.workers.wait_for_complete()
+        await pilot.pause()
+
+        status, _, map_widget = parts_of(rig)
+        assert str(status.content) == notices.STOP_DROPPED
+        assert toasts_of(rig.app) == [(notices.STOP_DROPPED, "error", False)]
+        assert (table.display, table.row_count, map_widget.display) == (True, 22, True)
+        # No attempt waits, so a network that comes back changes nothing.
+        assert (rig.fake.negotiates, rig.sleep.pending) == (5, 0)
+
+        await pilot.press("s")
+        await pilot.press("l")
+        await wait_tower(rig, pilot, 3)
+
+        assert str(parts_of(rig)[0].content) == FRESH_RACE
 
 
 async def test_fatal_error_shows_the_stop_text_in_status_and_toast():
