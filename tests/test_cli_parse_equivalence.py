@@ -1,51 +1,32 @@
 """parse_args keeps its namespace and its error lines.
 
 The rows come from the parse_args that stood before the split (the table is the output of a derivation
-script that ran against that code). Each row is the argv and either the four old namespace keys or the
-exit code with the last line of stderr.
+script that ran against that code). Each row is the argv and either the three old namespace keys or the
+exit code with the last line of stderr. The option --refresh-interval had no effect and is gone, so its
+two rows show the refusal.
 """
 
 import pytest
 
 from pitwall.cli import parse_args
 
-NAMESPACE_KEYS = ("refresh_interval", "replay", "replay_speed", "live")
+NAMESPACE_KEYS = ("replay", "replay_speed", "live")
 
 PARSE_ROWS = [
-    pytest.param(
-        [],
-        ("namespace", {"refresh_interval": 30, "replay": None, "replay_speed": 60.0, "live": False}),
-        id="no-argument",
-    ),
+    pytest.param([], ("namespace", {"replay": None, "replay_speed": 60.0, "live": False}), id="no-argument"),
     pytest.param(
         ["--refresh-interval", "5"],
-        ("namespace", {"refresh_interval": 5, "replay": None, "replay_speed": 60.0, "live": False}),
-        id="refresh-5",
-    ),
-    pytest.param(
-        ["--refresh-interval", "4"], ("exit", 2, "pitwall: error: refresh-interval must be at least 5"), id="refresh-4"
-    ),
-    pytest.param(
-        ["--refresh-interval", "0"], ("exit", 2, "pitwall: error: refresh-interval must be at least 5"), id="refresh-0"
-    ),
-    pytest.param(
-        ["--refresh-interval", "-1"],
-        ("exit", 2, "pitwall: error: refresh-interval must be at least 5"),
-        id="refresh-minus-1",
-    ),
-    pytest.param(
-        ["--refresh-interval", "abc"],
-        ("exit", 2, "pitwall: error: argument --refresh-interval: invalid int value: 'abc'"),
-        id="refresh-abc",
+        ("exit", 2, "pitwall: error: unrecognized arguments: --refresh-interval 5"),
+        id="removed-option",
     ),
     pytest.param(
         ["--replay", "."],
-        ("namespace", {"refresh_interval": 30, "replay": ".", "replay_speed": 60.0, "live": False}),
+        ("namespace", {"replay": ".", "replay_speed": 60.0, "live": False}),
         id="replay-dot",
     ),
     pytest.param(
         ["--replay", ""],
-        ("namespace", {"refresh_interval": 30, "replay": "", "replay_speed": 60.0, "live": False}),
+        ("namespace", {"replay": "", "replay_speed": 60.0, "live": False}),
         id="replay-empty",
     ),
     pytest.param(
@@ -65,12 +46,12 @@ PARSE_ROWS = [
     ),
     pytest.param(
         ["--replay", ".", "--replay-speed", "1"],
-        ("namespace", {"refresh_interval": 30, "replay": ".", "replay_speed": 1.0, "live": False}),
+        ("namespace", {"replay": ".", "replay_speed": 1.0, "live": False}),
         id="speed-1",
     ),
     pytest.param(
         ["--replay", ".", "--replay-speed", "600"],
-        ("namespace", {"refresh_interval": 30, "replay": ".", "replay_speed": 600.0, "live": False}),
+        ("namespace", {"replay": ".", "replay_speed": 600.0, "live": False}),
         id="speed-600",
     ),
     pytest.param(
@@ -88,11 +69,7 @@ PARSE_ROWS = [
         ("exit", 2, "pitwall: error: replay-speed must be between 1.0 and 600.0"),
         id="speed-0",
     ),
-    pytest.param(
-        ["--live"],
-        ("namespace", {"refresh_interval": 30, "replay": None, "replay_speed": 60.0, "live": True}),
-        id="live",
-    ),
+    pytest.param(["--live"], ("namespace", {"replay": None, "replay_speed": 60.0, "live": True}), id="live"),
     pytest.param(
         ["--live", "--replay", "."],
         ("exit", 2, "pitwall: error: cannot specify --live with --replay"),
@@ -103,18 +80,13 @@ PARSE_ROWS = [
         ("exit", 2, "pitwall: error: cannot specify --live with --replay"),
         id="live-with-missing-replay",
     ),
-    pytest.param(
-        ["--refresh-interval", "5", "--live"],
-        ("namespace", {"refresh_interval": 5, "replay": None, "replay_speed": 60.0, "live": True}),
-        id="refresh-5-live",
-    ),
     pytest.param(["--version"], ("exit", 0, ""), id="version"),
     pytest.param(["--help"], ("exit", 0, ""), id="help"),
     pytest.param(["--bogus"], ("exit", 2, "pitwall: error: unrecognized arguments: --bogus"), id="unknown-option"),
     pytest.param(
         ["--refresh-interval", "4", "--live", "--replay", "."],
-        ("exit", 2, "pitwall: error: refresh-interval must be at least 5"),
-        id="order-refresh-first",
+        ("exit", 2, "pitwall: error: unrecognized arguments: --refresh-interval 4"),
+        id="order-removed-option-first",
     ),
     pytest.param(
         ["--replay", "no-such-folder-for-pitwall", "--live"],

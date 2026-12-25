@@ -6,6 +6,8 @@ import sqlite3
 import httpx
 import pytest
 from conftest import notifications
+from textual.app import App
+from textual.command import CommandPalette
 from textual.widgets import Footer, Header
 
 from pitwall.api.jolpica import JolpicaClient
@@ -48,6 +50,22 @@ async def test_chassis_mounts(injected):
         assert isinstance(app.screen, ScheduleScreen)
         bound_keys = {binding.key for binding in app.BINDINGS}
         assert {"s", "n", "r", "p", "q", "l"} <= bound_keys
+    await client.aclose()
+
+
+async def test_ctrl_p_opens_the_palette_and_the_app_has_the_command_screenshot(injected):
+    # SECURITY.md names this command, because it writes a file outside the cache.
+    _conn, client, store, _requests = injected
+    app = PitwallApp(config=AppConfig(season=SEASON), store=store)
+
+    async with app.run_test() as pilot:
+        commands = [command.title for command in app.get_system_commands(app.screen)]
+        await pilot.press("ctrl+p")
+        await pilot.pause()
+        assert isinstance(app.screen, CommandPalette)
+        assert "Screenshot" in commands
+        # The palette shows these commands only when the app keeps the default command source of Textual.
+        assert App.COMMANDS <= app.COMMANDS
     await client.aclose()
 
 

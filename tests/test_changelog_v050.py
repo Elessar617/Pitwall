@@ -101,6 +101,14 @@ CHANGES = [
     "The new cache is in the user cache folder",
     "uvx --from git+https://github.com/Elessar617/Pitwall pitwall",
     "After that, use `uvx pitwall-f1`",
+    "The license line of the package is `MIT AND CC-BY-NC-SA-4.0` now",
+    "The code keeps the MIT license",
+    "you cannot use this data for a commercial purpose",
+    "The new file `LICENSE-DATA.md` names the data files and images that hold data of another project",
+    "A new data file or image in `src/pitwall`, `tests/fixtures` or `www/assets` needs a row in `LICENSE-DATA.md`",
+    "The table definitions in `tests/fixtures/schema/` need no row",
+    "The option `--refresh-interval` is gone",
+    "`unrecognized arguments: --refresh-interval`",
 ]
 # The limitations of v0.4.0 that are still true, the old recordings, and the check that no person did yet.
 LIMITATIONS = [

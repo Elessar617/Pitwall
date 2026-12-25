@@ -60,8 +60,9 @@ def test_the_version_command_prints_the_version(capsys):
 
 def test_metadata_has_readme_license_keywords_classifiers_and_urls():
     assert PROJECT["readme"] == "README.md"
-    assert PROJECT["license"] == "MIT"
-    assert PROJECT["license-files"] == ["LICENSE"]
+    # MIT covers the code. The second license covers the OpenF1 data that the package holds.
+    assert PROJECT["license"] == "MIT AND CC-BY-NC-SA-4.0"
+    assert PROJECT["license-files"] == ["LICENSE", "LICENSE-DATA.md"]
     assert PROJECT["keywords"] == KEYWORDS
     assert PROJECT["classifiers"] == CLASSIFIERS
     assert PROJECT["urls"] == URLS
@@ -82,7 +83,7 @@ def test_no_license_classifier():
 def test_sdist_include_list_holds_no_scaffold_path():
     sdist = PYPROJECT["tool"]["hatch"]["build"]["targets"]["sdist"]
 
-    assert sdist["include"] == ["/src/pitwall", "/README.md", "/LICENSE", "/pyproject.toml"]
+    assert sdist["include"] == ["/src/pitwall", "/README.md", "/LICENSE", "/LICENSE-DATA.md", "/pyproject.toml"]
 
 
 def test_no_tracked_file_outside_the_package_folder_matches_the_sdist_include_list():

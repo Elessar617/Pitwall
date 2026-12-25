@@ -408,17 +408,20 @@ what it is actually allowed to check.
 
 **A bigger track map.** The original map was cramped — the trace under-filled
 its grid. The fix enlarged it to the current 56×32 braille panel, centred it in
-a round border with a caption, and made the layout responsive: the map appears
-once the terminal is at least 100 columns wide, and below that the timing tower
-expands to fill the width on its own. The projection maths did not change at all
-— the dots were already aspect-correct, so only two grid-extent constants moved.
-One glitch slipped through anyway: a one-column border-wrap that was only visible
-in a real terminal, not in tests. The terminal is the final test.
+a round border with a caption, and made the layout responsive: the map appeared
+once the terminal was at least 100 columns wide, and below that the timing tower
+stood alone. The projection maths did not change at all — the dots were already
+aspect-correct, so only two grid-extent constants moved. One glitch slipped
+through anyway: a one-column border-wrap that was only visible in a real
+terminal, not in tests. The terminal is the final test. The limit of 100 columns
+was too low as well, because a terminal of 100 to 105 columns cut the right end
+of the panel. This changed in v0.5.0: the map now needs a terminal of at least
+106 columns.
 
 ## Shipping it
 
-`v0.3.0` is the public release: install straight from GitHub with `uv`, no PyPI
-step yet.
+`v0.3.0` was the first public release. It came straight from GitHub with `uv`,
+with no PyPI step.
 
 ```console
 $ uvx --from git+https://github.com/Elessar617/Pitwall pitwall

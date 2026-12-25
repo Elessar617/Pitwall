@@ -11,7 +11,7 @@ from pitwall.api.jolpica import JolpicaClient
 from pitwall.app import PitwallApp
 from pitwall.cache.store import SeasonStore
 from pitwall.config import AppConfig
-from pitwall.errors import DataParseError, JolpicaNetworkError
+from pitwall.errors import DataParseError, JolpicaHttpError, JolpicaNetworkError
 
 PLAIN = json.dumps({"MRData": {"total": "0", "RaceTable": {"Races": []}}}).encode()
 GOOD_GZIP = gzip.compress(PLAIN)
@@ -48,6 +48,22 @@ async def test_an_infinite_total_is_a_data_error(raw_total):
     async with JolpicaClient(transport=serving(total_body(raw_total))) as client:
         with pytest.raises(DataParseError, match="Malformed or missing total in MRData envelope"):
             await client.get_races(2026)
+
+
+@pytest.mark.parametrize("target", ["https://example.com/races.json", "http://api.jolpi.ca/ergast/f1/2026.json"])
+async def test_a_redirect_is_an_error_after_one_request(target):
+    # SECURITY.md names the hosts of the app and says that it uses HTTPS. A redirect could name another host or HTTP.
+    asked = []
+
+    def redirect(request: httpx.Request) -> httpx.Response:
+        asked.append((request.url.scheme, request.url.host))
+        return httpx.Response(301, headers={"location": target})
+
+    async with JolpicaClient(transport=wrap_transport(redirect)) as client:
+        with pytest.raises(JolpicaHttpError, match="301"):
+            await client.get_races(2026)
+
+    assert asked == [("https", "api.jolpi.ca")]
 
 
 APP_CASES = {

@@ -16,14 +16,24 @@ Use this list for a release of the package `pitwall-f1`. The owner does each ste
    | Workflow name | `release.yml` |
    | Environment name | `pypi` |
 
+   PyPI deletes a pending publisher after 30 days without an upload. Then add it again.
+
 4. In the settings of the GitHub repository, make the environment `pypi`. Add yourself as a required reviewer. Permit only tags that start with `v`.
 5. In the same settings, add a ruleset for the tags that start with `v`. The ruleset blocks an update and a deletion. It does not block a creation, because each release makes a new tag.
 
 ## Each release
 
-1. Merge the release into `main`, and push `main` to GitHub. CI must pass on that commit. The release stops when the commit is not on `main`.
+1. Merge the release into `main`, and push `main` to GitHub. Then get the newest commit of `main`, and read its CI run.
+
+   ```bash
+   git fetch origin
+   gh run list --workflow ci.yml --event push --commit "$(git rev-parse origin/main)" --json headSha,conclusion
+   ```
+
+   The `conclusion` must be `success`. If the list or the `conclusion` is empty, CI did not end. Then wait, and run both commands again. Use the commit in `headSha` for steps 2 to 5. The release stops when the commit of the tag is not on `main`.
+
 2. Make sure that `pyproject.toml`, `src/pitwall/__init__.py` and `ship/changelog/v0.5.0.md` give the same version.
-3. In a clean checkout of `main`, run the package check. It must end with exit code 0.
+3. In a clean checkout of this commit, run the package check. It must end with exit code 0.
 
    ```bash
    uv run python scripts/check_wheel.py
@@ -35,10 +45,10 @@ Use this list for a release of the package `pitwall-f1`. The owner does each ste
    uv audit --frozen --no-group docs --preview-features audit
    ```
 
-5. Make the tag.
+5. Make the tag. In the command, write the value of `headSha` in the place of `COMMIT`.
 
    ```bash
-   git tag -a v0.5.0 -m "v0.5.0"
+   git tag -a v0.5.0 -m "v0.5.0" COMMIT
    ```
 
 6. Push the tag.
