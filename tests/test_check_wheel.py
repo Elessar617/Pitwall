@@ -12,6 +12,7 @@ from check_wheel import (
     Probe,
     check_metadata_text,
     check_probe,
+    check_record,
     check_sdist_names,
     check_version_output,
     check_wheel_names,
@@ -273,8 +274,119 @@ def test_metadata_check_flags(text, named):
     assert named in findings[0]
 
 
+# uv reads the name of a header in any case. A line that starts with a space or a tab goes on with the line before it.
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Requires-Dist: other>=1",
+        "License-File: OTHER",
+        "Requires-Dist: httpx>=0.28.1",
+        "requires-dist: other>=1",
+        "AUTHOR-EMAIL: Someone",
+        " , other>=1",
+        "\t, other>=1",
+    ],
+)
+def test_metadata_check_flags_one_line_more_than_the_project_sets(line):
+    text = _with_line("Description-Content-Type: text/markdown\n", f"Description-Content-Type: text/markdown\n{line}\n")
+
+    assert check_metadata_text(text, VERSION) == [f"metadata holds a line that must not be there: {line}"]
+
+
 def test_metadata_check_reads_the_header_only():
     assert check_metadata_text(METADATA_TEXT + "Author-email: in the body\n", VERSION) == []
+
+
+def test_a_name_that_occurs_two_times_is_a_finding():
+    wheel_name, sdist_name = "pitwall/__init__.py", f"{SDIST_ROOT}/PKG-INFO"
+
+    wheel_findings = check_wheel_names([*WHEEL_NAMES, wheel_name], VERSION)
+    sdist_findings = check_sdist_names([*SDIST_NAMES, sdist_name], VERSION)
+
+    assert wheel_findings == [f"two entries with one name in the wheel: {wheel_name}"]
+    assert sdist_findings == [f"two entries with one name in the source archive: {sdist_name}"]
+
+
+def test_two_names_that_differ_only_in_upper_and_lower_case_are_a_finding():
+    # On a disk of macOS or Windows, the second file replaces the first one.
+    wheel_name, sdist_name = "pitwall/App.py", f"{SDIST_ROOT}/src/pitwall/App.py"
+
+    wheel_findings = check_wheel_names([*WHEEL_NAMES, wheel_name], VERSION)
+    sdist_findings = check_sdist_names([*SDIST_NAMES, sdist_name], VERSION)
+
+    assert wheel_findings == [
+        f"two entries with one name in the wheel: pitwall/{name}" for name in ("app.py", "App.py")
+    ]
+    assert sdist_findings == [
+        f"two entries with one name in the source archive: {SDIST_ROOT}/src/pitwall/{name}"
+        for name in ("app.py", "App.py")
+    ]
+
+
+# Each path starts in the right folder, and a tool of some system can still write the file to another place.
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../evil.pth",
+        "../evil/",
+        "./app.py",
+        "/app.py",
+        "..\\..\\evil.pth",
+        "C:evil.pth",
+        "app.py\nb.py",
+        "a b.py",
+        "\u00e9.py",
+    ],
+)
+def test_a_path_with_a_part_that_is_no_plain_name_is_a_finding(path):
+    wheel_name, sdist_name = f"pitwall/{path}", f"{SDIST_ROOT}/src/pitwall/{path}"
+
+    wheel_findings = check_wheel_names([*WHEEL_NAMES, wheel_name], VERSION)
+    sdist_findings = check_sdist_names([*SDIST_NAMES, sdist_name], VERSION)
+
+    assert wheel_findings == [f"not a plain path in the wheel: {wheel_name}"]
+    assert sdist_findings == [f"not a plain path in the source archive: {sdist_name}"]
+
+
+RECORD = f"{DIST_INFO}/RECORD"
+# openssl made the two checksums: `openssl dgst -sha256 -binary`, then base64 in the form for addresses with no `=`.
+RECORD_FILES = {
+    "pitwall/__init__.py": b"",
+    "pitwall/app.py": b"x = 1\n",
+    RECORD: (
+        "pitwall/__init__.py,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0\n"
+        "pitwall/app.py,sha256=nia_NpkRxFwkPGhBR7I_yeHc_PJX0pmhxjIBam_NM_Q,6\n"
+        f"{RECORD},,\n"
+    ).encode(),
+}
+
+
+def test_record_check_accepts_a_line_for_each_file():
+    assert check_record(RECORD_FILES, VERSION) == []
+
+
+def test_record_check_leaves_a_missing_record_to_the_check_of_the_names():
+    files = {name: data for name, data in RECORD_FILES.items() if name != RECORD}
+
+    assert check_record(files, VERSION) == []
+    assert check_wheel_names([name for name in WHEEL_NAMES if name != RECORD], VERSION) == [
+        f"missing from the wheel: {RECORD}"
+    ]
+
+
+RECORD_BREAKS = {
+    "other-content": ({"pitwall/app.py": b"x = 2\n"}, "pitwall/app.py"),
+    "no-content": ({"pitwall/app.py": b""}, "pitwall/app.py"),
+    "a-file-with-no-line": ({"pitwall/new.py": b""}, "pitwall/new.py"),
+    "a-line-with-no-file": ({RECORD: RECORD_FILES[RECORD] + b"pitwall/new.py,sha256=x,0\n"}, "pitwall/new.py"),
+    "no-line-for-record": ({RECORD: RECORD_FILES[RECORD].replace(RECORD.encode() + b",,\n", b"")}, RECORD),
+    "a-byte-that-is-no-text": ({RECORD: RECORD_FILES[RECORD].replace(b",6\n", b",6\xff\n")}, "pitwall/app.py"),
+}
+
+
+@pytest.mark.parametrize(("changed", "named"), RECORD_BREAKS.values(), ids=RECORD_BREAKS.keys())
+def test_record_check_flags_each_file_that_does_not_fit_its_line(changed, named):
+    assert check_record(RECORD_FILES | changed, VERSION) == [f"a file of the wheel does not fit RECORD: {named}"]
 
 
 def test_version_check_accepts_the_expected_line():

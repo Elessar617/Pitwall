@@ -60,7 +60,8 @@ def good_script(*extra: Any) -> list[Any]:
     return [sse({}), sse(snapshot_record()), *extra]
 
 
-Headers = dict[str, str] | list[tuple[str, str]]
+# Only the list of bytes can hold a header outside ASCII.
+Headers = dict[str, str] | list[tuple[str, str]] | list[tuple[bytes, bytes]]
 
 
 def _answer(status: int, body: bytes, headers: Headers | None = None) -> httpx.Response:

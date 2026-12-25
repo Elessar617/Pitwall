@@ -11,7 +11,7 @@ from pitwall.errors import (
     JolpicaNetworkError,
     RateLimitedError,
 )
-from pitwall.http_cap import read_capped
+from pitwall.http_cap import BAD_REDIRECT_ERRORS, no_cookies, read_capped
 from pitwall.models import (
     Constructor,
     ConstructorStanding,
@@ -64,6 +64,7 @@ class JolpicaClient:
         self._client = httpx.AsyncClient(
             transport=transport,
             headers=headers,
+            cookies=no_cookies(),
             timeout=timeout,
             trust_env=trust_env,
         )
@@ -93,8 +94,9 @@ class JolpicaClient:
             try:
                 async with self._client.stream("GET", url, params=params) as raw:
                     response, too_large = await read_capped(raw, MAX_BODY_BYTES, raw.request)
-            except httpx.RequestError as e:
-                # Failure Mode: httpx.RequestError (a transport fault or a body that cannot be decoded) -> JolpicaNetworkError with raise-from chaining.
+            except (httpx.RequestError, *BAD_REDIRECT_ERRORS) as e:
+                # Failure Mode: httpx.RequestError (a transport fault or a body that cannot be decoded) or a redirect target
+                # that httpx cannot use -> JolpicaNetworkError with raise-from chaining.
                 raise JolpicaNetworkError(e) from e
 
             # An answer over the limit wins over its status. The error holds the limit and no part of the body.

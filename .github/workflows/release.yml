@@ -5,7 +5,8 @@
 # reaches one script only through the shell variable GITHUB_REF_NAME, in double quotes.
 #
 # Job gates checks the tag and the commit and runs every gate, job build makes the two
-# archives, and only job publish holds the identity and runs no code of the project.
+# archives and checks their names and metadata, and only job publish holds the identity
+# and runs no code of the project.
 
 name: Release
 
@@ -78,6 +79,9 @@ jobs:
 
       - name: Build distribution
         run: uv build
+
+      - name: Check the archives
+        run: uv run --no-project python scripts/check_wheel.py --dist dist --verbose
 
       - name: Keep the archives
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

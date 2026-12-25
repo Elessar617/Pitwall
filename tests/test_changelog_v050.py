@@ -50,6 +50,11 @@ CHANGES = [
     "starts at the heartbeat time",
     "a very deep JSON value in the season data now shows `load failed`",
     "`--replay` with a folder that you cannot reach now gives the usage error `replay directory does not exist`",
+    "Each redirect to an address that Pitwall cannot use now shows `load failed` on the season screens. "
+    "Before, some of these redirects ended Pitwall with a Python traceback.",
+    "A cookie with a character outside ASCII does no harm on the season screens. "
+    "In live timing, it ends only the connection that got it. "
+    "Before, such a cookie ended Pitwall with a Python traceback.",
     "CI runs the full test suite on Python 3.13, 3.14 and 3.15",
     "scripts/record_feed.py",
     "0 with at least one record, 1 with none, 2 for a bad command line, and 3 when the run or the job removal fails",
@@ -92,6 +97,19 @@ CHANGES = [
     "a terminal of 24 rows still shows the complete circuit with its caption",
     "`scripts/capture_openf1_session.py` writes each file in one step",
     "the script stops with one error line and the new exit code 4",
+    "`scripts/capture_openf1_session.py` refuses `--drivers` without `--plan-only`. "
+    "It gives a usage error and exit code 2. Before, the script ignored the option and gave no message.",
+    "`scripts/capture_openf1_session.py` refuses `--date-start` without `--date-end`, and `--date-end` without `--date-start`",
+    "It also refuses an empty time. It gives a usage error and exit code 2. "
+    "Before, the script took both times from the session and gave no message.",
+    "`scripts/check_wheel.py --dist DIR` checks the two archives in `DIR`: the two file names, the name and the content "
+    "of each file in the wheel, the names in the source archive, and the metadata of both. "
+    "It installs nothing. The release workflow runs it on the archives that go to PyPI. "
+    "Before, no check read these two archives.",
+    "The build backend `hatchling` and the packages that it needs have fixed versions in `pyproject.toml`. "
+    "The new dependency group `build` puts them into the lock file, so `uv audit` reads them too. "
+    "`ship/release-checklist.md` says how to change a version.",
+    "The script now changes a time with an offset to UTC. Before, it ignored the offset.",
     "`scripts/derive_circuit_lines.py`, `scripts/make_f1feed_fixture.py` and `scripts/make_session_switch_fixture.py`",
     "write the `--out` file in one step",
     "Each script refuses a folder, a pipe or a device at `--out`",

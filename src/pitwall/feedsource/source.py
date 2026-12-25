@@ -37,6 +37,7 @@ from pitwall.feedsource.mapping import (
     stints_from_state,
 )
 from pitwall.feedsource.notices import RESTARTING, notice_for
+from pitwall.http_cap import no_cookies
 from pitwall.openf1.models import MAX_DATE_YEAR, MIN_DATE_YEAR, SessionDriver, Stint
 from pitwall.openf1.replay import ReplayEvent, ReplayTick
 from pitwall.textsafe import clean_text
@@ -408,7 +409,8 @@ class FeedSource:
         Bound: the loop makes at most max_total + 1 passes, and each pass but the last follows a counted restart.
         """
         options = self._options
-        async with httpx.AsyncClient(transport=options.transport) as http:
+        # FeedClient keeps the cookies of each connection itself, so a bad cookie ends with its connection.
+        async with httpx.AsyncClient(transport=options.transport, cookies=no_cookies()) as http:
             client = FeedClient(http, policy=options.policy, sleep=options.sleep, clock=options.monotonic)
             for _ in range(options.restart.max_total + 1):
                 try:

@@ -10,6 +10,7 @@ PUBLISHER_ROW = re.compile(r"^ *\| ([A-Z][^|]*?) \| `([^`]+)` \|$", re.MULTILINE
 BASH_BLOCK = re.compile(r"^ *```bash\n(.*?)^ *```$", re.DOTALL | re.MULTILINE)
 FILE_NAME = re.compile(r"`((?:[\w.-]+/)*[\w.-]+\.(?:md|py|toml|yml))`")
 AUDIT = "ship/docs/2026-12-23-dependency-audit.md"
+BACKEND_TEST = "tests/test_package_metadata.py"
 
 
 def checklist() -> str:
@@ -61,6 +62,12 @@ def test_the_commands_use_the_versions_of_the_package_and_of_the_workflow() -> N
         f"gh api repos/actions/checkout/commits/{checkout_tag} --jq .sha",
         f"gh api repos/astral-sh/uv/releases/tags/{uv_version} "
         """--jq '.assets[] | select(.name == "uv-x86_64-unknown-linux-gnu.tar.gz") | .digest'""",
+        "uv lock",
+        "uv export --frozen --only-group build --no-hashes --no-annotate --no-header",
+        "uv lock",
+        "uv audit --frozen --no-group docs --preview-features audit",
+        "uv run python scripts/check_wheel.py",
+        "uv lock --upgrade-package 'NAME==VERSION'",
         "uv run --group docs mkdocs gh-deploy",
     ]
     assert f"It must print `pitwall {version}`." in checklist()
@@ -104,6 +111,50 @@ def test_the_named_jobs_are_the_jobs_of_the_release_workflow() -> None:
 
     assert jobs
     assert list(dict.fromkeys(re.findall(r"[Tt]he job `(\w+)`", checklist()))) == jobs
+
+
+def test_the_step_of_the_release_run_says_what_the_job_build_checks() -> None:
+    (step,) = [step for step in steps("Each release") if step.startswith("Open the run of `release.yml`")]
+
+    assert "The job `build` makes the two archives, and it checks their names and their metadata." in step
+    assert "scripts/check_wheel.py --dist dist" in release_workflow().partition("\n  build:\n")[2]
+
+
+def test_the_steps_for_the_build_backend_name_each_place_that_holds_a_version() -> None:
+    files = {name: (ROOT / name).read_text(encoding="utf-8") for name in ("pyproject.toml", BACKEND_TEST)}
+    (requirement,) = tomllib.loads(files["pyproject.toml"])["build-system"]["requires"]
+    backend = requirement.partition("==")[0]
+    each = steps("If you change the version of the build backend")
+    (version,) = [step for step in each if f"`{backend}==`" in step]
+    (packages,) = [step for step in each if "`build-constraint-dependencies`" in step]
+
+    assert (
+        f"Open <https://pypi.org/project/{backend}/#history>, and select a release that is at least 7 days old."
+        in each[0]
+    )
+    assert "the two places with" in version
+    assert {name: files[name].count(requirement) for name in files} == {"pyproject.toml": 2, BACKEND_TEST: 1}
+    assert "build-constraint-dependencies = [" in files["pyproject.toml"]
+    assert "`BUILD_PACKAGES`" in packages
+    assert f"equal to the printed lines, without the line of `{backend}`." in packages
+    assert "\nBUILD_PACKAGES = [" in files[BACKEND_TEST]
+    assert [name for step in (version, packages) for name in files if f"`{name}`" in step] == [*files, *files]
+    assert each[-1].startswith("Run the dependency audit and the package check. Each must end with exit code 0.")
+
+
+def test_the_section_of_the_build_backend_says_what_the_two_uv_steps_leave_open() -> None:
+    # Only uv reads the list, and only from the project file of its folder. `uv lock` alone never raises a package that
+    # still fits.
+    section = checklist().partition("\n## If you change the version of the build backend\n")[2].partition("\n## ")[0]
+
+    assert (
+        "A build does not read `uv.lock`. When uv runs in a checkout, it takes the versions of the backend "
+        "and of its packages from `pyproject.toml`. In another folder, an install of the source archive uses "
+        "the version of `hatchling`, and the newest releases of the other packages."
+    ) in section
+    assert "To change only one of these packages, skip steps 1 and 2." in section
+    assert "In step 3, use this command in the place of `uv lock`." in section
+    assert "Write the package and its new version in the place of `NAME` and `VERSION`." in section
 
 
 def test_each_named_file_exists() -> None:

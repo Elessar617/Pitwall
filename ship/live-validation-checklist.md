@@ -31,20 +31,20 @@ uv run pitwall --live
 
 ## What to verify
 
-1. **Session choice**: Press `l`. Make sure that the screen shows `Connecting to live session…` and then the name of the open session. Before the session starts, the screen must show the start time of the next session.
-2. **Data status**: Make sure that the status line shows the time of the newest data, the age of the last change and the session name. Make sure that the age grows while the feed is quiet and that the word `stale` follows it after 2 minutes.
+1. **Session choice**: Press `l`. Make sure that the status line names the open session. A session opens 15 minutes before its start time. When no session is open, the status line must show the start time of the next session. The text `Connecting to live session…` can be too short to see, because it shows only while Pitwall reads the schedule.
+2. **Data status**: Make sure that the status line shows the time of the newest data, the age of the last change and the session name. Make sure that the age goes back to 0 seconds at each change. The feed sends a heartbeat about every 15 seconds, so the word `stale` shows only when the feed pauses for 2 minutes or more. The word then stands after the session name.
 3. **Timing tower**: Make sure that the tower lists each driver with the position, the gaps, the last lap and the tyre. Compare the order with the official timing screen.
-4. **Estimated map**: Make sure that the map pane has the title `Track · positions estimated` and that each car has a marker. Only the Yas Marina circuit has map data. At any other circuit the pane must show a text and no outline, and the tower must still work.
-5. **Status texts**: Make sure that each status the screen shows is exactly one of the texts in the table below.
+4. **Estimated map**: Use a terminal of at least 106 columns, because a narrower one shows no map pane. Only the Yas Marina circuit has map data. At this circuit, make sure that the map pane has the title `Track · positions estimated`. Wait for 1 minute, then make sure that each car that runs on the track has a marker. Cars in the same cell show as one marker. A car gets its first marker when it passes a timing line. A car that passes no timing line for 2 minutes, for example a car in its garage, has no marker. At any other circuit the pane must show a text and no outline, and the tower must still work.
+5. **Status texts**: Make sure that each status text has the form of one text in the table below. The times, the names and the numbers in the table are examples. With another tower view (key `v`), a text that starts with `Live · data to` ends with the name of the view. A session name that does not fit in the line ends with `…` or is absent.
 
 ### Verification Table
 
-| Scenario / State | Expected Status Text (Verbatim) | Description / Trigger |
+| Scenario / State | Expected Status Text (Example) | Description / Trigger |
 |---|---|---|
 | Connecting | `Connecting to live session…` | The screen opens in live mode and reads the schedule. |
 | Open session, no data | `Live: Practice 2 — waiting for data…` | The session is open, and the feed has sent no timing data yet. |
 | Healthy feed | `Live · data to 13:45:38 UTC · last change 5 s ago · Practice 2` | The status shows the time of the newest data, the age of the last change and the session name. |
-| Quiet feed | `Live · data to 13:45:38 UTC · last change 2 min 10 s ago · stale` | The last change is 2 minutes old or older. The word `stale` ends the line. |
+| Quiet feed | `Live · data to 13:45:38 UTC · last change 2 min 10 s ago · Practice 2 · stale` | The last change is 2 minutes old or older. The word `stale` stands after the session name. |
 | Upcoming session | `Live: Race (Abu Dhabi Grand Prix) has not started — begins 2026-12-06 13:00 UTC.` | The next session of the schedule has not started. |
 | No upcoming session | `Live unavailable — no upcoming session in the season schedule.` | The schedule has no later session. |
 | No schedule | `Live unavailable — could not load the season schedule.` | The season schedule did not load. |
@@ -58,7 +58,7 @@ uv run pitwall --live
 | Map, other layout | `No estimated map. The feed does not show the mini-sector layout that Pitwall has for this circuit.` | The feed lists a mini-sector layout that differs from the layout in Pitwall. |
 | Map, bad data file | `No estimated map. The circuit data in Pitwall is not valid.` | The map data file of the circuit is not valid. |
 
-6. **Return to the Live screen**: Press `s`, then `l`. Make sure that the status goes back to `Connecting to live session…` and that live data shows again after the next change of the feed.
+6. **Return to the Live screen**: Press `s`, then `l`. Make sure that live data shows again within 1 minute. Pitwall connects to the feed again, and the feed sends its complete state at once. So the texts `Connecting to live session…` and `Live: Practice 2 — waiting for data…` can be too short to see.
 
 ## Known degradations
 
@@ -68,6 +68,7 @@ uv run pitwall --live
 
 ## Failure drill
 
-1. **Disconnect the network**: Disconnect the network cable or the Wi-Fi. Make sure that the age in the status line grows and that the word `stale` follows it after 2 minutes.
-2. **Connect the network again**: Make sure that the status line shows the new data time and the age goes back to a few seconds.
-3. **Leave and return**: Press `s`, then `l`. Make sure that Pitwall reads the feed again from the start.
+1. **Short network loss**: Disconnect the network cable or the Wi-Fi for 10 seconds, then connect it again. Press no key. Make sure that the age in the status line goes back to a few seconds within 2 minutes.
+2. **Long network loss**: Disconnect the network again and leave it disconnected. Make sure that the age in the status line grows. Make sure that the status line shows the text of the row "Stop, connection lost" within 4 minutes and that a toast shows the same text. The tower and the map stay on the screen. The word `stale` shows before the stop only when the age gets to 2 minutes.
+3. **Connect the network again**: Connect the network, then wait for 1 minute. Make sure that the stop text stays. Pitwall does not connect to the feed again on its own after a stop.
+4. **Leave and return**: Press `s`, then `l`. Make sure that the tower shows again, with a new data time and an age of a few seconds.

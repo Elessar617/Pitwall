@@ -99,6 +99,32 @@ async def test_read_capped_keeps_the_status_and_headers_but_not_the_encoding_hea
     assert capped.json() == []
 
 
+async def test_read_capped_keeps_each_header_byte_for_byte():
+    # httpx reads a header with a byte outside ASCII. It cannot write such a header again from text.
+    sent = [(b"X-Note", b"caf\xe9"), (b"x-note", "café".encode()), (b"location", b"/caf\xe9")]
+    response = httpx.Response(301, headers=sent, stream=CountingStream([b"[]"]))
+
+    capped, _ = await read_capped(response, 100, REQUEST)
+
+    assert capped.headers.raw == [*sent, (b"Content-Length", b"2")]
+
+
+async def test_read_capped_removes_the_encoding_headers_in_each_spelling():
+    # A server can send these names with capital letters, and the raw headers keep them.
+    body = gzip.compress(b"[]")
+    sent = [
+        (b"Content-Encoding", b"gzip"),
+        (b"CONTENT-LENGTH", str(len(body)).encode()),
+        (b"Transfer-Encoding", b"chunked"),
+    ]
+    response = httpx.Response(200, headers=sent, stream=CountingStream([body]))
+
+    capped, _ = await read_capped(response, 100, REQUEST)
+
+    assert capped.content == b"[]"
+    assert capped.headers.raw == [(b"Content-Length", b"2")]
+
+
 async def test_read_capped_closes_the_stream_when_it_stops_early():
     response, stream = answer([b"x" * 10] * 100)
 

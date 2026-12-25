@@ -178,10 +178,12 @@ def _count_topic(text: str, tally: Tally) -> None:
 def _negotiate_token(answer: httpx.Response) -> str:
     """Return the connection token of a negotiate answer, read as the product client reads it.
 
-    Raise FeedProtocolError for an answer that is not a JSON object (also one that nests too deep) or that has no
-    non-empty text token.
+    The answer is UTF-8, whatever charset it names. httpx would read `answer.text` with the charset of the answer, and
+    some of the names that Python knows raise an AssertionError or a TypeError there.
+    Raise UnicodeDecodeError for an answer that is not UTF-8, and FeedProtocolError for an answer that is not a JSON
+    object (also one that nests too deep) or that has no non-empty text token.
     """
-    token = parse_record(answer.text).get("connectionToken")
+    token = parse_record(answer.content.decode("utf-8")).get("connectionToken")
     if not isinstance(token, str) or not token:
         raise FeedProtocolError(NO_CONNECTION_ID)
     return token
@@ -270,7 +272,7 @@ async def _attempt(n: int, out_dir: Path, end: datetime, tally: Tally, env: Env)
             await one_connection(n, out_dir, end, tally, env)
     except TimeoutError:
         pass
-    except (httpx.HTTPError, FeedError, ValueError, KeyError) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, FeedError, ValueError, KeyError) as exc:
         log(out_dir, env, f"connect {n} failed: {_failure_text(exc)}")
         return False
     got = tally.records - before

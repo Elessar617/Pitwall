@@ -10,6 +10,11 @@ Exit codes:
   3  incomplete capture: the manifest lists every gap and the captured files stay on disk
   4  a file or its folder cannot be written: the capture stops, and the old file stays
 
+--drivers works only with --plan-only, because a capture takes the drivers from the session. --date-start and
+--date-end work only together. With neither of them, the script takes both times from the session. A capture with
+--drivers, with one time or with an empty time is a usage error, and the script then sends no request. Two times that
+the script cannot use are a gap in the manifest (exit code 3).
+
 The manifest holds the circuit name of the session as circuit_short_name. The name comes with the session times,
 so it is null when the command line gives both times: then the script does not ask for the session.
 
@@ -84,14 +89,24 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("meeting_key", type=int, help="Meeting key")
     parser.add_argument("session_key", type=int, help="Session key")
     parser.add_argument("--plan-only", action="store_true", help="Print plan URLs and exit")
-    parser.add_argument("--date-start", type=str, default=None, help="Start time override")
+    parser.add_argument(
+        "--date-start",
+        type=str,
+        default=None,
+        help="Start time, in UTC when it has no offset. Give it with --date-end",
+    )
     parser.add_argument(
         "--date-end",
         type=str,
         default=None,
-        help="End time override. With both overrides, the recording has no circuit name",
+        help=(
+            "End time, in UTC when it has no offset. Give it with --date-start. "
+            "Give an offset on both times or on neither. With both times, the recording has no circuit name"
+        ),
     )
-    parser.add_argument("--drivers", type=str, default=None, help="Comma-separated driver numbers")
+    parser.add_argument(
+        "--drivers", type=str, default=None, help="Comma-separated driver numbers. Only with --plan-only"
+    )
     return parser.parse_args(argv)
 
 
@@ -115,10 +130,20 @@ def location_url(session_key: int, drv: int, start_s: str, end_s: str) -> str:
 
 
 def parse_bound(value: object) -> datetime.datetime:
-    """Parse an ISO time that may end in Z. A value that is not text raises ValueError."""
+    """Parse an ISO time that may end in Z. A time with an offset comes back in UTC.
+
+    A value that is not text and a time that has no UTC date raise ValueError.
+    """
     if not isinstance(value, str):
         raise ValueError("a time must be text")  # noqa: TRY003, TRY004 - the callers catch ValueError for each unusable time
-    return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    moment = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if moment.tzinfo is None:
+        return moment
+    try:
+        # A request holds no offset, and the times of OpenF1 are in UTC.
+        return moment.astimezone(datetime.UTC)
+    except OverflowError:
+        raise ValueError("a time must be in the years 1 to 9999 in UTC") from None  # noqa: TRY003 - the message goes to the user as the usage error
 
 
 def plan_lines(session_key: int, date_start: str, date_end: str, drivers_str: str) -> tuple[list[str], bool]:
@@ -126,7 +151,10 @@ def plan_lines(session_key: int, date_start: str, date_end: str, drivers_str: st
     start_dt = parse_bound(date_start)
     end_dt = parse_bound(date_end)
     if not usable_bounds(start_dt, end_dt):
-        raise ValueError("--date-start and --date-end must be times, and the end must come after the start")  # noqa: TRY003 - the message goes to the user as the usage error
+        raise ValueError(  # noqa: TRY003 - the message goes to the user as the usage error
+            "--date-start and --date-end must be times with an offset on both or on neither, "
+            "and the end must come after the start"
+        )
     try:
         drivers = [int(d.strip()) for d in drivers_str.split(",") if d.strip()]
     except ValueError:
@@ -449,7 +477,7 @@ def capture_session(
     locations: list[dict] = []
     session: dict = {}
     cause = "no start or end time"
-    if not date_start or not date_end:
+    if date_start is None and date_end is None:
         session, cause = fetch_session(client, session_key)
         date_start, date_end = session.get("date_start"), session.get("date_end")
     circuit_name = session.get("circuit_short_name")
@@ -509,7 +537,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.plan_only:
         if not args.date_start or not args.date_end or not args.drivers:
-            sys.stderr.write("Usage error: --plan-only requires overrides.\n")
+            sys.stderr.write("Usage error: --plan-only needs --date-start, --date-end and --drivers.\n")
             return EXIT_USAGE
         try:
             print_plan(args.session_key, args.date_start, args.date_end, args.drivers)
@@ -518,6 +546,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             return EXIT_USAGE
         return EXIT_OK
 
+    if args.drivers is not None:
+        sys.stderr.write(
+            "Usage error: --drivers works only with --plan-only. A capture takes the drivers from the session.\n"
+        )
+        return EXIT_USAGE
+    times = (args.date_start, args.date_end)
+    if times != (None, None) and not all(times):
+        sys.stderr.write(
+            "Usage error: give both --date-start and --date-end, or give neither. An empty value does not count.\n"
+        )
+        return EXIT_USAGE
     return run_network_capture(args.meeting_key, args.session_key, args.date_start, args.date_end)
 
 

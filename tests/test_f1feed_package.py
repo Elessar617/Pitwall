@@ -26,9 +26,12 @@ ALLOWED_THIRD_PARTY = {"httpx", "pitwall"}
 
 
 def test_importing_f1feed_does_not_load_textual_or_screens():
+    # When click is installed, httpx loads its own command line, and that loads rich. The docs tools install click.
     code = (
-        "import sys, pitwall.f1feed\n"
-        "bad = [name for name in sys.modules if name.split('.')[0] in {'textual', 'rich'} or name.startswith('pitwall.screens')]\n"
+        "import sys\n"
+        "sys.modules['click'] = None\n"
+        "import pitwall.f1feed\n"
+        "bad =[name for name in sys.modules if name.split('.')[0] in {'textual', 'rich'} or name.startswith('pitwall.screens')]\n"
         "print(','.join(sorted(bad)))\n"
     )
 

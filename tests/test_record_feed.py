@@ -282,6 +282,54 @@ async def test_a_negotiate_content_encoding_that_is_refused_fails_only_that_conn
     assert code == 0
 
 
+# The name of the error in the log, and the negotiate answer that gives it.
+UNREADABLE_ANSWERS = {
+    "InvalidURL": (302, {"location": "mailto:a"}, b""),
+    "UnicodeDecodeError": (200, {}, b'{"connectionToken":"\xff"}'),
+}
+
+
+@pytest.mark.parametrize("error", UNREADABLE_ANSWERS)
+async def test_a_negotiate_answer_that_cannot_be_read_fails_only_that_connection(tmp_path, error):
+    status, headers, body = UNREADABLE_ANSWERS[error]
+    server = Server((200, b"", False), (200, data_line(record("A", 1)), False))
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("negotiate") and server.negotiates == 0:
+            server.negotiates += 1
+            return httpx.Response(status, headers=headers, stream=Stream(body, False))
+        return server._handle(request)
+
+    clock = FakeClock(END - timedelta(seconds=1_000))
+    waits = Waits(clock, jump_to_end_after=2)
+    env = record_feed.Env(transport=httpx.MockTransport(handle), now=clock.now, sleep=waits)
+
+    code = await record_feed.main(tmp_path, END_TEXT, env)
+
+    assert f"connect 1 failed: {error}" in (tmp_path / "log.txt").read_text(encoding="utf-8")
+    assert raw_lines(tmp_path, 2) == [record("A", 1)]
+    assert code == 0
+
+
+@pytest.mark.parametrize("charset", ["uu_codec", "rot_13", "utf_16"])
+async def test_the_negotiate_answer_is_utf_8_whatever_charset_it_names(tmp_path, charset):
+    server = Server((200, data_line(record("A", 1)), False))
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        response = server._handle(request)
+        response.headers["content-type"] = f"application/json; charset={charset}"
+        return response
+
+    clock = FakeClock(END - timedelta(seconds=1_000))
+    waits = Waits(clock, jump_to_end_after=1)
+    env = record_feed.Env(transport=httpx.MockTransport(handle), now=clock.now, sleep=waits)
+
+    code = await record_feed.main(tmp_path, END_TEXT, env)
+
+    assert raw_lines(tmp_path, 1) == [record("A", 1)]
+    assert code == 0
+
+
 async def test_a_feed_record_with_spaces_is_counted(tmp_path):
     spaced = '{"type": 1, "target": "feed", "arguments": ["TimingData", {}, "2026-12-06T13:00:00Z"]}'
 

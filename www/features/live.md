@@ -68,9 +68,9 @@ $ pitwall --demo --replay-speed 10
 ## Live mode
 
 `pitwall --live` follows the open session on the free F1 live-timing feed.
-Pitwall picks the session from the season schedule. Before a session starts,
-the screen shows the next session and its start time. A bad answer from the
-feed never kills the screen.
+Pitwall picks the session from the season schedule. A session opens 15 minutes
+before its start time. Until then, the screen shows the next session and its
+start time. A bad answer from the feed never kills the screen.
 
 Live timing and the estimated track map are free. Pitwall needs no account and no login.
 

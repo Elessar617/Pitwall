@@ -15,8 +15,10 @@ BANNED_PREFIX = "pitwall.screens"
 
 
 def test_importing_feedsource_does_not_load_textual_or_screens():
+    # When click is installed, httpx loads its own command line, and that loads rich. The docs tools install click.
     code = (
         "import sys\n"
+        "sys.modules['click'] = None\n"
         "import pitwall.feedsource\n"
         "banned = sorted(m for m in sys.modules if m.split('.')[0] in ('textual', 'rich') "
         "or m == 'pitwall.screens' or m.startswith('pitwall.screens.'))\n"

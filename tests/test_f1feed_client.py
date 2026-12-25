@@ -12,7 +12,13 @@ from deep_json import OPEN_LIST
 from f1feed_fakes import Collector, Conn, Harness, Raise, WaitFor, change_record, good_script, snapshot_record, sse
 
 from pitwall.f1feed.client import DEFAULT_TOPICS, FeedClient, FeedPolicy
-from pitwall.f1feed.errors import FeedError, FeedProtocolError, FeedRefusedError, FeedTooLargeError
+from pitwall.f1feed.errors import (
+    FeedDroppedError,
+    FeedError,
+    FeedProtocolError,
+    FeedRefusedError,
+    FeedTooLargeError,
+)
 from pitwall.f1feed.limits import MAX_ANSWER_BYTES, MAX_LINE_BYTES
 
 BASE = "https://livetiming.formula1.com/signalrcore"
@@ -148,6 +154,44 @@ async def test_redirect_is_refused_after_one_request(harness, where, requests_se
     assert fake.negotiates == 1
     assert {request.url.host for request in fake.requests} == {"livetiming.formula1.com"}
     assert all(stream.closed for stream in fake.streams)
+
+
+# httpx cannot build a request for these redirect targets, and its error for them is no httpx.TransportError.
+UNUSABLE_TARGETS = ["https://xn--zz--zz.example/", "mailto:a", "//[::1%]]"]
+
+
+@pytest.mark.parametrize("target", UNUSABLE_TARGETS)
+@pytest.mark.parametrize("where", ["negotiate", "stream", "post"])
+async def test_a_redirect_target_that_httpx_cannot_use_is_a_lost_connection(harness, where, target):
+    location = {"location": target}
+    bad = {
+        "negotiate": Conn(negotiate_status=302, negotiate_headers=location),
+        "stream": Conn(stream_status=302, stream_headers=location),
+        "post": Conn(post_statuses=[302], post_headers=location),
+    }[where]
+    fake, client = harness.build(bad, Conn())
+    collector = Collector(client.updates())
+
+    (await harness.sleep.arrived(2.0)).release()
+    event = await collector.next()
+    await collector.stop()
+
+    assert event.kind == "snapshot"
+    assert fake.negotiates == 2
+    assert all(stream.closed for stream in fake.streams)
+
+
+async def test_a_cookie_outside_ascii_ends_updates_with_a_feed_error(harness):
+    # The HTTP client of the harness keeps cookies, so no later request can be built with it.
+    bad = Conn(negotiate_headers=[(b"set-cookie", b"AWSALB=\xe9; Path=/")])
+    fake, client = harness.build(bad, Conn(), max_attempts=2)
+    collector = Collector(client.updates())
+
+    (await harness.sleep.arrived(2.0)).release()
+    with pytest.raises(FeedDroppedError):
+        await collector.next()
+
+    assert len(fake.requests) == 1
 
 
 def test_the_client_docstring_tells_the_caller_to_give_it_an_http_client_of_its_own():

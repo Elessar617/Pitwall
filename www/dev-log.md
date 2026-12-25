@@ -158,11 +158,14 @@ Two architectural choices here paid off repeatedly:
   launch into a reactive variable; the four season screens *watch* it and render
   when it lands, rather than each fetching their own copy. Data flows
   worker → reactive var → per-screen render.
-- **No custom widgets, no stylesheet files.** The UI is composed from Textual's
-  built-ins (`DataTable`, `Static`, `Header`, `Footer`); the "art" — the track
-  map, the game panels — is Rich `Text` rendered into a `Static`. Layout lives in
-  per-class CSS string literals. Fewer moving parts, fewer lifecycles to reason
-  about.
+- **No custom widgets, no stylesheet files.** Up to `v0.3.0`, the UI was composed
+  only from Textual's built-ins (`DataTable`, `Static`, `Header`, `Footer`); the
+  "art" — the track map, the game panels — is Rich `Text` rendered into a
+  `Static`. Layout lives in per-class CSS string literals. Fewer moving parts,
+  fewer lifecycles to reason about. This changed in v0.5.0: the Live screen has
+  two small custom widgets. `MapPane` is a `Static` that draws the map for its own
+  height, and `LiveBody` is the row of tower and map, which tells the screen when
+  its size changes. There are still no stylesheet files.
 
 All I/O runs in Textual workers, grouped by purpose, and the live and strategy
 screens cancel their worker group when you navigate away *and* on unmount — so
