@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLISHER_ROW = re.compile(r"^ *\| ([A-Z][^|]*?) \| `([^`]+)` \|$", re.MULTILINE)
 BASH_BLOCK = re.compile(r"^ *```bash\n(.*?)^ *```$", re.DOTALL | re.MULTILINE)
 FILE_NAME = re.compile(r"`((?:[\w.-]+/)*[\w.-]+\.(?:md|py|toml|yml))`")
-AUDIT = "ship/docs/2026-12-23-dependency-audit.md"
+AUDIT = "ship/docs/2026-12-24-dependency-audit.md"
 BACKEND_TEST = "tests/test_package_metadata.py"
 
 
