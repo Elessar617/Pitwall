@@ -591,6 +591,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="3 — Get scored">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-stop-two-laps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One stop, two laps
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -808,6 +825,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="3 — Get scored">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-stop-two-laps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One stop, two laps
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -846,7 +880,7 @@ position. Nothing starts until you commit — the replay is gated on your plan.<
 </code></pre></div>
 <p>Answer with <span class="pitwall-key">1</span> or
 <span class="pitwall-key">2</span>. When the driver actually pits, the event
-line tells you how close your plan was.</p>
+line shows the lap of the stop, and your planned lap if it is at most one lap away.</p>
 <h2 id="3-get-scored">3 — Get scored</h2>
 <p>At the end of the window the score panel breaks it down: tyre-compound matches,
 pit-lap accuracy, decision quality, and finishing-position prediction.</p>
@@ -879,6 +913,30 @@ pit-lap accuracy, decision quality, and finishing-position prediction.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="one-stop-two-laps">One stop, two laps</h3>
+<p>One pit stop can show two different laps, because OpenF1 records stops in two lists:</p>
+<ul>
+<li><strong>Pit event.</strong> It has the lap that OpenF1 gives to the stop. The event line
+  shows this lap, and <strong>Decisions</strong> uses it. A pit event at most one lap from your
+  planned lap counts as the planned stop.</li>
+<li><strong>Stint.</strong> It ends with the last lap on the old tyres. <strong>Pit laps</strong> uses this lap.</li>
+</ul>
+<p>The two laps can differ by one, and this depends on the recording. In the demo,
+the pit event has the lap after the last lap of the stint.</p>
+<p>To see both laps, start <code>pitwall --demo</code>, press <span class="pitwall-key">g</span>,
+and commit this plan: driver NOR, tyres INTERMEDIATE, MEDIUM, MEDIUM, pit laps 1
+and 15, finish P14. The demo has no lap of NOR before lap 15. So only the second
+stop gets a prompt, and this prompt comes on lap 15.</p>
+<p>The event line gives lap 15 to the second stop:</p>
+<div class="highlight"><pre><span></span><code>NOR pitted — lap 15 (planned lap 15).
+</code></pre></div>
+<p>The score gives lap 14 to the same stop. So your plan is one lap off there, and
+this stop gets +5 and not +10:</p>
+<div class="highlight"><pre><span></span><code>Pit laps: +15 (planned 1, 15 · actual 1, 14)
+</code></pre></div>
+<p>The demo is a part of a race, and only NOR and PER have a pit event in it. For
+another driver, the call <code>[1] pit now</code> does not match, also when <strong>Pit laps</strong> shows
+the stop.</p>
 
 
 

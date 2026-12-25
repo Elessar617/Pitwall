@@ -1256,11 +1256,14 @@ app with six registered screens and a flat, single-key navigation model:</p>
   launch into a reactive variable; the four season screens <em>watch</em> it and render
   when it lands, rather than each fetching their own copy. Data flows
   worker → reactive var → per-screen render.</li>
-<li><strong>No custom widgets, no stylesheet files.</strong> The UI is composed from Textual's
-  built-ins (<code>DataTable</code>, <code>Static</code>, <code>Header</code>, <code>Footer</code>); the "art" — the track
-  map, the game panels — is Rich <code>Text</code> rendered into a <code>Static</code>. Layout lives in
-  per-class CSS string literals. Fewer moving parts, fewer lifecycles to reason
-  about.</li>
+<li><strong>No custom widgets, no stylesheet files.</strong> Up to <code>v0.3.0</code>, the UI was composed
+  only from Textual's built-ins (<code>DataTable</code>, <code>Static</code>, <code>Header</code>, <code>Footer</code>); the
+  "art" — the track map, the game panels — is Rich <code>Text</code> rendered into a
+  <code>Static</code>. Layout lives in per-class CSS string literals. Fewer moving parts,
+  fewer lifecycles to reason about. This changed in v0.5.0: the Live screen has
+  two small custom widgets. <code>MapPane</code> is a <code>Static</code> that draws the map for its own
+  height, and <code>LiveBody</code> is the row of tower and map, which tells the screen when
+  its size changes. There are still no stylesheet files.</li>
 </ul>
 <p>All I/O runs in Textual workers, grouped by purpose, and the live and strategy
 screens cancel their worker group when you navigate away <em>and</em> on unmount — so
@@ -1458,15 +1461,18 @@ high-severity issues that tests had been quietly missing:</p>
 what it is actually allowed to check.</p>
 <p><strong>A bigger track map.</strong> The original map was cramped — the trace under-filled
 its grid. The fix enlarged it to the current 56×32 braille panel, centred it in
-a round border with a caption, and made the layout responsive: the map appears
-once the terminal is at least 100 columns wide, and below that the timing tower
-expands to fill the width on its own. The projection maths did not change at all
-— the dots were already aspect-correct, so only two grid-extent constants moved.
-One glitch slipped through anyway: a one-column border-wrap that was only visible
-in a real terminal, not in tests. The terminal is the final test.</p>
+a round border with a caption, and made the layout responsive: the map appeared
+once the terminal was at least 100 columns wide, and below that the timing tower
+stood alone. The projection maths did not change at all — the dots were already
+aspect-correct, so only two grid-extent constants moved. One glitch slipped
+through anyway: a one-column border-wrap that was only visible in a real
+terminal, not in tests. The terminal is the final test. The limit of 100 columns
+was too low as well, because a terminal of 100 to 105 columns cut the right end
+of the panel. This changed in v0.5.0: the map now needs a terminal of at least
+106 columns.</p>
 <h2 id="shipping-it">Shipping it</h2>
-<p><code>v0.3.0</code> is the public release: install straight from GitHub with <code>uv</code>, no PyPI
-step yet.</p>
+<p><code>v0.3.0</code> was the first public release. It came straight from GitHub with <code>uv</code>,
+with no PyPI step.</p>
 <div class="highlight"><pre><span></span><code><span class="gp">$ </span>uvx<span class="w"> </span>--from<span class="w"> </span>git+https://github.com/Elessar617/Pitwall<span class="w"> </span>pitwall
 </code></pre></div>
 <p>Alongside the app, this documentation site went up on GitHub Pages. The launch
