@@ -110,12 +110,14 @@ async def test_the_ping_loop_posts_until_the_end_time():
     clock = FakeClock(END - timedelta(seconds=35))
     waits = Waits(clock)
     env = make_env(server, clock, waits)
+    failures: list[Exception] = []
 
     async with httpx.AsyncClient(transport=server.transport()) as client:
-        await record_feed.ping_loop(client, "https://feed.invalid/x?id=tok", {}, END, env)
+        await record_feed.ping_loop(client, "https://feed.invalid/x?id=tok", {}, END, env, on_failure=failures.append)
 
     assert waits.seen == [record_feed.PING_S] * 4
     assert server.posts == [b'{"type": 6}\x1e'] * 4
+    assert failures == []
 
 
 async def test_a_run_with_a_bad_end_time_makes_no_folder(tmp_path):
