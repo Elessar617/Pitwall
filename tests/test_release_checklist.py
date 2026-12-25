@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLISHER_ROW = re.compile(r"^ *\| ([A-Z][^|]*?) \| `([^`]+)` \|$", re.MULTILINE)
 BASH_BLOCK = re.compile(r"^ *```bash\n(.*?)^ *```$", re.DOTALL | re.MULTILINE)
 FILE_NAME = re.compile(r"`((?:[\w.-]+/)*[\w.-]+\.(?:md|py|toml|yml))`")
-AUDIT = "ship/docs/2026-12-23-dependency-audit.md"
+AUDIT = "ship/docs/2026-12-24-dependency-audit.md"
 BACKEND_TEST = "tests/test_package_metadata.py"
 
 
@@ -180,12 +180,33 @@ def test_the_step_that_raises_the_version_asks_for_all_tests() -> None:
     assert "Then run `uv run pytest`." in step
 
 
-def test_the_roadmap_row_of_the_release_names_the_version_of_the_package() -> None:
+def roadmap_row() -> str:
     roadmap = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
     (row,) = [line for line in roadmap.splitlines() if line.startswith("| PyPI release |")]
+    return row
 
+
+def test_the_roadmap_row_of_the_release_names_the_version_of_the_package() -> None:
     # Three numbers, and a suffix such as .post1, rc1, -rc1 or +1. So "Python 3.13" is no version of the package.
-    assert set(re.findall(r"\d+\.\d+\.\d+(?:[-.+]?[a-z]*\d+)*", row)) == {project()["version"]}
+    assert set(re.findall(r"\d+\.\d+\.\d+(?:[-.+]?[a-z]*\d+)*", roadmap_row())) == {project()["version"]}
+
+
+def test_the_roadmap_row_of_the_release_says_if_it_will_happen() -> None:
+    # The roadmap promises this for each item. The owner decided on 2026-12-24 to finish on GitHub only.
+    assert roadmap_row().startswith("| PyPI release | Not planned now. ")
+    # The tag starts the workflow that uploads the package.
+    assert f"Do not push the tag `v{project()['version']}` before the first steps of this list" in roadmap_row()
+    # A release changes this answer. Then this test is wrong, so the step for the row names this file.
+    assert f"`tests/{Path(__file__).name}`" in steps("After the first release")[1]
+
+
+def test_the_checklist_tells_how_to_publish_the_site_without_a_release() -> None:
+    section = checklist().partition("\n## After the first release\n")[2]
+    third, fourth = steps("After the first release")[2:4]
+
+    assert "To publish the site without a release, do only steps 3 and 4." in section
+    assert "Before the next build of the site" in third
+    assert fourth.startswith("Publish the site from `main` to the branch `gh-pages`.")
 
 
 def test_the_named_section_of_the_audit_exists() -> None:

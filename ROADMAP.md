@@ -6,7 +6,7 @@ Pitwall has three parts, and each one works today: the season tracker (v0.1.0), 
 
 | Item | State |
 |---|---|
-| PyPI release | Version 0.5.0 is ready, and it is not published. The name `pitwall` belongs to another project, so the package name is `pitwall-f1`. The tag `v0.5.0` starts the release workflow. Before the tag, the owner does the first steps of `ship/release-checklist.md`. |
+| PyPI release | Not planned now. Version 0.5.0 is complete, and users start it from GitHub. The name `pitwall` belongs to another project, so the package name is `pitwall-f1`. A release stays possible, and `ship/release-checklist.md` lists its steps. Do not push the tag `v0.5.0` before the first steps of this list, because the tag starts the release workflow. |
 | Check at a real live session | Open. The [live checklist](ship/live-validation-checklist.md) lists the manual checks at a real session on the free feed. The unattended recorder for the free feed is `scripts/schedule_feed_recorder.py`. Run `uv run python scripts/schedule_feed_refresh.py install` one time. A launchd job then installs the recorder jobs every 3 hours, so no person runs `install` before a race weekend. The next live sessions are in the 2027 season. |
 
 ## Near term

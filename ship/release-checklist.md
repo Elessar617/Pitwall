@@ -39,7 +39,7 @@ Use this list for a release of the package `pitwall-f1`. The owner does each ste
    uv run python scripts/check_wheel.py
    ```
 
-4. Run the dependency audit. It must end with exit code 0. The record of the last audit is `ship/docs/2026-12-23-dependency-audit.md`.
+4. Run the dependency audit. It must end with exit code 0. The record of the last audit is `ship/docs/2026-12-24-dependency-audit.md`.
 
    ```bash
    uv audit --frozen --no-group docs --preview-features audit
@@ -125,9 +125,11 @@ uv lock --upgrade-package 'NAME==VERSION'
 
 ## After the first release
 
+To publish the site without a release, do only steps 3 and 4.
+
 1. In `README.md`, `www/index.md` and `www/getting-started.md`, add the command `uvx pitwall-f1`.
-2. In `ROADMAP.md`, change the row "PyPI release".
-3. Do the three steps of the section "Before the next build of the site" in `ship/docs/2026-12-23-dependency-audit.md`.
+2. In `ROADMAP.md`, change the row "PyPI release". Change its test in `tests/test_release_checklist.py` in the same commit.
+3. Do the three steps of the section "Before the next build of the site" in `ship/docs/2026-12-24-dependency-audit.md`.
 4. Publish the site from `main` to the branch `gh-pages`. GitHub Pages shows this branch.
 
    ```bash
