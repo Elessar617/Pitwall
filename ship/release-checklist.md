@@ -125,8 +125,10 @@ uv lock --upgrade-package 'NAME==VERSION'
 
 ## After the first release
 
+To publish the site without a release, do only steps 3 and 4.
+
 1. In `README.md`, `www/index.md` and `www/getting-started.md`, add the command `uvx pitwall-f1`.
-2. In `ROADMAP.md`, change the row "PyPI release".
+2. In `ROADMAP.md`, change the row "PyPI release". Change its test in `tests/test_release_checklist.py` in the same commit.
 3. Do the three steps of the section "Before the next build of the site" in `ship/docs/2026-12-24-dependency-audit.md`.
 4. Publish the site from `main` to the branch `gh-pages`. GitHub Pages shows this branch.
 

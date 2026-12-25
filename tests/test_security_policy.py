@@ -61,6 +61,14 @@ def tracked() -> list[str]:
     return listing.stdout.splitlines()
 
 
+def test_the_policy_covers_the_code_that_the_readme_starts():
+    # GitHub holds only the old tag v0.3.0, and PyPI holds nothing. So "newest release" leads a reader to old code.
+    assert "Only the newest code of the branch `main` gets security corrections." in policy()
+    assert "newest release" not in policy()
+    # An address with no branch and no tag gives the newest commit of the default branch.
+    assert f"\nuvx --from git+{REPOSITORY} pitwall\n" in read("README.md")
+
+
 def test_the_policy_gives_the_steps_of_a_private_report_in_order():
     text = policy()
 

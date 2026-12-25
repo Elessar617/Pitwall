@@ -4,7 +4,7 @@ Pitwall is a terminal app that runs on your own computer. The project runs no se
 
 ## Supported versions
 
-Only the newest release gets security corrections. Look for the problem in the newest release before you report it.
+Only the newest code of the branch `main` gets security corrections. The start command in the README takes this code. Look for the problem in it before you report it.
 
 ## Report a security problem
 
